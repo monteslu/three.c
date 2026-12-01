@@ -60,7 +60,9 @@ tangents), aoMap, emissiveMap, roughnessMap, metalnessMap, alphaMap and
 lightMap, vertex colours (rgb, or rgba with the alpha ignored), transparency, alphaTest, flat shading, double and
 back sides, Texture / DataTexture / CubeTexture / DepthTexture, Box / Plane
 / Sphere / Cylinder / Cone / Torus / TorusKnot / Circle / Ring / Polyhedron
-/ Icosahedron geometry, InstancedMesh (with instance colours), BatchedMesh
+/ Icosahedron / Capsule geometry, Shape / Path / ShapeUtils / Earcut with ShapeGeometry and ExtrudeGeometry,
+geometry attributes read by name in TSL (`attribute( name )`, per vertex or an InstancedBufferAttribute per
+instance), InstancedMesh (with instance colours), BatchedMesh
 (different geometries, one material, a run of visible instances one draw), SkinnedMesh /
 Bone / Skeleton, morph targets (positions and normals), render targets
 (depth textures, mipmaps, half float and float, multisample, depth-only, cube
