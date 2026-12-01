@@ -158,6 +158,19 @@ if node tools/gen-project-table.mjs --name namedtab --out build/test/namedtab --
 else
   echo "FAIL  test_named_attributes (gen-project-table)"; fail=1
 fi
+# TSL cameraPosition in an extension program (r187's render-group uniform): the capture finds it in any state; the
+# control expects another camera position and must fail
+mkdir -p build/test/campostab
+printf 'basic+xcampos\n' > build/test/campostab/states.txt
+if node tools/gen-project-table.mjs --name campostab --out build/test/campostab --states build/test/campostab/states.txt \
+     --cache build/test/campostab/cache --extend test/extensions/campos.mjs >/dev/null 2>&1; then
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_camera_position.c build/test/campostab/campostab_gl.c \
+    build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_camera_position
+  run test_camera_position env EGL_PLATFORM=surfaceless ./build/test/test_camera_position
+  run test_camera_position_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_camera_position >/dev/null 2>&1"
+else
+  echo "FAIL  test_camera_position (gen-project-table)"; fail=1
+fi
 # every optional vertex attribute at once on an InstancedMesh (uv1, vertex and instance colours, tangents,
 # five maps): the WebGPU vertex buffers three.c binds stay inside the 8 every device has. A table of the
 # test's own state; GLES here, WebGPU (against this frame) below. The control (white instances) must fail.
@@ -284,6 +297,17 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_CONTROL=1 ./build/test/test_render_transparent_wgpu > /dev/null 2>&1; st=$?; set -e
   if [ $st = 1 ]; then echo "ok    test_render_transparent_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_render_transparent_wgpu_control (no WebGPU adapter)"
   else echo "FAIL  test_render_transparent_wgpu_control (the control passed)"; fail=1; fi
+  # TSL cameraPosition on WebGPU (the GLES run is above); the control must fail
+  if [ -f build/test/campostab/campostab_wgpu.c ]; then
+    "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_camera_position.c build/test/campostab/campostab_wgpu.c \
+      build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_camera_position_wgpu
+    set +e; ./build/test/test_camera_position_wgpu > build/test/test_camera_position_wgpu.log 2>&1; st=$?; set -e
+    if [ $st = 0 ]; then echo "ok    test_camera_position_wgpu"; elif [ $st = 77 ]; then echo "skip  test_camera_position_wgpu (no WebGPU adapter)"
+    else echo "FAIL  test_camera_position_wgpu"; grep -v "^Warning" build/test/test_camera_position_wgpu.log; fail=1; fi
+    set +e; T3_TEST_CONTROL=1 ./build/test/test_camera_position_wgpu > /dev/null 2>&1; st=$?; set -e
+    if [ $st = 1 ]; then echo "ok    test_camera_position_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_camera_position_wgpu_control (no WebGPU adapter)"
+    else echo "FAIL  test_camera_position_wgpu_control (the control passed)"; fail=1; fi
+  fi
   # geometry attributes read by name, per vertex and per instance, on WebGPU (the GLES run is above); the control must fail
   if [ -f build/test/namedtab/namedtab_wgpu.c ]; then
     "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_named_attributes.c build/test/namedtab/namedtab_wgpu.c \

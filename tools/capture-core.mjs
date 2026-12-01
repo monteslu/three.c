@@ -548,7 +548,9 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
   props['renderer.viewport'] = { kind: 'vec4', value: [WORLD.vx, WORLD.vy, WORLD.vw, WORLD.vh], optional: true };
   props['renderer.halfHeight'] = { kind: 'f32', value: [WORLD.h / 2], optional: true };
   props['camera.worldMatrix'] = { kind: 'mat4', value: Array.from(camera.matrixWorld.elements), optional: true };
-  if (features.includes('transm')) { camera.updateMatrixWorld(); const cp = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld); props['camera.position'] = { kind: 'vec3', value: [cp.x, cp.y, cp.z], optional: true }; }   // (also the translation of camera.worldMatrix)
+  // r187's cameraPosition (render group): transmission reads it, and any TSL that uses cameraPosition (also the
+  // translation of camera.worldMatrix)
+  { camera.updateMatrixWorld(); const cp = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld); props['camera.position'] = { kind: 'vec3', value: [cp.x, cp.y, cp.z], optional: true }; }
   // the normal matrix r187 uploads: Matrix3.getNormalMatrix(object.matrixWorld) (ModelNode.js)
   props['object.normalMatrix'] = { kind: 'mat3', value: Array.from(new THREE.Matrix3().getNormalMatrix(mesh.matrixWorld).elements), optional: true };   // only programs that transform normals have it
   for (const [path, pos] of viewPos) {
