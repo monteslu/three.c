@@ -222,8 +222,14 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
       voffs[nvb++] = 0;
       continue;
     }
-    t3_attribute *ga = slot >= 0 ? g->attributes[slot] : NULL;
+    t3_attribute *ga = slot >= 0 ? g->attributes[slot] : slot == T3_ATTR_IN_NAMED ? t3_geometry_get_named_attribute(g, A->name) : NULL;
     if (!ga) return;   /* r187 would warn and draw garbage; three.c skips */
+    if (slot == T3_ATTR_IN_NAMED) {
+      /* an InstancedBufferAttribute steps per instance: only on an InstancedMesh, one item an instance (WebGPU has no
+       * divisor), and never in a batch of meshes */
+      if (ga->type != T3_FLOAT32 || (ga->mesh_per_attribute && (o->type != T3_INSTANCED_MESH || ga->mesh_per_attribute != 1 || batched))) return;
+      if (ga->mesh_per_attribute) st.named_instanced |= (uint16_t)(1u << a);
+    }
     if (ns < 12) st.strides[ns++] = (uint8_t)ga->item_size;
     vbs[nvb] = A->type[0] == 'u' ? t3_wgpu_attribute_uint(w, ga) : t3_wgpu_attribute(w, ga, false, NULL);
     voffs[nvb++] = 0;

@@ -78,9 +78,9 @@ typedef struct {
   /* what each morph attribute slot of the plain VAO points at: 0 unknown,
    * -1 disabled, else morph target index + 1 (bind_morphs skips no-ops) */
   int16_t morph_slot[16];
-  /* VAOs for programs with attributes of their own (ShaderMaterials), by
-   * program, most recent first */
-  struct { const void *program; GLuint vao; } pv[4];
+  /* VAOs for programs with attributes of their own (TSL attribute( name ):
+   * use_named_geometry), by program (and its GL name), most recent first */
+  struct { const void *program; GLuint name; GLuint vao; } pv[6];
   /* r187's morph texture (the generated path): a 2D array, one layer per target */
   GLuint morph_tex;
   uint32_t morph_version;
@@ -1088,6 +1088,52 @@ static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool
   }
 }
 
+/* A program with attributes of its own (TSL attribute( name ) on attributes the geometry has by name: per vertex, or
+ * an InstancedBufferAttribute per instance) draws through a VAO made for that program: the geometry's (or the
+ * InstancedMesh's) VAO plus each named attribute at the location the program gave it (gen_program.c
+ * custom_locations), with its divisor. Kept on the geometry's GL state by program, most recent first; dropped with the
+ * rest when the geometry changes. false when the geometry lacks one of them (the draw is skipped, as r187 would
+ * draw garbage). */
+static bool use_named_geometry(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_gen_gl *gl) {
+  for (int i = 0; i < gl->n_named; i++) {
+    t3_attribute *a = t3_geometry_get_named_attribute(g, gl->named[i].name);
+    if (!a || a->type != T3_FLOAT32) return false;
+    if (a->mesh_per_attribute && o->type != T3_INSTANCED_MESH) return false;
+  }
+  use_geometry_bind(r, o, g, false);   /* the base VAO and buffers, made or refreshed; an InstancedMesh's instances */
+  t3_instanced_mesh *im = o->type == T3_INSTANCED_MESH ? (t3_instanced_mesh *)o : NULL;
+  geometry_gl *gg = im ? im->_gl : g->_gl;
+  int k = 0;
+  while (k < gg->pv_n && !(gg->pv[k].program == gl && gg->pv[k].name == gl->program)) k++;
+  GLuint vao;
+  if (k < gg->pv_n) {
+    vao = gg->pv[k].vao;
+  } else {
+    vao = build_vao(r, g, im);
+    for (int i = 0; i < gl->n_named; i++) {
+      t3_attribute *a = t3_geometry_get_named_attribute(g, gl->named[i].name);
+      bind_float_attr(a, gl->named[i].location);
+      glVertexAttribDivisor(gl->named[i].location, (GLuint)a->mesh_per_attribute);
+    }
+    if (gg->pv_n == (int)(sizeof gg->pv / sizeof gg->pv[0])) {
+      gg->pv_n--;
+      if (r->cur_vao == gg->pv[gg->pv_n].vao) r->cur_vao = 0;
+      glDeleteVertexArrays(1, &gg->pv[gg->pv_n].vao);
+    }
+    k = gg->pv_n++;
+    gg->pv[k].program = gl;
+    gg->pv[k].name = gl->program;
+    gg->pv[k].vao = vao;
+  }
+  if (k > 0) {   /* most recent first */
+    __typeof__(gg->pv[0]) e = gg->pv[k];
+    memmove(&gg->pv[1], &gg->pv[0], (size_t)k * sizeof gg->pv[0]);
+    gg->pv[0] = e;
+  }
+  bind_vao(r, vao);
+  return true;
+}
+
 /* The geometry's own GL state (buffers + plain VAO), created or refreshed;
  * the plain VAO is bound only when asked. */
 static void use_plain_geometry(t3_renderer *r, t3_geometry *g, bool bind) {
@@ -1915,7 +1961,8 @@ T3_HOT static void project_one(t3_renderer *r, t3_object *o, int in_frustum) {
     }
     if (o->frustum_culled && !(in_frustum >= 0 ? in_frustum : intersects_frustum(r, o, g))) break;
     /* a morphed mesh draws on its own: its attributes and influences are its own */
-    bool can_batch = r->auto_instancing && o->type == T3_MESH && !g->morph_count && batchable_matrix(&o->matrix_world);
+    /* (nor one whose attributes a program may read by name: they are its own, as its draw binds them) */
+    bool can_batch = r->auto_instancing && o->type == T3_MESH && !g->morph_count && !g->named_count && batchable_matrix(&o->matrix_world);
     if (m->material_count > 1 && g->group_count) {
       for (int i = 0; i < g->group_count; i++) {
         int mi = g->groups[i].material_index;

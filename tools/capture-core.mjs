@@ -558,7 +558,22 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
   // the extension's nodes and uniforms, with sentinels of its own
   if (extension) {
     const ext = await loadExtension(extension);
-    await ext.apply({ THREE, TSL: await TSL_MODULE, state: stateName, kind, features, lights, backend, scene, mesh, mat, camera, props, sentinel });
+    // TSL attribute( name, type ) on a name the capture geometry lacks: r187 would compile the constant 0 in its place
+    // (AttributeNode: "not found on geometry"), so the geometry gets one, as the game's geometry has it (per vertex
+    // or an InstancedBufferAttribute: the program text is the same; three.c binds it by name and steps it as the
+    // geometry's attribute says)
+    const TSL0 = await TSL_MODULE;
+    const SIZES = { float: 1, vec2: 2, vec3: 3, vec4: 4 };
+    const attribute = (name, type = null) => {
+      if (typeof name === 'string' && !mesh.geometry.getAttribute(name)) {
+        if (!SIZES[type]) throw new Error(`${stateName}: extension attribute('${name}', ${JSON.stringify(type)}): give a float type (float, vec2, vec3, vec4)`);
+        // (added at once: an attribute() inside an Fn body is called while r187 builds the program)
+        const size = SIZES[type], n = mesh.geometry.getAttribute('position').count;
+        mesh.geometry.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * size).fill(0.5), size));
+      }
+      return TSL0.attribute(name, type);
+    };
+    await ext.apply({ THREE, TSL: { ...TSL0, attribute }, state: stateName, kind, features, lights, backend, scene, mesh, mat, camera, props, sentinel });
   }
   for (const key of TEX_KEYS) if (mat[key]) { mat[key].updateMatrix(); props[`${key}.matrix`] = { kind: 'mat3', value: Array.from(mat[key].matrix.elements) }; }
 

@@ -1419,7 +1419,7 @@ static void gen_collect_casters(t3_renderer *r, t3_object *o, const t3_camera *s
         const t3_material *src = mesh->materials[mi];
         /* a mesh render's lists would auto-instance (renderer.c push_mesh_item): grouped after the walk */
         bool tr = src->transparent || (src->type == T3_MESH_PHYSICAL_MATERIAL && src->transmission > 0);
-        if (r->auto_instancing && o->type == T3_MESH && !g->morph_count && !tr && (!src->extension || ext_batches(r, src->extension)) &&
+        if (r->auto_instancing && o->type == T3_MESH && !g->morph_count && !g->named_count && !tr && (!src->extension || ext_batches(r, src->extension)) &&
             batchable_matrix(&o->matrix_world) && !r->cast_batch_off) {
           if (r->ccand_n == r->ccand_cap) {
             r->ccand_cap = r->ccand_cap ? r->ccand_cap * 2 : 256;
@@ -1827,7 +1827,14 @@ static void gen_draw_gl(t3_renderer *r, const render_item *it, const t3_camera *
   r->gen_draw_obj = o;
   gen_bind_textures_g(r, gl, m, g);
   set_material_state(r, state);
-  if (it->batch_count) use_batch_geometry(r, o, g, it->batch_offset);
+  if (gl->n_named) {
+    /* attributes the program reads by name (never batched: can_batch leaves such geometries alone) */
+    if (it->batch_count || !use_named_geometry(r, o, g, gl)) {
+      gen_note(r, "a program reads a geometry attribute by name the geometry does not have (or not per vertex / per instance as drawn)");
+      r->info.skipped++;
+      return;
+    }
+  } else if (it->batch_count) use_batch_geometry(r, o, g, it->batch_offset);
   else use_geometry(r, o, g);
   issue_draw(r, it, o, g);
 }

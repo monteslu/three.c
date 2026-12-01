@@ -140,6 +140,12 @@ t3_attribute *t3_attribute_new(t3_attr_type type, const void *data, int count, i
   return a;
 }
 
+t3_attribute *t3_instanced_buffer_attribute_new(t3_attr_type type, const void *data, int count, int item_size) {
+  t3_attribute *a = t3_attribute_new(type, data, count, item_size);
+  a->mesh_per_attribute = 1;
+  return a;
+}
+
 void t3_attribute_add_update_range(t3_attribute *a, int start, int count) {
   if (start < 0) count += start, start = 0;
   if (start + count > a->count) count = a->count - start;

@@ -119,7 +119,13 @@ enum {
 };
 uint8_t t3_gen_source_kind(const char *source, uint8_t *arg);
 /* a WebGPU vertex input that is not a geometry slot (t3_gen_gl.attr_slot) */
-enum { T3_ATTR_IN_UNKNOWN = -1, T3_ATTR_IN_INSTANCE = -2, T3_ATTR_IN_INSTANCE_DONE = -3, T3_ATTR_IN_INSTANCE_COLOR = -4 };
+enum { T3_ATTR_IN_UNKNOWN = -1, T3_ATTR_IN_INSTANCE = -2, T3_ATTR_IN_INSTANCE_DONE = -3, T3_ATTR_IN_INSTANCE_COLOR = -4,
+       T3_ATTR_IN_NAMED = -5 /* a geometry attribute by name (TSL attribute( name ), t3_geometry_set_named_attribute) */ };
+
+/* A program's own vertex attributes (TSL attribute( name ) on a name outside three.c's fixed slots): GLES puts each at a
+ * location this program leaves free (gen_program.c custom_locations), so a draw binds them through a VAO made for the
+ * program (renderer.c use_named_geometry). */
+#define T3_GEN_MAX_NAMED 12
 
 typedef struct t3_gen_gl {
   const t3_gen_program *src;
@@ -151,6 +157,9 @@ typedef struct t3_gen_gl {
   uint8_t frame_groups, draw_groups;
   /* WebGPU: each vertex input's geometry slot or T3_ATTR_IN_* (manifest order) */
   int8_t attr_slot[16];
+  /* GLES: the program's own attributes (T3_GEN_MAX_NAMED) and the location each was given */
+  int n_named;
+  struct { const char *name; uint8_t location; } named[T3_GEN_MAX_NAMED];
   /* WebGPU: where each group's block was last streamed (t3_wgpu_stream_keep) */
   uint32_t wtok[T3_GEN_MAX_GROUPS], woff[T3_GEN_MAX_GROUPS];
   unsigned render_stamp;   /* the render the frame ops were last run for */

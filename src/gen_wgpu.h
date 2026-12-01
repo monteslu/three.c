@@ -39,6 +39,7 @@ typedef struct {
   uint8_t flip_y;         /* clip y negated, front face CW: a target stored bottom-up (t3_external_target.flip_y) */
   uint8_t reversed;       /* reversedDepthBuffer: the depth compare mirrored */
   uint8_t a2c;            /* material.alphaToCoverage on a multisampled pass: the fragment alpha is the sample coverage */
+  uint16_t named_instanced; /* bit a: the program's attribute a (manifest order) is a geometry attribute by name stepped per instance (an InstancedBufferAttribute) */
   WGPUTextureFormat color, depth;
 } t3_wgpu_state;
 

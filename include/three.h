@@ -323,9 +323,16 @@ typedef struct t3_attribute {
                                      into one): count 0 = the whole array; cleared by the upload */
   void *_gl;
   void *_wgpu;              /* renderer-private: the WebGPU buffer */
+  /* InstancedBufferAttribute.meshPerAttribute: 0 for a BufferAttribute (one item per vertex), else one item per that
+   * many instances of an InstancedMesh (a GL divisor; WebGPU steps per instance, so only 1 draws there) */
+  int mesh_per_attribute;
 } t3_attribute;
 
 t3_attribute *t3_attribute_new(t3_attr_type type, const void *data, int count, int item_size);
+/* new InstancedBufferAttribute(data, itemSize, normalized = false, meshPerAttribute = 1): count items, one per
+ * instance. Set it on an InstancedMesh's geometry by name (t3_geometry_set_named_attribute) and a program reads it
+ * with TSL attribute( name ), as r187 does: the same program text as a per-vertex attribute, stepped per instance. */
+t3_attribute *t3_instanced_buffer_attribute_new(t3_attr_type type, const void *data, int count, int item_size);
 static inline float *t3_attribute_f32(t3_attribute *a) { return (float *)a->array; }
 /* BufferAttribute.addUpdateRange, in items (three.js counts components): the
  * next upload after a version bump sends only these items (ranges added

@@ -25,9 +25,42 @@ static int fixed_location(const char *name) {
   return -1;
 }
 
+/* The program's own attributes (any name fixed_location does not know: TSL attribute( name ) on a geometry attribute
+ * set by name) get the locations this program leaves free, the unused slots first. false with err set when there
+ * are more than fit. */
+typedef struct { int n; struct { const char *name; uint8_t location; } a[T3_GEN_MAX_NAMED]; } named_locations;
+static bool custom_locations(const t3_gen_program *src, named_locations *out, char *err, size_t errcap) {
+  static const uint8_t order[] = { 13, 14, 12, 15, 6, 11, 5, 4, 3, 7, 8, 9, 10, 2, 1 };
+  bool used[16] = { 0 };
+  out->n = 0;
+  for (int a = 0; a < src->n_attributes; a++) {
+    int loc = fixed_location(src->attributes[a].name);
+    if (loc >= 0) used[loc] = true;
+  }
+  for (int a = 0; a < src->n_attributes; a++) {
+    const char *name = src->attributes[a].name;
+    if (fixed_location(name) >= 0) continue;
+    int loc = -1;
+    for (size_t k = 0; k < sizeof order && loc < 0; k++) if (!used[order[k]]) loc = order[k];
+    if (loc < 0 || out->n == T3_GEN_MAX_NAMED) {
+      snprintf(err, errcap, "%s: attribute '%s': no vertex attribute location left (16 on GLES 3)", src->state, name);
+      return false;
+    }
+    used[loc] = true;
+    out->a[out->n].name = name;
+    out->a[out->n].location = (uint8_t)loc;
+    out->n++;
+  }
+  return true;
+}
+static int named_location(const named_locations *nl, const char *name) {
+  for (int i = 0; nl && i < nl->n; i++) if (!strcmp(nl->a[i].name, name)) return nl->a[i].location;
+  return -1;
+}
+
 /* the vertex source with each `layout( location = N ) in <type> <name>;`
- * renumbered; NULL with err set on an attribute we have no fixed place for */
-static char *renumber_attributes(const char *src, const char *state, char *err, size_t errcap) {
+ * renumbered; NULL with err set on an attribute we have no place for */
+static char *renumber_attributes(const char *src, const char *state, const named_locations *named, char *err, size_t errcap) {
   size_t cap = strlen(src) + 64, n = 0;
   char *out = malloc(cap);
   if (!out) return NULL;
@@ -54,6 +87,7 @@ static char *renumber_attributes(const char *src, const char *state, char *err, 
     if (nl == 0 || nl >= sizeof name) { snprintf(err, errcap, "%s: attribute name too long", state); free(out); return NULL; }
     memcpy(name, sp + 1, nl); name[nl] = 0;
     int loc = fixed_location(name);
+    if (loc < 0) loc = named_location(named, name);
     if (loc < 0) { snprintf(err, errcap, "%s: attribute '%s' has no fixed location", state, name); free(out); return NULL; }
     char head[40];
     int hl = snprintf(head, sizeof head, "layout( location = %d", loc);
@@ -389,7 +423,9 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
   char *vt = apply_templates(vsrc, src, params, err, errcap);
   free(vsrc);
   if (!vt) return NULL;
-  char *vr = renumber_attributes(vt, src->state, err, errcap);
+  named_locations nl;
+  if (!custom_locations(src, &nl, err, errcap)) { free(vt); return NULL; }
+  char *vr = renumber_attributes(vt, src->state, &nl, err, errcap);
   free(vt);
   if (!vr) return NULL;
   /* the clip position computed the same in the depth prepass and the colour pass (t3_gen_glsl_invariant_position) */
@@ -431,6 +467,8 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
   g->params = params;
   g->encode = encode;
   g->program = prog;
+  g->n_named = nl.n;
+  for (int i = 0; i < nl.n; i++) { g->named[i].name = nl.a[i].name; g->named[i].location = nl.a[i].location; }
   g->n_groups = src->n_groups;
   for (int i = 0; i < src->n_groups; i++) {
     const t3_bk_group_layout *L = src->groups[i];
@@ -609,6 +647,7 @@ void t3_gen_common(t3_gen_gl *g) {
     else if (!strcmp(n, "skinIndex")) slot = T3_ATTR_SKIN_INDEX;
     else if (!strcmp(n, "skinWeight")) slot = T3_ATTR_SKIN_WEIGHT;
     else if (!strcmp(n, "t3_batchId")) slot = T3_ATTR_BATCH_ID;
+    else slot = T3_ATTR_IN_NAMED;   /* the geometry's attribute of that name */
     g->attr_slot[a] = slot;
   }
   /* constants: the bytes r187 uploaded for uniforms nothing varies */

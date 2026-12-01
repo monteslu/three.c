@@ -600,7 +600,9 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
     /* a uvecN input (skinIndex) reads uint32 (t3_wgpu_attribute_uint) */
     static const WGPUVertexFormat uf[5] = { 0, WGPUVertexFormat_Uint32, WGPUVertexFormat_Uint32x2, WGPUVertexFormat_Uint32x3, WGPUVertexFormat_Uint32x4 };
     va[na] = (WGPUVertexAttribute){ .format = A->type[0] == 'u' ? uf[c] : float_format(c), .offset = 0, .shaderLocation = A->location };
-    vb[nb++] = (WGPUVertexBufferLayout){ .stepMode = WGPUVertexStepMode_Vertex, .arrayStride = 0 /* set per geometry: see below */,
+    /* (a geometry attribute by name may be an InstancedBufferAttribute: stepped per instance) */
+    vb[nb++] = (WGPUVertexBufferLayout){ .stepMode = (st->named_instanced >> a) & 1 ? WGPUVertexStepMode_Instance : WGPUVertexStepMode_Vertex,
+                                         .arrayStride = 0 /* set per geometry: see below */,
                                          .attributeCount = 1, .attributes = &va[na] };
     na++;
   }
