@@ -161,7 +161,7 @@ int main(void) {
     fprintf(stderr, "renderer skipped %d: %s\n", t3_renderer_info(r)->skipped, t3_renderer_last_error(r) ? t3_renderer_last_error(r) : "");
   int fails = 0;
   fails += check("mesh, per vertex: red, shifted to x -1", -1.0, 255, 0, 0);
-  fails += check("mesh, per vertex: nothing at x 0", -0.1, 0, 0, 0);
+  fails += check("mesh, per vertex: nothing at x -0.4 (unshifted it would cover it)", -0.4, 0, 0, 0);
   fails += check("instance 0: green at x 0.25", 0.25, 0, 255, 0);
   fails += check("instance 1: blue, shifted to x 1.75", 1.75, 0, 0, 255);
   fails += check("instance 1: nothing left at x 1.1", 1.1, 0, 0, 0);
