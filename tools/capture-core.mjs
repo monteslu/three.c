@@ -565,7 +565,9 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
     const TSL0 = await TSL_MODULE;
     const SIZES = { float: 1, vec2: 2, vec3: 3, vec4: 4 };
     const attribute = (name, type = null) => {
-      if (typeof name === 'string' && !mesh.geometry.getAttribute(name)) {
+      // (three.c's own attribute names keep r187's behaviour: a capture feature gives the geometry those)
+      const FIXED = ['position', 'normal', 'uv', 'uv1', 'uv2', 'uv3', 'color', 'tangent', 'skinIndex', 'skinWeight'];
+      if (typeof name === 'string' && !FIXED.includes(name) && !mesh.geometry.getAttribute(name)) {
         if (!SIZES[type]) throw new Error(`${stateName}: extension attribute('${name}', ${JSON.stringify(type)}): give a float type (float, vec2, vec3, vec4)`);
         // (added at once: an attribute() inside an Fn body is called while r187 builds the program)
         const size = SIZES[type], n = mesh.geometry.getAttribute('position').count;
