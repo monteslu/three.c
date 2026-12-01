@@ -333,6 +333,8 @@ t3_attribute *t3_attribute_new(t3_attr_type type, const void *data, int count, i
  * instance. Set it on an InstancedMesh's geometry by name (t3_geometry_set_named_attribute) and a program reads it
  * with TSL attribute( name ), as r187 does: the same program text as a per-vertex attribute, stepped per instance. */
 t3_attribute *t3_instanced_buffer_attribute_new(t3_attr_type type, const void *data, int count, int item_size);
+/* defined from 0.187.27: geometry attributes read by name, per vertex and per instance */
+#define T3_HAS_INSTANCED_BUFFER_ATTRIBUTE 1
 static inline float *t3_attribute_f32(t3_attribute *a) { return (float *)a->array; }
 /* BufferAttribute.addUpdateRange, in items (three.js counts components): the
  * next upload after a version bump sends only these items (ranges added
