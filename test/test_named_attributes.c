@@ -22,6 +22,11 @@
 #include "three.h"
 #include "gen/programs.h"
 
+/* (built against a three.c without InstancedBufferAttribute, to show it failing: the attributes are then plain) */
+#ifndef T3_HAS_INSTANCED_BUFFER_ATTRIBUTE
+#define t3_instanced_buffer_attribute_new t3_attribute_new
+#endif
+
 #define W 64
 #define H 32
 
