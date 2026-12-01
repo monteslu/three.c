@@ -192,3 +192,6 @@ float t3_curve_u_to_t(t3_curve *c, float u) {
 }
 
 t3_vec3 t3_curve_get_point_at(t3_curve *c, float u) { return t3_curve_get_point(c, t3_curve_u_to_t(c, u)); }
+
+/* Path, Shape, ShapeUtils, Earcut, ShapeGeometry, ExtrudeGeometry, CapsuleGeometry */
+#include "shapes.inc"

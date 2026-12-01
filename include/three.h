@@ -965,6 +965,67 @@ const float *t3_curve_get_lengths(t3_curve *c, int *count);
 void t3_curve_update_arc_lengths(t3_curve *c);
 float t3_curve_u_to_t(t3_curve *c, float u);
 
+/* ── shapes (extras/core: Path, Shape, ShapeUtils, Earcut; geometries ShapeGeometry, ExtrudeGeometry) ──
+ * three.js r187's algorithms, computed in doubles as JS does (the geometries hold Float32 attributes): the vertices,
+ * uvs, normals, index and groups three.js builds. The path calls take a t3_path or a t3_shape (a Shape is a Path).
+ * Paths and shapes are reference counted (t3_release). */
+typedef struct t3_path t3_path;
+typedef struct t3_shape t3_shape;
+/* new Path(points) / new Shape(points) (points NULL or n 0: empty) */
+t3_path *t3_path_new(const t3_vec2 *points, int n);
+t3_shape *t3_shape_new(const t3_vec2 *points, int n);
+void t3_path_set_from_points(void *path, const t3_vec2 *points, int n);
+void t3_path_move_to(void *path, float x, float y);
+void t3_path_line_to(void *path, float x, float y);
+void t3_path_quadratic_curve_to(void *path, float cpx, float cpy, float x, float y);
+void t3_path_bezier_curve_to(void *path, float cp1x, float cp1y, float cp2x, float cp2y, float x, float y);
+void t3_path_spline_thru(void *path, const t3_vec2 *points, int n);
+void t3_path_arc(void *path, float x, float y, float radius, float start_angle, float end_angle, bool clockwise);
+void t3_path_absarc(void *path, float x, float y, float radius, float start_angle, float end_angle, bool clockwise);
+void t3_path_ellipse(void *path, float x, float y, float x_radius, float y_radius, float start_angle, float end_angle,
+                     bool clockwise, float rotation);
+void t3_path_absellipse(void *path, float x, float y, float x_radius, float y_radius, float start_angle, float end_angle,
+                        bool clockwise, float rotation);
+void t3_path_close_path(void *path);   /* CurvePath.closePath */
+/* CurvePath.getPoints(divisions) / getSpacedPoints(divisions): malloc'd points to *out (free them), their count */
+int t3_path_get_points(void *path, int divisions, t3_vec2 **out);
+int t3_path_get_spaced_points(void *path, int divisions, t3_vec2 **out);
+float t3_path_get_length(void *path);
+/* shape.holes.push(hole): the shape keeps a copy of the hole as it is now */
+void t3_shape_add_hole(t3_shape *shape, const t3_path *hole);
+int t3_shape_hole_count(const t3_shape *shape);
+/* ShapeUtils.area / isClockWise / triangulateShape: faces (3 indices each, into the contour then each hole in
+ * order) malloc'd to *faces, their count returned; a closing point equal to the first is ignored, as three.js does */
+float t3_shape_utils_area(const t3_vec2 *contour, int n);
+bool t3_shape_utils_is_clock_wise(const t3_vec2 *points, int n);
+int t3_shape_utils_triangulate_shape(const t3_vec2 *contour, int n, const t3_vec2 *const *holes, const int *hole_n,
+                                     int hole_count, int **faces);
+/* Earcut.triangulate(data, holeIndices, dim): n numbers in data; malloc'd vertex indices to *out, their count */
+int t3_earcut_triangulate(const float *data, int n, const int *hole_indices, int hole_count, int dim, int **out);
+/* new ShapeGeometry(shape, curveSegments = 12): indexed, normals (0, 0, 1), world uvs; no groups */
+t3_geometry *t3_shape_geometry_new(const t3_shape *shape, int curve_segments);
+/* new ShapeGeometry([shapes...], curveSegments): a group per shape (material index = its position) */
+t3_geometry *t3_shape_geometry_new_multi(const t3_shape *const *shapes, int n, int curve_segments);
+/* ExtrudeGeometry's options (three.js's defaults from t3_extrude_options_default; bevel_size NAN = bevelThickness -
+ * 0.1, three.js's default). extrudePath is not supported yet. */
+typedef struct {
+  int curve_segments;       /* 12 */
+  int steps;                /* 1 */
+  float depth;              /* 1 */
+  bool bevel_enabled;       /* true */
+  float bevel_thickness;    /* 0.2 */
+  float bevel_size;         /* NAN: bevel_thickness - 0.1 */
+  float bevel_offset;       /* 0 */
+  int bevel_segments;       /* 3 */
+} t3_extrude_options;
+t3_extrude_options t3_extrude_options_default(void);
+/* new ExtrudeGeometry(shapes, options): non-indexed, position / uv (WorldUVGenerator) / normal
+ * (computeVertexNormals), groups 0 (caps) and 1 (sides) per shape; options NULL = the defaults */
+t3_geometry *t3_extrude_geometry_new(const t3_shape *const *shapes, int n, const t3_extrude_options *options);
+/* new CapsuleGeometry(radius = 1, height = 1, capSegments = 4, radialSegments = 8, heightSegments = 1) */
+t3_geometry *t3_capsule_geometry_new(float radius, float height, int cap_segments, int radial_segments,
+                                     int height_segments);
+
 /* ── loaders ───────────────────────────────────────────────────────── */
 /* BufferGeometryLoader.parse on the JSON text; NULL if it is not a
  * BufferGeometry document with a position attribute. */
