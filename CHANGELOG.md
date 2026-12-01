@@ -5,6 +5,16 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.27 (2026-12-01)
+
+### Added
+- **Geometry attributes read by name, per vertex and per instance**: a program that reads TSL `attribute( name, type )` on a name outside three.c's own slots (an extension's, or a game's surface) binds the geometry's attribute of that name (`t3_geometry_set_named_attribute`), as r187 does. `t3_instanced_buffer_attribute_new` makes r187's `InstancedBufferAttribute` (`t3_attribute.mesh_per_attribute`): set on an InstancedMesh's geometry, it is stepped per instance with the same program text (GLES: divisor; WebGPU: an instance-step vertex buffer). GLES places such attributes at locations the program leaves free and draws through a VAO kept per program; WebGPU binds them by name. A draw whose geometry lacks one is skipped and named in the renderer's error. Geometries with named attributes are not auto-instanced (their attributes are their own). The capture gives its geometry each attribute an extension reads (r187 otherwise compiles the constant 0 for a missing one); give `attribute()` its type (float, vec2, vec3, vec4). `T3_HAS_INSTANCED_BUFFER_ATTRIBUTE` says it exists. `test/test_named_attributes.c` (GLES and WebGPU): a mesh coloured and shifted by per-vertex attributes and an InstancedMesh by per-instance ones; its control gives the instanced geometry per-vertex attributes and must fail.
+- **Path, Shape, ShapeUtils, Earcut, ShapeGeometry, ExtrudeGeometry, CapsuleGeometry**: r187's algorithms, computed in doubles as JS computes (`t3_path_*`, `t3_shape_*`, `t3_shape_utils_*`, `t3_earcut_triangulate`, `t3_shape_geometry_new` / `_multi`, `t3_extrude_geometry_new` with `t3_extrude_options`: depth, steps, curve segments, bevels, holes, the WorldUVGenerator's uvs and the cap / side groups; `t3_capsule_geometry_new`). `extrudePath` is not supported yet. `test/test_shapes.c` and `test/test_shapes.mjs` build 21 cases with three.c and with three.js r187 and compare positions, normals and uvs (within 1e-5; worst 3.6e-6), index buffers and groups (exact); the control compares each case with another and must fail.
+
+### Fixed
+- **CylinderGeometry / ConeGeometry with a zero radius**: no zero-area tip triangles, as r187's generateTorso (a 12-segment cone is 24 triangles, was 36; index buffer and groups now equal three.js's). `test/test_cylinder_tips.c` with a control.
+- **TSL `cameraPosition` in an extension program**: the capture stopped ("uniforms that change with the renderer and have no property: render.cameraPosition") unless the state had transmission; r187's render-group camera position is now a property of every state. `test/test_camera_position.c` (GLES and WebGPU) with a control.
+
 ## v0.187.26 (2026-11-28)
 
 ### Added
