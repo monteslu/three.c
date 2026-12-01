@@ -387,9 +387,9 @@ t3_geometry *t3_cylinder_geometry_new(float rt, float rb, float h, int rs, int h
     for (int y = 0; y < hs; y++) {
       uint32_t a = rows[y * (rs + 1) + x], bb = rows[(y + 1) * (rs + 1) + x];
       uint32_t c = rows[(y + 1) * (rs + 1) + x + 1], d = rows[y * (rs + 1) + x + 1];
-      push_tri(&b, a, bb, d);
-      push_tri(&b, bb, c, d);
-      count += 6;
+      /* (a cone's tip has no area: three.js skips its triangles) */
+      if (rt > 0 || y != 0) { push_tri(&b, a, bb, d); count += 3; }
+      if (rb > 0 || y != hs - 1) { push_tri(&b, bb, c, d); count += 3; }
     }
   free(rows);
   t3_geometry_add_group(g, gs, count, 0);

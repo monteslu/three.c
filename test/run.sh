@@ -140,6 +140,24 @@ if node tools/gen-project-table.mjs --name a2ctab --out build/test/a2ctab --stat
 else
   echo "FAIL  test_alpha_coverage (gen-project-table)"; fail=1
 fi
+# CylinderGeometry with a zero radius has no tip triangles (index buffers and groups equal to three.js's); the control
+# expects the old counts and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_cylinder_tips.c build/native/libthree.a -lz -lm -o build/test/test_cylinder_tips
+run test_cylinder_tips ./build/test/test_cylinder_tips
+run test_cylinder_tips_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_cylinder_tips >/dev/null"
+# geometry attributes read by name (TSL attribute( name )), per vertex and per instance (InstancedBufferAttribute): table
+# namedtab from test/extensions/named.mjs; the control gives the instanced geometry per-vertex attributes and must fail
+mkdir -p build/test/namedtab
+printf 'basic+xnamed\nbasic+inst+xnamed\nbasic+instbig+xnamed\n' > build/test/namedtab/states.txt
+if node tools/gen-project-table.mjs --name namedtab --out build/test/namedtab --states build/test/namedtab/states.txt \
+     --cache build/test/namedtab/cache --extend test/extensions/named.mjs >/dev/null 2>&1; then
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_named_attributes.c build/test/namedtab/namedtab_gl.c \
+    build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_named_attributes
+  run test_named_attributes env EGL_PLATFORM=surfaceless ./build/test/test_named_attributes
+  run test_named_attributes_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_named_attributes >/dev/null 2>&1"
+else
+  echo "FAIL  test_named_attributes (gen-project-table)"; fail=1
+fi
 # every optional vertex attribute at once on an InstancedMesh (uv1, vertex and instance colours, tangents,
 # five maps): the WebGPU vertex buffers three.c binds stay inside the 8 every device has. A table of the
 # test's own state; GLES here, WebGPU (against this frame) below. The control (white instances) must fail.
@@ -266,6 +284,17 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_CONTROL=1 ./build/test/test_render_transparent_wgpu > /dev/null 2>&1; st=$?; set -e
   if [ $st = 1 ]; then echo "ok    test_render_transparent_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_render_transparent_wgpu_control (no WebGPU adapter)"
   else echo "FAIL  test_render_transparent_wgpu_control (the control passed)"; fail=1; fi
+  # geometry attributes read by name, per vertex and per instance, on WebGPU (the GLES run is above); the control must fail
+  if [ -f build/test/namedtab/namedtab_wgpu.c ]; then
+    "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_named_attributes.c build/test/namedtab/namedtab_wgpu.c \
+      build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_named_attributes_wgpu
+    set +e; ./build/test/test_named_attributes_wgpu > build/test/test_named_attributes_wgpu.log 2>&1; st=$?; set -e
+    if [ $st = 0 ]; then echo "ok    test_named_attributes_wgpu"; elif [ $st = 77 ]; then echo "skip  test_named_attributes_wgpu (no WebGPU adapter)"
+    else echo "FAIL  test_named_attributes_wgpu"; grep -v "^Warning" build/test/test_named_attributes_wgpu.log; fail=1; fi
+    set +e; T3_TEST_CONTROL=1 ./build/test/test_named_attributes_wgpu > /dev/null 2>&1; st=$?; set -e
+    if [ $st = 1 ]; then echo "ok    test_named_attributes_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_named_attributes_wgpu_control (no WebGPU adapter)"
+    else echo "FAIL  test_named_attributes_wgpu_control (the control passed)"; fail=1; fi
+  fi
   # material.alpha_to_coverage on WebGPU (the pipeline's alphaToCoverageEnabled); the control must fail
   if [ -f build/test/a2ctab/a2ctab_wgpu.c ]; then
     "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_alpha_coverage.c build/test/a2ctab/a2ctab_wgpu.c \
