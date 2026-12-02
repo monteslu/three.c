@@ -410,6 +410,18 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; EGL_PLATFORM=surfaceless ./build/test/test_texture_parity > build/test/test_texture_parity.log 2>&1; st=$?; set -e
   if [ $st = 0 ]; then echo "ok    test_texture_parity"; elif [ $st = 77 ]; then echo "skip  test_texture_parity (no GLES context or WebGPU adapter)"
   else echo "FAIL  test_texture_parity"; grep -v '^Warning' build/test/test_texture_parity.log; fail=1; fi
+  # texture.onUpdate + renderer.initTexture: pixels dropped after the upload draw the kept texture's picture, follow
+  # sampler and colour space changes (GLES, WebGPU core and compat); the control frees them before the upload and must fail
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_on_update.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_on_update
+  set +e; EGL_PLATFORM=surfaceless ./build/test/test_texture_on_update > build/test/test_texture_on_update.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_texture_on_update"; elif [ $st = 77 ]; then echo "skip  test_texture_on_update (no GLES context or WebGPU adapter)"
+  else echo "FAIL  test_texture_on_update"; grep -v '^Warning' build/test/test_texture_on_update.log; fail=1; fi
+  set +e; T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_texture_on_update > build/test/test_texture_on_update_control.log 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_texture_on_update_control (no GLES context or WebGPU adapter)"
+  elif [ $st != 0 ] && grep -q "FAIL  GLES: the dropped texture draws the kept texture's picture" build/test/test_texture_on_update_control.log \
+    && grep -q "FAIL  WebGPU: the dropped texture draws the kept texture's picture" build/test/test_texture_on_update_control.log; then echo "ok    test_texture_on_update_control"
+  else echo "FAIL  test_texture_on_update_control (the control passed)"; fail=1; fi
   # the blend modes on WebGPU (the GLES run is in the loop above)
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_blend_modes.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_blend_modes_wgpu

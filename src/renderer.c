@@ -1417,6 +1417,7 @@ static void bind_cube_texture(t3_texture *t, int unit) {
     tg->max_mip = log2f((float)(t->width > t->height ? t->width : t->height));
   }
   tg->version = t->version;
+  if (t->on_update) t->on_update(t);   /* texture.onUpdate */
 }
 
 /* a DataArrayTexture (uploadTexture's isDataArrayTexture branch): its layers
@@ -1435,7 +1436,36 @@ static void bind_array_texture(t3_texture *t, int unit) {
     texture_params(0x8C1A, t);
     if (needs_mipmaps(t)) glGenerateMipmap(0x8C1A);
     tg->version = t->version;
+    if (t->on_update) t->on_update(t);   /* texture.onUpdate */
   }
+}
+
+/* A 2D RGBA8 texture uploaded here whose pixels an onUpdate dropped, and whose colour space then changed (sRGB to
+ * none or back): level 0 is read back (the bytes as stored: a read is not decoded) and specified again in the other
+ * internal format, then the mip chain made again, as an upload of the same pixels in the new colour space gives.
+ * (With its pixels kept the texture keeps its format until a new version, as three.js does.) Bound on the active unit. */
+static void gl_recolor(t3_texture *t, texture_gl *tg, GLenum ifmt) {
+  size_t n = (size_t)tg->up_w * (size_t)tg->up_h * 4;
+  uint8_t *px = malloc(n);
+  T3_CHECK_ALLOC(px);
+  GLint rfb = 0, pack = 4;
+  glGetIntegerv(0x8CAA /* GL_READ_FRAMEBUFFER_BINDING */, &rfb);
+  glGetIntegerv(0x0D05 /* GL_PACK_ALIGNMENT */, &pack);
+  GLuint fb;
+  glGenFramebuffers(1, &fb);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, fb);
+  glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tg->tex, 0);
+  glPixelStorei(0x0D05 /* GL_PACK_ALIGNMENT */, 1);
+  glReadPixels(0, 0, tg->up_w, tg->up_h, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  glPixelStorei(0x0D05 /* GL_PACK_ALIGNMENT */, pack);
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)rfb);
+  glDeleteFramebuffers(1, &fb);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+  glTexImage2D(GL_TEXTURE_2D, 0, (GLint)ifmt, tg->up_w, tg->up_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, px);
+  glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+  free(px);
+  if (needs_mipmaps(t)) glGenerateMipmap(GL_TEXTURE_2D);
+  tg->up_ifmt = ifmt;
 }
 
 static void bind_texture(t3_texture *t, int unit) {
@@ -1470,8 +1500,15 @@ static void bind_texture(t3_texture *t, int unit) {
     free(tmp);
     texture_params(GL_TEXTURE_2D, t);
     if (needs_mipmaps(t)) glGenerateMipmap(GL_TEXTURE_2D);
+    /* (__maxMipLevel: a filter change after an onUpdate dropped the pixels keeps the mip chain's filters) */
+    tg->max_mip = needs_mipmaps(t) ? log2f((float)(t->width > t->height ? t->width : t->height)) : 0;
     tg->sampler = sampler_key(t);
-  } else if (tg->sampler && tg->sampler != sampler_key(t)) {
+  } else if (!t->pixels && tg->up_w && !tg->borrowed && (tg->up_ifmt == GL_RGBA8 || tg->up_ifmt == 0x8C43 /* GL_SRGB8_ALPHA8 */) &&
+             gl_internal_format(t) != tg->up_ifmt && (gl_internal_format(t) == GL_RGBA8 || gl_internal_format(t) == 0x8C43)) {
+    tu_activate(unit);
+    gl_recolor(t, tg, gl_internal_format(t));
+  }
+  if (!upload && tg->sampler && tg->sampler != sampler_key(t)) {
     /* wrap, filter or anisotropy changed since the upload: the WebGPU backend
      * makes its sampler from these fields at every draw, so GL follows them
      * too (a resource texture is never re-uploaded) */
@@ -1480,6 +1517,7 @@ static void bind_texture(t3_texture *t, int unit) {
     tg->sampler = sampler_key(t);
   }
   tg->version = t->version;
+  if (upload && t->on_update) t->on_update(t);   /* texture.onUpdate */
 }
 
 /* ── render targets (WebGLTextures.setupRenderTarget) ────────────── */
@@ -2722,6 +2760,17 @@ void t3_renderer_compile(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   t3_object_traverse(scene, compile_lights, r);
   setup_lights(r, cam); ies_update_matrices(r);
   t3_object_traverse(scene, compile_object, r);
+}
+
+/* renderer.initTexture( texture ): uploads it now (WebGPU: Textures.updateTexture; GL: setTexture2D / setTextureCube
+ * on unit 0), not at its first draw; its onUpdate runs as at a draw's upload */
+void t3_renderer_init_texture(t3_renderer *r, t3_texture *t) {
+  if (!r || !t || !t->pixels || t->gpu_made) return;
+#ifdef T3_WGPU
+  if (r->wgpu) { t3_wgpu_texture(r->wgpu, t); return; }
+#endif
+  if (t->is_cube) bind_cube_texture(t, 0);
+  else bind_texture(t, 0);
 }
 
 void t3_renderer_render_prepass(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
