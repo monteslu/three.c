@@ -170,7 +170,9 @@ void **t3_wgpu_geometry_morph_slot(t3_geometry *g);
  * each vertex's items side by side, so a draw binds one buffer for all of them: NULL when the geometry has fewer
  * than two such attributes or keeps changing them; off[slot] the slot's float offset in a vertex (255: not in it),
  * stride the floats a vertex */
-WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[T3_ATTR_COUNT], uint8_t *stride, uint32_t *base);
+#define T3_WGPU_INTER_SLOTS (T3_ATTR_COUNT + 8)
+WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[T3_WGPU_INTER_SLOTS], uint8_t *stride, uint32_t *base,
+                                        const t3_attribute *named[T3_WGPU_INTER_SLOTS - T3_ATTR_COUNT]);
 
 /* read a view's texture back (RGBA8), blocking: for checks and the bench */
 bool t3_wgpu_read_rgba8(t3_wgpu *w, void *texture_slot, int width, int height, uint8_t *out);

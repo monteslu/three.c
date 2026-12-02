@@ -215,9 +215,10 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   uint32_t first_instance = 0;
   /* the geometry's interleaved buffer (its static float attributes side by side): one bind for all the program reads
    * of it, each at its offset (an input with more components than the geometry's items reads its own buffer) */
-  uint8_t ioff[T3_ATTR_COUNT], istride = 0;
+  uint8_t ioff[T3_WGPU_INTER_SLOTS], istride = 0;
+  const t3_attribute *inamed[T3_WGPU_INTER_SLOTS - T3_ATTR_COUNT];
   uint32_t ibase = 0;
-  WGPUBuffer ib = t3_wgpu_geometry_interleaved(w, g, ioff, &istride, &ibase);
+  WGPUBuffer ib = t3_wgpu_geometry_interleaved(w, g, ioff, &istride, &ibase, inamed);
   bool ib_bound = false;
   int ib_at = -1;          /* (its place among the draw's vertex buffers) */
   bool other_vertex = false;   /* another per-vertex buffer is bound */
@@ -289,6 +290,23 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
         if (k < rec.nn && (A->type[0] == 'v' ? A->type[3] - '0' : 1) == ga->item_size) { REC_INPUT(a, rec.off_named[k]); continue; }
       }
       if (ga->mesh_per_attribute) st.named_instanced |= (uint16_t)(1u << a);
+    }
+    if (slot == T3_ATTR_IN_NAMED && !ga->mesh_per_attribute && ib && A->type[0] != 'u' &&
+        (A->type[0] == 'v' ? A->type[3] - '0' : 1) == ga->item_size) {
+      /* a per-vertex attribute by name in the geometry's interleaved buffer */
+      int k = 0;
+      while (k < T3_WGPU_INTER_SLOTS - T3_ATTR_COUNT && inamed[k] != ga) k++;
+      if (k < T3_WGPU_INTER_SLOTS - T3_ATTR_COUNT && ioff[T3_ATTR_COUNT + k] != 255) {
+        if (!ib_bound) {
+          if (ns < 12) st.strides[ns++] = istride;
+          ib_at = nvb;
+          vbs[nvb] = ib; voffs[nvb++] = 0;
+          ib_bound = true;
+        }
+        st.inter_mask |= (uint16_t)(1u << a);
+        st.inter_off[a] = ioff[T3_ATTR_COUNT + k];
+        continue;
+      }
     }
     if (!ga->mesh_per_attribute) other_vertex = true;
     if (ns < 12) st.strides[ns++] = (uint8_t)ga->item_size;

@@ -430,6 +430,10 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     set +e; ./build/test/test_named_attributes_wgpu > build/test/test_named_attributes_wgpu.log 2>&1; st=$?; set -e
     if [ $st = 0 ]; then echo "ok    test_named_attributes_wgpu"; elif [ $st = 77 ]; then echo "skip  test_named_attributes_wgpu (no WebGPU adapter)"
     else echo "FAIL  test_named_attributes_wgpu"; grep -v "^Warning" build/test/test_named_attributes_wgpu.log; fail=1; fi
+    # (the same with every attribute in its own buffer: named per-vertex attributes are interleaved with the geometry's by default)
+    set +e; T3_TEST_WGPU_SEPARATE=1 ./build/test/test_named_attributes_wgpu > build/test/test_named_attributes_wgpu_separate.log 2>&1; st=$?; set -e
+    if [ $st = 0 ]; then echo "ok    test_named_attributes_wgpu_separate"; elif [ $st = 77 ]; then echo "skip  test_named_attributes_wgpu_separate (no WebGPU adapter)"
+    else echo "FAIL  test_named_attributes_wgpu_separate"; grep -v "^Warning" build/test/test_named_attributes_wgpu_separate.log; fail=1; fi
     set +e; T3_TEST_CONTROL=1 ./build/test/test_named_attributes_wgpu > /dev/null 2>&1; st=$?; set -e
     if [ $st = 1 ]; then echo "ok    test_named_attributes_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_named_attributes_wgpu_control (no WebGPU adapter)"
     else echo "FAIL  test_named_attributes_wgpu_control (the control passed)"; fail=1; fi

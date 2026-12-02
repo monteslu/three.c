@@ -1323,11 +1323,12 @@ WGPUBuffer t3_wgpu_index(t3_wgpu *w, t3_attribute *a, uint32_t *index_format, ui
  * attribute beside a shared shape, bind one buffer and upload it once, as r187 binds the attributes' own buffers).
  * A set is found by its attributes' serials (never reused, unlike an address), slot by slot, and lives while a
  * geometry uses it. */
+#define IS T3_WGPU_INTER_SLOTS   /* the geometry's slots, then its per-vertex attributes by name (in its order) */
 struct iset {
-  uint32_t key[T3_ATTR_COUNT];   /* each slot's attribute serial, 0 for none */
+  uint32_t key[IS];              /* each slot's attribute serial, 0 for none */
   uint32_t hash;
-  uint32_t ver[T3_ATTR_COUNT];   /* the versions the buffer holds */
-  uint8_t off[T3_ATTR_COUNT], stride;
+  uint32_t ver[IS];              /* the versions the buffer holds */
+  uint8_t off[IS], stride;
   struct vbuf *vb;               /* its own buffer, once it has moved out of the arena (above) */
   t3_wgpu *w; uint32_t gen, base, base_n; /* its arena's generation (0: none), its first vertex there and its vertices */
   int remakes;
@@ -1343,7 +1344,7 @@ static void iset_leave(struct iset *S) {
 struct gpriv {
   void *morph;
   struct iset *set;
-  const t3_attribute *a[T3_ATTR_COUNT]; uint32_t gver;
+  const t3_attribute *a[IS]; uint32_t gver;
   int builds;        /* a geometry whose attributes keep changing is drawn from per-attribute buffers instead */
   bool off_for_good;
 };
@@ -1382,9 +1383,9 @@ static void iset_unref(struct iset *S) {
   vb_drop(S->vb);
   free(S);
 }
-static struct iset *iset_find(const uint32_t key[T3_ATTR_COUNT]) {
+static struct iset *iset_find(const uint32_t key[IS]) {
   uint32_t h = 2166136261u;
-  for (int s = 0; s < T3_ATTR_COUNT; s++) h = (h ^ key[s]) * 16777619u;
+  for (int s = 0; s < IS; s++) h = (h ^ key[s]) * 16777619u;
   h *= 2654435761u;
   if (iset_table)
     for (struct iset *S = iset_table[h >> (32 - iset_bits)]; S; S = S->next)
@@ -1413,24 +1414,31 @@ static struct iset *iset_find(const uint32_t key[T3_ATTR_COUNT]) {
   iset_n++;
   return S;
 }
-WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[T3_ATTR_COUNT], uint8_t *stride, uint32_t *base) {
+/* the attributes a geometry interleaves, slot by slot: its float32 per-vertex inputs (the instance slots and
+ * skinIndex, a uint input, are not), then its float32 per-vertex attributes by name, in its order */
+static void inter_candidates(const t3_geometry *g, int count, const t3_attribute *c[IS]) {
+  for (int s = 0; s < T3_ATTR_COUNT; s++) c[s] = inter_slot(s) && inter_attr(g->attributes[s], count) ? g->attributes[s] : NULL;
+  int k = T3_ATTR_COUNT;
+  for (int i = 0; i < g->named_count && k < IS; i++)
+    if (inter_attr(g->named[i].attribute, count)) c[k++] = g->named[i].attribute;
+  while (k < IS) c[k++] = NULL;
+}
+WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[IS], uint8_t *stride, uint32_t *base,
+                                        const t3_attribute *named[IS - T3_ATTR_COUNT]) {
   const t3_attribute *pos = g->attributes[T3_ATTR_POSITION];
   if (!pos || inter_disabled()) return NULL;
   struct gpriv *gp = gpriv_of(g);
   if (gp->off_for_good) return NULL;
   /* the geometry's attributes as when it found its set (it holds them, so the same addresses are the same objects;
-   * a slot changed moves its version) */
-  bool same = gp->set && gp->gver == g->version;
-  for (int s = 0; s < T3_ATTR_COUNT && same; s++) {
-    const t3_attribute *a = inter_slot(s) && inter_attr(g->attributes[s], pos->count) ? g->attributes[s] : NULL;
-    same = a == gp->a[s];
-  }
+   * a slot changed, or an attribute by name set, moves its version) */
+  const t3_attribute *cand[IS];
+  inter_candidates(g, pos->count, cand);
+  bool same = gp->set && gp->gver == g->version && !memcmp(cand, gp->a, sizeof cand);
   if (!same) {
-    uint32_t key[T3_ATTR_COUNT];
-    for (int s = 0; s < T3_ATTR_COUNT; s++) {
-      t3_attribute *a = inter_slot(s) && inter_attr(g->attributes[s], pos->count) ? g->attributes[s] : NULL;
-      gp->a[s] = a;
-      key[s] = a ? attr_serial(a) : 0;
+    uint32_t key[IS];
+    for (int s = 0; s < IS; s++) {
+      gp->a[s] = cand[s];
+      key[s] = cand[s] ? attr_serial((t3_attribute *)cand[s]) : 0;
     }
     gp->gver = g->version;
     struct iset *S = iset_find(key);
@@ -1444,7 +1452,7 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
   struct iset *S = gp->set;
   struct rarena *A = S->own ? NULL : S->w == w ? arena_by_gen(w, S->gen) : NULL;
   bool current = S->made && (S->own ? S->vb && S->vb->current && S->w == w : A != NULL);
-  for (int s = 0; s < T3_ATTR_COUNT && current; s++) current = !gp->a[s] || gp->a[s]->version == S->ver[s];
+  for (int s = 0; s < IS && current; s++) current = !gp->a[s] || gp->a[s]->version == S->ver[s];
   if (!current) {
     bool changed = S->made && S->w == w;   /* (not its first making, nor an arena replaced: its attributes changed) */
     if (changed && ++gp->builds > 3) { gp->off_for_good = true; return NULL; }
@@ -1453,7 +1461,7 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
     iset_leave(S);
     S->w = w;
     int n = 0, fl = 0;
-    for (int s = 0; s < T3_ATTR_COUNT; s++) {
+    for (int s = 0; s < IS; s++) {
       const t3_attribute *a = gp->a[s];
       S->ver[s] = a ? a->version : 0;
       S->off[s] = a ? (uint8_t)fl : 255;
@@ -1465,7 +1473,7 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
     if (!bytes) return NULL;
     float *data = malloc(bytes);
     T3_CHECK_ALLOC(data);
-    for (int s = 0; s < T3_ATTR_COUNT; s++) {
+    for (int s = 0; s < IS; s++) {
       const t3_attribute *a = gp->a[s];
       if (!a) continue;
       const float *src = a->array;
@@ -1489,6 +1497,7 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
     if (!S->own) A = arena_by_gen(w, S->gen);
   }
   memcpy(off, S->off, sizeof S->off);
+  memcpy(named, gp->a + T3_ATTR_COUNT, sizeof(gp->a[0]) * (IS - T3_ATTR_COUNT));
   *stride = S->stride;
   *base = S->own ? 0 : S->base;
   return S->own ? S->vb->current->b : A->vb->current->b;
