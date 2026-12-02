@@ -37,21 +37,26 @@ static void device_cb(WGPURequestDeviceStatus st, WGPUDevice d, WGPUStringView m
   (void)m; *(WGPUDevice *)u1 = st == WGPURequestDeviceStatus_Success ? d : NULL; *(int *)u2 = 1;
 }
 
+static WGPUInstance inst;
+static WGPUAdapter ad;
+static WGPUDevice dev;
+static WGPUQueue queue;
+static void work_done(WGPUQueueWorkDoneStatus st, WGPUStringView m, void *u1, void *u2) { (void)st; (void)m; (void)u2; *(int *)u1 = 1; }
 static t3_renderer *wgpu_renderer(void) {
-  WGPUInstance inst = wgpuCreateInstance(NULL);
-  WGPUAdapter ad = NULL; int done = 0;
+  inst = wgpuCreateInstance(NULL);
+  int done = 0;
   WGPURequestAdapterOptions ao = { .powerPreference = WGPUPowerPreference_LowPower, .featureLevel = WGPUFeatureLevel_Compatibility };
   wgpuInstanceRequestAdapter(inst, &ao, (WGPURequestAdapterCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = adapter_cb, .userdata1 = &ad, .userdata2 = &done });
   while (!done) wgpuInstanceProcessEvents(inst);
   if (!ad) return NULL;
-  WGPUDevice dev = NULL;
   WGPUDeviceDescriptor dd = { 0 };
   done = 0;
   wgpuAdapterRequestDevice(ad, &dd, (WGPURequestDeviceCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = device_cb, .userdata1 = &dev, .userdata2 = &done });
   while (!done) wgpuInstanceProcessEvents(inst);
   if (!dev) return NULL;
   t3_renderer *r = t3_renderer_new(64, 64);
-  t3_renderer_use_wgpu(r, dev, wgpuDeviceGetQueue(dev), WGPUTextureFormat_RGBA8Unorm);
+  queue = wgpuDeviceGetQueue(dev);
+  t3_renderer_use_wgpu(r, dev, queue, WGPUTextureFormat_RGBA8Unorm);
   return r;
 }
 
@@ -107,6 +112,19 @@ int main(void) {
   t3_renderer_destroy(r);
   int during = gl_deletes - before;
   printf("test_wgpu_destroy (%s): %d GL delete calls while rendering, %d in t3_renderer_destroy\n", control ? "gles control" : "webgpu", before, during);
+  if (!control) {
+    /* the device ends before the process: the GPU work submitted is waited for, then the device is released (a process
+     * that exits with work in flight lets lavapipe compile shaders on its queue thread while exit tears its compiler
+     * down: the test crashed ~1 run in 5 that way after printing its result, on the CPU stack) */
+    int done = 0;
+    wgpuQueueOnSubmittedWorkDone(queue, (WGPUQueueWorkDoneCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = work_done, .userdata1 = &done });
+    while (!done) wgpuInstanceProcessEvents(inst);
+    wgpuQueueRelease(queue);
+    wgpuDeviceDestroy(dev);
+    wgpuDeviceRelease(dev);
+    wgpuAdapterRelease(ad);
+    wgpuInstanceRelease(inst);
+  }
   if (before || during) { fprintf(stderr, "FAIL: a %s renderer made GL delete calls\n", control ? "GLES" : "WebGPU"); return 1; }
   puts("test_wgpu_destroy: ok");
   return 0;
