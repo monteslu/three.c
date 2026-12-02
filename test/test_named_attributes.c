@@ -165,6 +165,22 @@ int main(void) {
   fails += check("instance 0: green at x 0.25", 0.25, 0, 255, 0);
   fails += check("instance 1: blue, shifted to x 1.75", 1.75, 0, 0, 255);
   fails += check("instance 1: nothing left at x 1.1", 1.1, 0, 0, 0);
+
+  /* a mesh whose geometry lacks one of them (aShift): its draw is skipped and reported, on both backends (WebGPU
+   * dropped it silently before 0.187.28) */
+  {
+    t3_scene *s2 = t3_scene_new();
+    t3_geometry *gm = t3_plane_geometry_new(1, 1, 1, 1);
+    t3_geometry_set_named_attribute(gm, "aTint", t3_attribute_new(T3_FLOAT32, red, 4, 3));
+    t3_object_add(&s2->base, t3_mesh_new(gm, m));
+    t3_renderer_render(r, s2, cam);
+    read_frame(r, px);
+    const char *why = t3_renderer_last_error(r);
+    bool ok = t3_renderer_info(r)->skipped == 1 && why && strstr(why, "by name");
+    printf("%s a geometry without aShift: %d draw(s) skipped (want 1), reported as \"%s\"\n", ok ? "ok  " : "FAIL",
+           t3_renderer_info(r)->skipped, why ? why : "");
+    fails += !ok;
+  }
   printf("test_named_attributes (" BACKEND "): %s\n", fails ? "FAIL" : "ok");
   return fails ? 1 : 0;
 }

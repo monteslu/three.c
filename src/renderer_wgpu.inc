@@ -292,11 +292,22 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
       continue;
     }
     t3_attribute *ga = slot >= 0 ? g->attributes[slot] : slot == T3_ATTR_IN_NAMED ? t3_geometry_get_named_attribute(g, A->name) : NULL;
-    if (!ga) return;   /* r187 would warn and draw garbage; three.c skips */
+    /* an attribute read by name that the geometry lacks (or holds in a form this draw cannot step) is skipped and
+     * reported, as on GLES (a silent drop left nothing to say why a mesh was missing) */
+#define NAMED_SKIP() do { \
+      gen_note(r, "a program reads a geometry attribute by name the geometry does not have (or not per vertex / per instance as drawn)"); \
+      r->info.skipped++; \
+      return; \
+    } while (0)
+    if (!ga) {   /* r187 would warn and draw garbage; three.c skips */
+      if (slot == T3_ATTR_IN_NAMED) NAMED_SKIP();
+      return;
+    }
     if (slot == T3_ATTR_IN_NAMED) {
       /* an InstancedBufferAttribute steps per instance: only on an InstancedMesh, one item an instance (WebGPU has no
        * divisor), and never in a batch of meshes */
-      if (ga->type != T3_FLOAT32 || (ga->mesh_per_attribute && (o->type != T3_INSTANCED_MESH || ga->mesh_per_attribute != 1 || batched))) return;
+      if (ga->type != T3_FLOAT32 || (ga->mesh_per_attribute && (o->type != T3_INSTANCED_MESH || ga->mesh_per_attribute != 1 || batched))) NAMED_SKIP();
+#undef NAMED_SKIP
       if (ga->mesh_per_attribute && use_rec) {
         int k = 0;
         while (k < rec.nn && rec.named[k] != ga) k++;
