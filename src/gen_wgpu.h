@@ -44,6 +44,10 @@ typedef struct {
    * float offset inter_off[a]; those attributes share one vertex buffer, its stride in strides at its place */
   uint16_t inter_mask;
   uint8_t inter_off[16];
+  /* MRT (t3_external_target.mrt_count): the pass's extra colour targets, their formats, and how many of them this
+   * draw writes (its program's outputs beyond the colour; the rest have a write mask of none) */
+  uint8_t mrt_n, mrt_write;
+  WGPUTextureFormat mrt_fmt[3];
   WGPUTextureFormat color, depth;
 } t3_wgpu_state;
 
@@ -59,6 +63,9 @@ typedef struct {
   int vx, vy, vw, vh;         /* viewport (top-left origin, as WebGPU) */
   float dmin, dmax;           /* its depth range (both 0 = 0..1) */
   bool scissor; int sx, sy, sw, sh;
+  /* MRT: extra colour attachments (locations 1..mrt_n), loaded with load_color, else cleared to 0 */
+  int mrt_n;
+  WGPUTextureView mrt[3], mrt_resolve[3];
 } t3_wgpu_pass;
 void t3_wgpu_begin_frame(t3_wgpu *w, size_t stream_estimate);
 void t3_wgpu_begin_pass(t3_wgpu *w, const t3_wgpu_pass *p);

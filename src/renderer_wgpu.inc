@@ -200,6 +200,12 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   st.instance = batched ? 2 : o->type == T3_INSTANCED_MESH ? 1 : 0;
   st.color = (WGPUTextureFormat)r->wg_pass_format;
   st.depth = (WGPUTextureFormat)r->wg_depth_format;
+  if (r->wg_mrt_n && st.color) {   /* MRT: the extra targets this draw's program writes (opaque, unless blended ones may) */
+    st.mrt_n = (uint8_t)r->wg_mrt_n;
+    for (int k = 0; k < r->wg_mrt_n; k++) st.mrt_fmt[k] = (WGPUTextureFormat)r->wg_mrt_fmt[k];
+    int n = gl->src->outputs > 1 && st.color_write && (!st.blend || r->wg_mrt_blended) ? gl->src->outputs - 1 : 0;
+    st.mrt_write = (uint8_t)(n < r->wg_mrt_n ? n : r->wg_mrt_n);
+  }
   st.samples = (uint8_t)r->wg_samples;
   st.a2c = state->alpha_to_coverage && st.samples > 1;   /* (r187 WebGPUPipelineUtils: alphaToCoverage && sampleCount > 1) */
   if (!st.depth) st.depth_test = st.depth_write = 0;
@@ -397,12 +403,13 @@ static void wgpu_output_pass(t3_renderer *r, WGPUTextureView scene_view, WGPUTex
 /* the attachments a render (or clear) draws into: the render target's, or
  * the canvas side's (r187's linear RGBA16F target, or the output texture
  * itself when the output needs no conversion) */
-typedef struct { WGPUTextureView color, resolve, later, depth, out; bool direct, ext; } wgpu_dest;
+typedef struct { WGPUTextureView color, resolve, later, depth, out; bool direct, ext; int mrt_n; WGPUTextureView mrt[3], mrt_resolve[3]; } wgpu_dest;
 static bool depth_has_stencil(int f) { return f == WGPUTextureFormat_Depth24PlusStencil8 || f == WGPUTextureFormat_Depth32FloatStencil8 || f == WGPUTextureFormat_Stencil8; }
 static void wgpu_destination(t3_renderer *r, wgpu_dest *d) {
   t3_wgpu *w = r->wgpu;
   memset(d, 0, sizeof *d);
   r->wg_flip = false;
+  r->wg_mrt_n = 0;
   if (!r->target && r->has_ext_target) {
     /* the embedder's attachments, drawn into directly: the output conversion
      * (sRGB encode, tone mapping) is the embedder's own pass */
@@ -418,6 +425,19 @@ static void wgpu_destination(t3_renderer *r, wgpu_dest *d) {
     r->wg_depth_format = et->depth ? et->depth_format : 0;
     r->wg_samples = et->samples > 1 ? et->samples : 1;
     r->wg_flip = et->flip_y;
+    /* MRT: the embedder's extra attachments, resolved as the colour is */
+    if (et->color && et->mrt_count > 0 && t3_wgpu_compat(r->wgpu))
+      gen_note(r, "MRT attachments need a core WebGPU device (compatibility mode): the colour alone is drawn (t3_renderer_mrt_supported)");
+    else if (et->color && et->mrt_count > 0) {
+      d->mrt_n = r->wg_mrt_n = et->mrt_count < 3 ? et->mrt_count : 3;
+      for (int k = 0; k < d->mrt_n; k++) {
+        d->mrt[k] = (WGPUTextureView)et->mrt[k];
+        /* (resolved at the pass's end with keep_multisampled too: the passes after draw only into the colour) */
+        d->mrt_resolve[k] = et->samples > 1 ? (WGPUTextureView)et->mrt_resolve[k] : NULL;
+        r->wg_mrt_fmt[k] = et->mrt_format[k];
+      }
+      r->wg_mrt_blended = et->mrt_blended;
+    }
     return;
   }
   if (r->target) {
@@ -458,7 +478,8 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   t3_color cc = bg_color ? scene->background : r->clear_color;
   bool clear = bg_color || r->auto_clear;
   t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth, .load_color = !clear, .load_depth = !r->auto_clear,
-                     .clear = { cc.r, cc.g, cc.b, bg_color ? 1 : r->clear_alpha } };
+                     .clear = { cc.r, cc.g, cc.b, bg_color ? 1 : r->clear_alpha }, .mrt_n = D.mrt_n };
+  for (int k = 0; k < D.mrt_n; k++) P.mrt[k] = D.mrt[k], P.mrt_resolve[k] = D.mrt_resolve[k];
   if (D.ext) {
     /* the embedder's load ops and clear values (a scene background colour still wins for the colour) */
     const t3_external_target *et = &r->ext_target;

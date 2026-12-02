@@ -628,7 +628,12 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
   WGPUBlendState blend = wgpu_blend_state(st);
   WGPUColorTargetState ct = { .format = st->color, .blend = st->blend ? &blend : NULL,
                               .writeMask = st->color_write ? WGPUColorWriteMask_All : WGPUColorWriteMask_None };
-  WGPUFragmentState fs = { .module = st->flip_y ? flip_fragment(w, wg) : wg->fs, .entryPoint = SV("main"), .targetCount = st->color ? 1 : 0, .targets = &ct };
+  /* MRT: the pass's extra targets, written by the outputs this draw's program has (r187's mrt()), else masked */
+  WGPUColorTargetState cts[4] = { ct };
+  size_t nct = st->color ? 1 : 0;
+  for (int k = 0; st->color && k < st->mrt_n && k < 3; k++)
+    cts[nct++] = (WGPUColorTargetState){ .format = st->mrt_fmt[k], .writeMask = k < st->mrt_write ? WGPUColorWriteMask_All : WGPUColorWriteMask_None };
+  WGPUFragmentState fs = { .module = st->flip_y ? flip_fragment(w, wg) : wg->fs, .entryPoint = SV("main"), .targetCount = nct, .targets = cts };
   WGPUDepthStencilState ds = { .format = st->depth, .depthWriteEnabled = st->depth_write ? WGPUOptionalBool_True : WGPUOptionalBool_False,
     .depthCompare = st->depth_test ? depth_compare(st->depth_func, st->reversed) : WGPUCompareFunction_Always,
     .stencilFront = { .compare = WGPUCompareFunction_Always, .failOp = WGPUStencilOperation_Keep, .depthFailOp = WGPUStencilOperation_Keep, .passOp = WGPUStencilOperation_Keep },
@@ -833,7 +838,12 @@ void t3_wgpu_begin_pass(t3_wgpu *w, const t3_wgpu_pass *p) {
     da.stencilStoreOp = WGPUStoreOp_Store;
     da.stencilClearValue = p->clear_stencil;
   }
-  WGPURenderPassDescriptor d = { .colorAttachmentCount = p->color ? 1 : 0, .colorAttachments = &ca, .depthStencilAttachment = p->depth ? &da : NULL };
+  WGPURenderPassColorAttachment cas[4] = { ca };
+  int nc = p->color ? 1 : 0;
+  for (int k = 0; p->color && k < p->mrt_n && k < 3; k++)
+    cas[nc++] = (WGPURenderPassColorAttachment){ .view = p->mrt[k], .resolveTarget = p->mrt_resolve[k], .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
+      .loadOp = p->load_color ? WGPULoadOp_Load : WGPULoadOp_Clear, .storeOp = WGPUStoreOp_Store, .clearValue = { 0, 0, 0, 0 } };
+  WGPURenderPassDescriptor d = { .colorAttachmentCount = (size_t)nc, .colorAttachments = cas, .depthStencilAttachment = p->depth ? &da : NULL };
   w->pass = wgpuCommandEncoderBeginRenderPass(w->enc, &d);
   if (p->vw > 0) wgpuRenderPassEncoderSetViewport(w->pass, (float)p->vx, (float)p->vy, (float)p->vw, (float)p->vh, p->dmax > 0 ? p->dmin : 0, p->dmax > 0 ? p->dmax : 1);
   if (p->scissor) wgpuRenderPassEncoderSetScissorRect(w->pass, (uint32_t)p->sx, (uint32_t)p->sy, (uint32_t)p->sw, (uint32_t)p->sh);

@@ -252,6 +252,9 @@ struct t3_renderer {
   uint32_t vao_epoch;    /* vao_epoch when cur_vao was bound */
   bool blend_func_set;   /* glBlendFunc / glBlendEquation issued since the last reset */
   int cur_color_mask;     /* glColorMask, all four the same (1 until a material writes no colour) */
+  /* t3_renderer_set_mrt (GLES): the bound framebuffer's extra colour attachments, whether blended draws write them,
+   * and the draw buffers set now (attachments written beyond the colour + 1; 0 unknown) */
+  int mrt_count; bool mrt_blended; int cur_mrt;
 
   unsigned stamp;        /* bumps per render() for camera + lights caches */
   t3_render_info info;
@@ -284,6 +287,8 @@ struct t3_renderer {
   int wg_out_format;
   bool exact_output;   /* t3_renderer_set_exact_output: always r187's output pass */
   int wg_pass_format, wg_depth_format, wg_samples;
+  int wg_mrt_n, wg_mrt_fmt[3];   /* the scene pass's MRT targets (t3_external_target.mrt_count), 0 none */
+  bool wg_mrt_blended;
   bool wg_flip;   /* the pass's target is stored bottom-up (t3_external_target.flip_y) */
 #ifdef T3_WGPU
   t3_wgpu_pass wg_cur_pass;     /* the scene pass, restarted after a transmission copy */
@@ -1808,6 +1813,33 @@ static void set_color_mask(t3_renderer *r, int on) {
   r->cur_color_mask = on;
 }
 
+/* GLES MRT (t3_renderer_set_mrt): the draw buffers for a draw whose program writes outputs colour outputs (0: the
+ * colour alone, as every draw outside the generated programs) */
+static void set_mrt_buffers(t3_renderer *r, int outputs, bool blended, bool color) {
+  if (r->mrt_count <= 0) return;
+  int n = outputs > 1 && color && (!blended || r->mrt_blended) ? outputs - 1 : 0;
+  if (n > r->mrt_count) n = r->mrt_count;
+  if (r->cur_mrt == n + 1) return;
+  GLenum b[4] = { GL_COLOR_ATTACHMENT0, GL_NONE, GL_NONE, GL_NONE };
+  for (int i = 1; i <= r->mrt_count && i < 4; i++) b[i] = i <= n ? (GLenum)(GL_COLOR_ATTACHMENT0 + i) : GL_NONE;
+  glDrawBuffers(1 + (r->mrt_count < 3 ? r->mrt_count : 3), b);
+  r->cur_mrt = n + 1;
+}
+bool t3_renderer_mrt_supported(const t3_renderer *r) {
+  if (!r) return false;
+#ifdef T3_WGPU
+  if (r->wgpu) return !t3_wgpu_compat(r->wgpu);
+#endif
+  return true;
+}
+void t3_renderer_set_mrt(t3_renderer *r, int count, bool blended) {
+  if (!r) return;
+  if (r->mrt_count > 0 && r->wgpu == NULL) set_mrt_buffers(r, 0, false, false);   /* (what was bound before: its colour alone) */
+  r->mrt_count = count < 0 ? 0 : count > 3 ? 3 : count;
+  r->mrt_blended = blended;
+  r->cur_mrt = 0;
+}
+
 /* WebGLState.setMaterial */
 static void set_material_state(t3_renderer *r, const t3_material *m) {
   int cull = m->side == T3_DOUBLE_SIDE ? 0 : m->side == T3_BACK_SIDE ? 2 : 1;
@@ -2757,7 +2789,15 @@ void t3_renderer_render_objects_lit(t3_renderer *r, t3_scene *scene, t3_camera *
   r->only_lit = false;
 }
 
+static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam);
 void t3_renderer_render(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
+  /* GLES MRT: every render starts and ends drawing the colour alone (set_mrt_buffers) */
+  bool mrt = !r->wgpu && r->mrt_count > 0;
+  if (mrt) r->cur_mrt = 0, set_mrt_buffers(r, 0, false, false);
+  render_body(r, scene, cam);
+  if (mrt) set_mrt_buffers(r, 0, false, false);
+}
+static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   draw_epoch++;
   r->stamp++;
   r->info.frame++;

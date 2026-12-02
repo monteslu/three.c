@@ -272,6 +272,24 @@ that fills it:
   state lists it as missing and the plain caster draws.
   `tools/extensions/swell.mjs` (vertices pushed along their normals) and the
   `e2-extension-shadow` scene check it.
+- MRT outputs, as r187's `mrt()`: an extension's `apply` may return
+  `{ mrt: { name: node, ... } }`, outputs written beside the colour. The
+  capture sets `renderer.setMRT( mrt( { output, ...those } ) )` and draws into a
+  render target with a texture for each, so the program writes the colour at
+  location 0 and the outputs at locations 1.. in their order
+  (`t3_gen_program.outputs` counts them). An embedder gives the attachments:
+  on WebGPU in `t3_external_target` (`mrt_count`, `mrt`, `mrt_resolve`,
+  `mrt_format`; resolved at the pass's end with MSAA), on GLES with
+  `t3_renderer_set_mrt(r, count, blended)` over the framebuffer it binds
+  (COLOR_ATTACHMENT1..). An opaque draw of such a program writes them; a draw
+  of a program without the outputs, and a blended one (unless `blended`),
+  leaves them as they are (a WebGPU write mask of none, a GL_NONE draw
+  buffer). The renders must draw straight into the embedder's target (a
+  linear output and no tone mapping). A WebGPU device in compatibility mode
+  cannot mask one target and write another, so there the attachments are
+  ignored and the colour alone is drawn: `t3_renderer_mrt_supported` says
+  which. `test/test_mrt.c` (table from `test/extensions/mrt.mjs`) checks
+  both backends and 4x MSAA.
 
 - Array and integer textures, as r187 has them: `t3_data_array_texture_new`
   (DataArrayTexture, sampled with `texture(map, uv).depth(layer)`) and

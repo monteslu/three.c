@@ -115,6 +115,9 @@ typedef struct {
   const char *vertex, *fragment;
   const struct t3_gen_text *text; uint32_t vtext, ftext;
   uint8_t ies;                  /* bit k: spot light k is an IESSpotLight with an iesMap (the state's ies<hex>) */
+  /* the colour outputs the fragment program writes (0 = 1): more with an extension's MRT outputs (r187's mrt(), at
+   * locations 1.. in its order); tables before it have none */
+  uint8_t outputs;
 } t3_gen_program;
 
 /* a table of programs: three.c's own (programs_gl.c, or programs_core_gl.c

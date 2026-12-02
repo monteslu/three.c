@@ -168,6 +168,19 @@ if node tools/gen-project-table.mjs --name namedtab --out build/test/namedtab --
 else
   echo "FAIL  test_named_attributes (gen-project-table)"; fail=1
 fi
+# MRT (r187's mrt()): a program with an extension's MRT output writes a second attachment (t3_renderer_set_mrt); table
+# mrttab from test/extensions/mrt.mjs; the control declares no MRT attachment and must fail
+mkdir -p build/test/mrttab
+printf 'basic\nbasic+xmrt\n' > build/test/mrttab/states.txt
+if node tools/gen-project-table.mjs --name mrttab --out build/test/mrttab --states build/test/mrttab/states.txt \
+     --cache build/test/mrttab/cache --extend test/extensions/mrt.mjs >/dev/null 2>&1; then
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_mrt.c build/test/mrttab/mrttab_gl.c \
+    build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_mrt
+  run test_mrt env EGL_PLATFORM=surfaceless ./build/test/test_mrt
+  run test_mrt_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_mrt >/dev/null 2>&1"
+else
+  echo "FAIL  test_mrt (gen-project-table)"; fail=1
+fi
 # Path, Shape, ShapeUtils, Earcut, ShapeGeometry, ExtrudeGeometry, CapsuleGeometry against three.js r187 (positions,
 # normals and uvs within 1e-5, index and groups exact); the control diffs each case against another case and must fail.
 # (after the tables above, whose generator fetches three.js r187 into build/three-r187)
@@ -350,6 +363,17 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     set +e; T3_TEST_CONTROL=1 ./build/test/test_named_attributes_wgpu > /dev/null 2>&1; st=$?; set -e
     if [ $st = 1 ]; then echo "ok    test_named_attributes_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_named_attributes_wgpu_control (no WebGPU adapter)"
     else echo "FAIL  test_named_attributes_wgpu_control (the control passed)"; fail=1; fi
+  fi
+  # MRT on a core WebGPU device (t3_external_target's mrt attachments; the GLES run is above); the control must fail
+  if [ -f build/test/mrttab/mrttab_wgpu.c ]; then
+    "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_mrt.c build/test/mrttab/mrttab_wgpu.c \
+      build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_mrt_wgpu
+    set +e; ./build/test/test_mrt_wgpu > build/test/test_mrt_wgpu.log 2>&1; st=$?; set -e
+    if [ $st = 0 ]; then echo "ok    test_mrt_wgpu"; elif [ $st = 77 ]; then echo "skip  test_mrt_wgpu (no WebGPU adapter)"
+    else echo "FAIL  test_mrt_wgpu"; grep -v "^Warning" build/test/test_mrt_wgpu.log; fail=1; fi
+    set +e; T3_TEST_CONTROL=1 ./build/test/test_mrt_wgpu > /dev/null 2>&1; st=$?; set -e
+    if [ $st = 1 ]; then echo "ok    test_mrt_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_mrt_wgpu_control (no WebGPU adapter)"
+    else echo "FAIL  test_mrt_wgpu_control (the control passed)"; fail=1; fi
   fi
   # material.alpha_to_coverage on WebGPU (the pipeline's alphaToCoverageEnabled); the control must fail
   if [ -f build/test/a2ctab/a2ctab_wgpu.c ]; then

@@ -1871,6 +1871,7 @@ static void gen_draw_gl(t3_renderer *r, const render_item *it, const t3_camera *
   r->gen_draw_obj = o;
   gen_bind_textures_g(r, gl, m, g);
   set_material_state(r, state);
+  set_mrt_buffers(r, gl->src->outputs, blend_key(state) != 0, state->color_write && !r->depth_prepass);   /* (MRT: t3_renderer_set_mrt) */
   if (gl->n_named) {
     /* attributes the program reads by name (never batched: can_batch leaves such geometries alone) */
     if (it->batch_count || !use_named_geometry(r, o, g, gl)) {

@@ -1502,7 +1502,19 @@ typedef struct t3_external_target {
    * resolves at its end: one resolve where each pass would make its own. A transmission copy inside the
    * render still resolves first (it reads color_resolve). GLES: ignored (the embedder blits). */
   bool keep_multisampled;
+  /* MRT (r187's mrt(): a program generated with an extension's MRT outputs writes locations 1.. besides the colour,
+   * t3_gen_program.outputs): mrt_count extra colour attachments, WebGPU views mrt[k] in mrt_format[k] (multisampled
+   * with samples, resolving into mrt_resolve[k] at the pass's end, keep_multisampled or not), cleared to 0 unless
+   * load_color. A draw writes attachment k + 1 only when its program has that output and it does not blend (blended
+   * draws too with mrt_blended): every other draw leaves it as it is (a WebGPU write mask of none). GLES: ignored
+   * (see t3_renderer_set_mrt). */
+  int mrt_count;
+  uintptr_t mrt[3], mrt_resolve[3];
+  int mrt_format[3];
+  bool mrt_blended;
 } t3_external_target;
+/* t3_external_target has the MRT attachments and t3_renderer_set_mrt exists (an embedder can test for it) */
+#define T3_EXTERNAL_TARGET_MRT 1
 /* t3_external_target has keep_multisampled (an embedder can test for it) */
 #define T3_EXTERNAL_TARGET_KEEP_MULTISAMPLED 1
 /* t3_renderer_render_prepass draws on WebGPU too (an embedder can test for it) */
@@ -1516,6 +1528,17 @@ typedef struct t3_external_target {
  * and tone mapping off (the embedder converts in its own pass); the
  * renderer's shadow maps and other internal targets are its own. */
 void t3_renderer_set_external_target(t3_renderer *r, const t3_external_target *t);
+/* GLES: the framebuffer the renders draw into (t3_renderer_set_framebuffer) has count extra colour attachments
+ * (COLOR_ATTACHMENT1..), the MRT outputs of t3_external_target: each draw's glDrawBuffers lists the ones its program
+ * writes (opaque draws only, unless blended), GL_NONE for the rest, and the renders end with COLOR_ATTACHMENT0
+ * alone. 0 (the default) leaves the draw buffers alone. WebGPU: ignored (t3_external_target's mrt fields). */
+void t3_renderer_set_mrt(t3_renderer *r, int count, bool blended);
+/* MRT attachments can be drawn here: GLES 3, or a core WebGPU device. A WebGPU device in compatibility mode cannot
+ * (its colour targets must share one write mask, and draws without the MRT outputs mask them): there the MRT fields
+ * of t3_external_target are ignored and the colour alone is drawn. The MRT outputs reach an embedder's attachments
+ * only when the renders draw straight into its target (a linear output colour space and no tone mapping), not
+ * through the renderer's own output pass. */
+bool t3_renderer_mrt_supported(const t3_renderer *r);
 /* WebGPU: record every pass of the next renders on the embedder's
  * WGPUCommandEncoder and never submit (0 = the renderer owns encoding and
  * submit). GLES: accepted and ignored. */

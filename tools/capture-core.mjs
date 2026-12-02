@@ -558,6 +558,7 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
     props[path] = { kind: 'vec3', value: [v.x, v.y, v.z], note: 'view space' };
   }
   // the extension's nodes and uniforms, with sentinels of its own
+  let mrtOut = null;
   if (extension) {
     const ext = await loadExtension(extension);
     // TSL attribute( name, type ) on a name the capture geometry lacks: r187 would compile the constant 0 in its place
@@ -577,7 +578,8 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
       }
       return TSL0.attribute(name, type);
     };
-    await ext.apply({ THREE, TSL: { ...TSL0, attribute }, state: stateName, kind, features, lights, backend, scene, mesh, mat, camera, props, sentinel });
+    const er = await ext.apply({ THREE, TSL: { ...TSL0, attribute }, state: stateName, kind, features, lights, backend, scene, mesh, mat, camera, props, sentinel });
+    if (er && er.mrt && kind !== 'depth') mrtOut = er.mrt;
   }
   for (const key of TEX_KEYS) if (mat[key]) { mat[key].updateMatrix(); props[`${key}.matrix`] = { kind: 'mat3', value: Array.from(mat[key].matrix.elements) }; }
 
@@ -613,6 +615,14 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
   let ro = null, casterRo = null;
   const origDraw = renderer.backend.draw.bind(renderer.backend);
   renderer.backend.draw = (r, info) => { if (r.object === mesh) { if (r.material === mat) ro = r; else casterRo = r; } else outRo = r; return origDraw(r, info); };
+  let mrtRt = null;
+  if (mrtOut) {
+    const TSL1 = await TSL_MODULE;
+    renderer.setMRT(TSL1.mrt({ output: TSL1.output, ...mrtOut }));
+    mrtRt = new THREE.RenderTarget(WORLD.w, WORLD.h, { count: 1 + Object.keys(mrtOut).length, type: THREE.HalfFloatType });
+    ['output', ...Object.keys(mrtOut)].forEach((n, i) => { mrtRt.textures[i].name = n; });   // (MRTNode matches outputs to textures by name)
+    renderer.setRenderTarget(mrtRt);
+  }
   renderer.render(scene, camera);
   if (backend === 'wgpu') await new Promise((r) => setTimeout(r, 20)); else gl.finish();
   if (!ro) throw new Error(`${stateName}/${backend}: the mesh was not drawn`);
@@ -646,7 +656,7 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
     { let k = 0; for (const l of scene.children) if (l.isSpotLight) { if (l.iesMap) props[`spot[${k}].shadow.matrix`] = { kind: 'mat4', value: Array.from(l.shadow.matrix.elements) }; k++; } }
   }
 
-  return { scene, mat, mesh, ro, props };
+  return { scene, mat, mesh, ro, props, outputs: mrtOut ? 1 + Object.keys(mrtOut).length : 1 };
   })();
   const { scene, mat, mesh, props } = M;
   let ro = M.ro;
@@ -899,6 +909,8 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
   // casting counts per type (directional, point, spot) for a shadow state
   const castOut = features.includes('shadow') ? (cast ?? [lights[0], lights[1], lights[2]]) : [0, 0, 0];
   const out = { three: THREE_VERSION, backend, state: stateName, kind, features, lights, cast: castOut, ies, extension, templates, uncovered, stages: Object.keys(stages), groups, attributes, properties: map };
+  // (a program that writes more than the colour: its extension's MRT outputs, at locations 1.. in the order given)
+  if ((M.outputs ?? 1) > 1) out.outputs = M.outputs;
   const missing = Object.entries(map).filter(([k, v]) => !v && !props[k]?.optional).map(([k]) => k);
   for (const k of Object.keys(map)) if (!map[k] && props[k]?.optional) delete map[k];
   renderer.dispose?.();
