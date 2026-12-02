@@ -841,19 +841,20 @@ void t3_wgpu_set_bind_group(t3_wgpu *w, int group, WGPUBindGroup bg, int nd, con
   memcpy(w->bound.offs[group], offs, sizeof(uint32_t) * (size_t)nd);
   wgpuRenderPassEncoderSetBindGroup(w->pass, (uint32_t)group, bg, (size_t)nd, offs);
 }
+/* (a buffer still bound in this pass was noted when it was bound: the pass's encoder, not yet submitted) */
 void t3_wgpu_set_vertex_buffer(t3_wgpu *w, int slot, WGPUBuffer b, uint64_t off) {
-  vb_note_use(w, b);
   if (slot >= 0 && slot < 16) {
     if (w->bound.vb[slot] == b && w->bound.voff[slot] == off) { w->n_sets_skipped++; return; }
     w->bound.vb[slot] = b;
     w->bound.voff[slot] = off;
   }
+  vb_note_use(w, b);
   w->n_sets++;
   wgpuRenderPassEncoderSetVertexBuffer(w->pass, (uint32_t)slot, b, off, WGPU_WHOLE_SIZE);
 }
 void t3_wgpu_set_index_buffer(t3_wgpu *w, WGPUBuffer b, uint32_t fmt) {
-  vb_note_use(w, b);
   if (w->bound.ib == b && w->bound.ifmt == fmt) { w->n_sets_skipped++; return; }
+  vb_note_use(w, b);
   w->n_sets++;
   w->bound.ib = b;
   w->bound.ifmt = fmt;
