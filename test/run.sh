@@ -353,6 +353,19 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   if [ $st = 77 ]; then echo "skip  test_wgpu_many_buffers_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  after the removals and moves the picture differs" build/test/test_wgpu_many_buffers_control.log; then echo "ok    test_wgpu_many_buffers_control"
   else echo "FAIL  test_wgpu_many_buffers_control (the control passed)"; fail=1; fi
+  # geometries made of the same attribute objects share one interleaved buffer: 40 InstancedMeshes, each with its own
+  # geometry of one shape's attributes, draw the separate buffers' pictures byte for byte (drawn, the shared normals
+  # rewritten, half freed) from one interleaved buffer; the control rewrites the normals without a version bump and must fail
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_shared_interleave.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_shared_interleave
+  set +e; T3_TEST_WGPU_SEPARATE=1 ./build/test/test_wgpu_shared_interleave --write build/test/shared-interleave-separate.bin > build/test/test_wgpu_shared_interleave.log 2>&1; st=$?
+  if [ $st = 0 ]; then ./build/test/test_wgpu_shared_interleave --compare build/test/shared-interleave-separate.bin >> build/test/test_wgpu_shared_interleave.log 2>&1; st=$?; fi; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_shared_interleave"; elif [ $st = 77 ]; then echo "skip  test_wgpu_shared_interleave (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_shared_interleave"; grep -v '^Warning' build/test/test_wgpu_shared_interleave.log; fail=1; fi
+  set +e; T3_TEST_CONTROL=1 ./build/test/test_wgpu_shared_interleave --compare build/test/shared-interleave-separate.bin > build/test/test_wgpu_shared_interleave_control.log 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_shared_interleave_control (no WebGPU adapter)"
+  elif [ $st != 0 ] && grep -q "FAIL  the normals rewritten: the picture differs" build/test/test_wgpu_shared_interleave_control.log; then echo "ok    test_wgpu_shared_interleave_control"
+  else echo "FAIL  test_wgpu_shared_interleave_control (the control passed)"; fail=1; fi
   # texture sampling (mipmaps, anisotropy, sampler fields changed after the upload): GLES and WebGPU draw the same
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_parity.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_parity

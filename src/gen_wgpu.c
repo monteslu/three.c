@@ -56,7 +56,8 @@ struct vbstore {
   struct vbuse *uses;
   struct vbstore *pool_next, *hash_next;
 };
-struct vbuf { struct vbstore *current, *pool; uint32_t version; bool uint; };
+/* (serial: the attribute's number for the interleaved buffers' table, never reused, 0 until it needs one) */
+struct vbuf { struct vbstore *current, *pool; uint32_t version; bool uint; uint32_t serial; };
 struct sampler_entry { uint32_t key; WGPUSampler s; };
 
 struct t3_wgpu {
@@ -1211,15 +1212,28 @@ static void cube_mips_cpu(t3_wgpu *w, WGPUTexture tex, const uint8_t *faces, int
 }
 
 struct dmap { WGPUTexture t; WGPUTextureView sample, faces[6]; int w, h; bool cube; uint32_t version; };
-/* a geometry's own: its morph texture and its interleaved vertex buffer */
-struct ivb {
-  struct vbuf *vb;   /* (NULL until made) */
-  const t3_attribute *a[T3_ATTR_COUNT]; uint32_t ver[T3_ATTR_COUNT];
+/* The interleaved vertex buffers: one for each set of attributes interleaved together, shared by every geometry made
+ * of the same attribute objects (geometries that share attributes, as an InstancedMesh each with its own instanced
+ * attribute beside a shared shape, bind one buffer and upload it once, as r187 binds the attributes' own buffers).
+ * A set is found by its attributes' serials (never reused, unlike an address), slot by slot, and lives while a
+ * geometry uses it. */
+struct iset {
+  uint32_t key[T3_ATTR_COUNT];   /* each slot's attribute serial, 0 for none */
+  uint32_t hash;
+  uint32_t ver[T3_ATTR_COUNT];   /* the versions the buffer holds */
   uint8_t off[T3_ATTR_COUNT], stride;
+  struct vbuf *vb;               /* (NULL until made) */
+  int refs;
+  struct iset *next;             /* the table's chain */
+};
+/* a geometry's own: its morph texture, the set it draws from and what it had when it found it */
+struct gpriv {
+  void *morph;
+  struct iset *set;
+  const t3_attribute *a[T3_ATTR_COUNT]; uint32_t gver;
   int builds;        /* a geometry whose attributes keep changing is drawn from per-attribute buffers instead */
   bool off_for_good;
 };
-struct gpriv { void *morph; struct ivb *iv; };
 static struct gpriv *gpriv_of(t3_geometry *g) {
   if (!g->_wgpu) { g->_wgpu = calloc(1, sizeof(struct gpriv)); T3_CHECK_ALLOC(g->_wgpu); }
   return g->_wgpu;
@@ -1236,48 +1250,116 @@ static bool inter_disabled(void) {
   if (off < 0) off = getenv("T3_TEST_WGPU_SEPARATE") != NULL;
   return off;
 }
+static uint32_t attr_serial(t3_attribute *a) {
+  static uint32_t next;
+  struct vbuf *v = a->_wgpu;
+  if (!v) { v = calloc(1, sizeof *v); T3_CHECK_ALLOC(v); a->_wgpu = v; }
+  if (!v->serial) v->serial = ++next;
+  return v->serial;
+}
+static struct iset **iset_table;
+static unsigned iset_bits, iset_n;
+static void iset_unref(struct iset *S) {
+  if (!S || --S->refs > 0) return;
+  struct iset **p = &iset_table[S->hash >> (32 - iset_bits)];
+  while (*p != S) p = &(*p)->next;
+  *p = S->next;
+  iset_n--;
+  vb_drop(S->vb);
+  free(S);
+}
+static struct iset *iset_find(const uint32_t key[T3_ATTR_COUNT]) {
+  uint32_t h = 2166136261u;
+  for (int s = 0; s < T3_ATTR_COUNT; s++) h = (h ^ key[s]) * 16777619u;
+  h *= 2654435761u;
+  if (iset_table)
+    for (struct iset *S = iset_table[h >> (32 - iset_bits)]; S; S = S->next)
+      if (S->hash == h && !memcmp(S->key, key, sizeof S->key)) return S;
+  if (!iset_table || iset_n + 1 > (2u << iset_bits)) {
+    unsigned bits = iset_bits ? iset_bits + 1 : 8;
+    struct iset **old = iset_table;
+    unsigned old_n = iset_table ? 1u << iset_bits : 0;
+    iset_table = calloc((size_t)1 << bits, sizeof *iset_table);
+    T3_CHECK_ALLOC(iset_table);
+    iset_bits = bits;
+    for (unsigned i = 0; i < old_n; i++)
+      for (struct iset *e = old[i], *next; e; e = next) {
+        next = e->next;
+        struct iset **slot = &iset_table[e->hash >> (32 - bits)];
+        e->next = *slot; *slot = e;
+      }
+    free(old);
+  }
+  struct iset *S = calloc(1, sizeof *S);
+  T3_CHECK_ALLOC(S);
+  memcpy(S->key, key, sizeof S->key);
+  S->hash = h;
+  struct iset **slot = &iset_table[h >> (32 - iset_bits)];
+  S->next = *slot; *slot = S;
+  iset_n++;
+  return S;
+}
 WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[T3_ATTR_COUNT], uint8_t *stride) {
   const t3_attribute *pos = g->attributes[T3_ATTR_POSITION];
   if (!pos || inter_disabled()) return NULL;
   struct gpriv *gp = gpriv_of(g);
-  struct ivb *iv = gp->iv;
-  if (iv && iv->off_for_good) return NULL;
-  bool same = iv && iv->vb && iv->vb->current;
+  if (gp->off_for_good) return NULL;
+  /* the geometry's attributes as when it found its set (it holds them, so the same addresses are the same objects;
+   * a slot changed moves its version) */
+  bool same = gp->set && gp->gver == g->version;
   for (int s = 0; s < T3_ATTR_COUNT && same; s++) {
     const t3_attribute *a = inter_slot(s) && inter_attr(g->attributes[s], pos->count) ? g->attributes[s] : NULL;
-    same = a == iv->a[s] && (!a || a->version == iv->ver[s]);
+    same = a == gp->a[s];
   }
   if (!same) {
-    if (!iv) { iv = calloc(1, sizeof *iv); T3_CHECK_ALLOC(iv); gp->iv = iv; }
-    if (++iv->builds > 3) { iv->off_for_good = true; vb_drop(iv->vb); iv->vb = NULL; return NULL; }
+    uint32_t key[T3_ATTR_COUNT];
+    for (int s = 0; s < T3_ATTR_COUNT; s++) {
+      t3_attribute *a = inter_slot(s) && inter_attr(g->attributes[s], pos->count) ? g->attributes[s] : NULL;
+      gp->a[s] = a;
+      key[s] = a ? attr_serial(a) : 0;
+    }
+    gp->gver = g->version;
+    struct iset *S = iset_find(key);
+    if (S != gp->set) {
+      S->refs++;
+      iset_unref(gp->set);
+      gp->set = S;
+      if (gp->set->vb && ++gp->builds > 3) { gp->off_for_good = true; return NULL; }   /* (a set it had not drawn from) */
+    }
+  }
+  struct iset *S = gp->set;
+  bool current = S->vb && S->vb->current;
+  for (int s = 0; s < T3_ATTR_COUNT && current; s++) current = !gp->a[s] || gp->a[s]->version == S->ver[s];
+  if (!current) {
+    if (++gp->builds > 3) { gp->off_for_good = true; return NULL; }
     int n = 0, fl = 0;
     for (int s = 0; s < T3_ATTR_COUNT; s++) {
-      const t3_attribute *a = inter_slot(s) && inter_attr(g->attributes[s], pos->count) ? g->attributes[s] : NULL;
-      iv->a[s] = a; iv->ver[s] = a ? a->version : 0;
-      iv->off[s] = a ? (uint8_t)fl : 255;
+      const t3_attribute *a = gp->a[s];
+      S->ver[s] = a ? a->version : 0;
+      S->off[s] = a ? (uint8_t)fl : 255;
       if (a) { fl += a->item_size; n++; }
     }
-    iv->stride = (uint8_t)fl;
-    if (n < 2) { iv->off_for_good = true; vb_drop(iv->vb); iv->vb = NULL; return NULL; }
+    S->stride = (uint8_t)fl;
+    if (n < 2) { gp->off_for_good = true; return NULL; }
     size_t verts = (size_t)pos->count, bytes = verts * (size_t)fl * 4;
     if (!bytes) return NULL;
     float *data = malloc(bytes);
     T3_CHECK_ALLOC(data);
     for (int s = 0; s < T3_ATTR_COUNT; s++) {
-      const t3_attribute *a = iv->a[s];
+      const t3_attribute *a = gp->a[s];
       if (!a) continue;
       const float *src = a->array;
       int k = a->item_size;
-      for (size_t v = 0; v < verts; v++) memcpy(data + v * fl + iv->off[s], src + v * k, (size_t)k * 4);
+      for (size_t v = 0; v < verts; v++) memcpy(data + v * fl + S->off[s], src + v * k, (size_t)k * 4);
     }
-    if (!iv->vb) { iv->vb = calloc(1, sizeof *iv->vb); T3_CHECK_ALLOC(iv->vb); }
-    struct vbstore *b = vb_select(w, iv->vb, bytes, bytes, WGPUBufferUsage_Vertex);
+    if (!S->vb) { S->vb = calloc(1, sizeof *S->vb); T3_CHECK_ALLOC(S->vb); }
+    struct vbstore *b = vb_select(w, S->vb, bytes, bytes, WGPUBufferUsage_Vertex);
     wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
     free(data);
   }
-  memcpy(off, iv->off, sizeof iv->off);
-  *stride = iv->stride;
-  return iv->vb->current->b;
+  memcpy(off, S->off, sizeof S->off);
+  *stride = S->stride;
+  return S->vb->current->b;
 }
 struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers;
              bool borrowed_t, borrowed_v; /* t3_texture_adopt_wgpu: the embedder's texture / view, not released here */ };
@@ -1434,7 +1516,7 @@ void t3_wgpu_release(uint32_t kind, void *thing) {
     t3_geometry *g = thing;
     struct gpriv *gp = g->_wgpu;
     struct dmap *x = gp ? gp->morph : NULL;   /* the morph texture */
-    if (gp && gp->iv) { vb_drop(gp->iv->vb); free(gp->iv); }
+    if (gp) iset_unref(gp->set);
     free(gp);
     if (x) {
       if (x->sample) wgpuTextureViewRelease(x->sample);
