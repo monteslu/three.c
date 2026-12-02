@@ -239,6 +239,11 @@ run test_missing_hook_full env EGL_PLATFORM=surfaceless ./build/test/test_missin
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_cover.c build/test/full_gl.o build/native_core/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_cover
 run test_cover env EGL_PLATFORM=surfaceless ./build/test/test_cover
 run test_cover_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_cover >/dev/null 2>&1"
+# the caster program remembered per material extension and caster kind follows a table registered later and the
+# extension cleared and set back; the control (the table never registered) must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_cast_memo.c build/test/full_gl.o build/native_core/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_cast_memo
+run test_cast_memo env EGL_PLATFORM=surfaceless ./build/test/test_cast_memo
+run test_cast_memo_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_cast_memo >/dev/null 2>&1"
 # a project's own program table with three.c's core table: the same picture as the full table
 if [ -d build/gen-programs ] && ls build/gen-programs/standard+map+nearest.gl.json >/dev/null 2>&1; then
   T3_TABLE=core ./build.sh >/dev/null 2>&1

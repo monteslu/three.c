@@ -354,6 +354,11 @@ struct t3_renderer {
   /* program lookups by key (renderer_gen.inc gen_pick), open addressing;
    * cleared when the program tables change (t3_gen_tables_serial) */
   struct gen_slot *gen_slots; size_t gen_slot_cap, gen_slot_n; unsigned gen_slot_serial;
+  /* the caster program of a material extension and caster kind (plain or instanced, BatchedMesh), as
+   * gen_caster_program_b found it (by name, then cover, then the plain caster), for the tables serial cast_memo_serial
+   * (0: none kept); skinned and morphed casters are looked up each time */
+  struct cast_memo { uint32_t key; t3_gen_gl *gl; } cast_memo[256];
+  unsigned cast_memo_serial;
   /* the hooks that fill extension programs (t3_renderer_set_extension), by extension id */
   /* (and whether its meshes may be auto-instanced, t3_renderer_set_extension_batching); the list grows with the ids */
   struct ext_hook { t3_extension_fill fill; void *user; bool batch; } *ext_hooks;

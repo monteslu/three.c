@@ -1096,10 +1096,17 @@ void t3_renderer_set_cover(t3_renderer *r, bool on, t3_cover_extension_fn ext, t
   if (r->cover_on == on && r->cover_ext == ext && r->cover_hook == hook && r->cover_user == user) return;   /* (an embedder may set it every frame) */
   r->cover_on = on; r->cover_ext = ext; r->cover_hook = hook; r->cover_user = user;
   r->cover_memo_n = 0;
+  r->cast_memo_serial = 0;
   /* (the lookups made so far keep no answer the setting changes) */
   free(r->gen_slots);
   r->gen_slots = NULL;
   r->gen_slot_cap = r->gen_slot_n = 0;
+}
+/* T3_TEST_CAST_MEMO_OFF=1: casters looked up every time (a test's reference) */
+static bool cast_memo_off(void) {
+  static int off = -1;
+  if (off < 0) off = getenv("T3_TEST_CAST_MEMO_OFF") != NULL;
+  return off;
 }
 static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const t3_geometry *g, const t3_material *m, bool batched) {
   if (g->morph_count && (g->morph_normal || o->type != T3_MESH)) return NULL;
@@ -1109,6 +1116,17 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
   if (o->type == T3_SKINNED_MESH) f |= T3_GEN_SKIN;
   /* (the caster program does not depend on the lights: look it up by name) */
   if (o->type == T3_BATCHED_MESH) f |= T3_GEN_BATCH;
+  /* a caster of no deformation the program depends on is remembered by extension and kind: the name, the lookups by
+   * name and the search of the renderer's programs ran for every caster of every shadow pass */
+  struct cast_memo *memo = NULL;
+  uint32_t mkey = 0;
+  if (!(f & (T3_GEN_SKIN | T3_GEN_MORPH)) && !cast_memo_off()) {
+    unsigned serial = t3_gen_tables_serial();
+    if (r->cast_memo_serial != serial + 1) { memset(r->cast_memo, 0, sizeof r->cast_memo); r->cast_memo_serial = serial + 1; }
+    mkey = (uint32_t)m->extension << 2 | (f & T3_GEN_INSTBIG ? 1u : 0) | (f & T3_GEN_BATCH ? 2u : 0) | 1u << 31;
+    memo = &r->cast_memo[(mkey * 2654435761u) >> 24];
+    if (memo->key == mkey) return memo->gl;
+  }
   const char *base = f & T3_GEN_BATCH ? "depth+batch" : f & T3_GEN_INSTBIG ? "depth+instbig" : f & T3_GEN_SKIN ? "depth+skin" : f & T3_GEN_MORPH ? "depth+morph" : "depth";
   const t3_gen_program *src = NULL;
   r->gen_cur_obj = o, r->gen_cur_mat = m; /* who asked, for the missing hook */
@@ -1130,7 +1148,9 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
   if (src->tpl[0] && o->type == T3_SKINNED_MESH) prm.bones = (uint16_t)((const t3_skinned_mesh *)o)->skeleton->bone_count;
   gen_morph_params(src, g, &prm);
   t3_gen_gl *gl = gen_program_p(r, src, false, prm);
-  return gl && gl->complete ? gl : NULL;
+  if (!gl || !gl->complete) return NULL;
+  if (memo) { memo->key = mkey; memo->gl = gl; }
+  return gl;
 }
 /* T3_GEN_DUMP (debug: every draw block on stderr), read once rather than per item and per draw */
 static bool gen_dump(void) {
