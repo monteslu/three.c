@@ -477,6 +477,7 @@ void t3_gen_wgpu_free(t3_gen_gl *g) {
     for (int k = 0; k < wg->n_bgs[i]; k++) release_bind_group(wg->bgs[i][k].g);
     if (wg->bgl[i]) wgpuBindGroupLayoutRelease(wg->bgl[i]);
     free(g->mirror[i]);
+    free(g->wlast[i]);
   }
   for (int i = 0; i < g->n_buffers; i++) free(g->buf[i].mirror);
   wgpuPipelineLayoutRelease(wg->layout);
@@ -882,6 +883,7 @@ uint32_t t3_wgpu_stream_keep(t3_wgpu *w, uint32_t *tok, uint32_t *off, const voi
   return o;
 }
 WGPUBuffer t3_wgpu_stream_buffer(t3_wgpu *w) { return w->stream; }
+uint32_t t3_wgpu_stage_serial(const t3_wgpu *w) { return w->stage_serial; }
 void t3_wgpu_begin_pass(t3_wgpu *w, const t3_wgpu_pass *p) {
   WGPURenderPassColorAttachment ca = { .view = p->color, .resolveTarget = p->resolve, .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
     .loadOp = p->load_color ? WGPULoadOp_Load : WGPULoadOp_Clear, .storeOp = WGPUStoreOp_Store,

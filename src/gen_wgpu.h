@@ -81,6 +81,7 @@ uint32_t t3_wgpu_stream(t3_wgpu *w, const void *data, uint32_t n);
  * and *tok / *off updated */
 uint32_t t3_wgpu_stream_keep(t3_wgpu *w, uint32_t *tok, uint32_t *off, const void *data, uint32_t n, bool changed);
 WGPUBuffer t3_wgpu_stream_buffer(t3_wgpu *w);
+uint32_t t3_wgpu_stage_serial(const t3_wgpu *w);   /* (a stream offset kept with this serial is still valid) */
 WGPURenderPassEncoder t3_wgpu_pass_encoder(t3_wgpu *w);
 void t3_wgpu_end_pass(t3_wgpu *w);
 void t3_wgpu_end_frame(t3_wgpu *w);    /* uploads the stream, submits (unless deferred / external) */

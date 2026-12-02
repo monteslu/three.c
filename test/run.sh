@@ -391,6 +391,19 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   if [ $st = 77 ]; then echo "skip  test_wgpu_arenas_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  an index rewritten: the picture differs" build/test/test_wgpu_arenas_control.log; then echo "ok    test_wgpu_arenas_control"
   else echo "FAIL  test_wgpu_arenas_control (the control passed)"; fail=1; fi
+  # a per-draw uniform block that holds what was last streamed keeps its offset (its bind group set skipped): the
+  # picture with every block streamed (T3_TEST_WGPU_BLOCKS=1) byte for byte in fewer pass sets; the control (=2, kept
+  # unread) must fail on the picture
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_block_keep.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_block_keep
+  set +e; T3_TEST_WGPU_BLOCKS=1 ./build/test/test_wgpu_block_keep --write build/test/block-keep-streamed.bin > build/test/test_wgpu_block_keep.log 2>&1; st=$?
+  if [ $st = 0 ]; then ./build/test/test_wgpu_block_keep --compare build/test/block-keep-streamed.bin >> build/test/test_wgpu_block_keep.log 2>&1; st=$?; fi; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_block_keep"; elif [ $st = 77 ]; then echo "skip  test_wgpu_block_keep (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_block_keep"; grep -v '^Warning' build/test/test_wgpu_block_keep.log; fail=1; fi
+  set +e; T3_TEST_WGPU_BLOCKS=2 ./build/test/test_wgpu_block_keep --compare build/test/block-keep-streamed.bin > build/test/test_wgpu_block_keep_control.log 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_block_keep_control (no WebGPU adapter)"
+  elif [ $st != 0 ] && grep -q "FAIL  the picture differs" build/test/test_wgpu_block_keep_control.log; then echo "ok    test_wgpu_block_keep_control"
+  else echo "FAIL  test_wgpu_block_keep_control (the control passed)"; fail=1; fi
   # texture sampling (mipmaps, anisotropy, sampler fields changed after the upload): GLES and WebGPU draw the same
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_parity.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_parity

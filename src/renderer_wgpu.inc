@@ -29,7 +29,20 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
     if (gl->bytes[gi]) {
       /* a block no op wrote since it was streamed (the frame's camera and
        * lights, between draws) keeps its offset: the bind group set is skipped */
-      dyn[nd++] = (struct dynoff){ L->uniform_binding, t3_wgpu_stream_keep(w, &gl->wtok[gi], &gl->woff[gi], gl->mirror[gi], gl->bytes[gi], gl->dirty[gi]) };
+      /* a block marked changed that holds what was last streamed (the next of a run of draws whose per-draw values are
+       * the same: InstancedMeshes placed by their instances under one material, say) keeps its offset too, and so
+       * its bind group set is skipped */
+      /* (T3_TEST_WGPU_BLOCKS=1: every changed block streamed, a test's reference; =2: a changed block kept unread, a
+       * test's control that must draw a different picture) */
+      static int bmode = -1;
+      if (bmode < 0) { const char *e = getenv("T3_TEST_WGPU_BLOCKS"); bmode = e ? atoi(e) : 0; }
+      bool keep = gl->wtok[gi] && gl->wtok[gi] == t3_wgpu_stage_serial(w) &&
+                  (!gl->dirty[gi] || bmode == 2 || (bmode != 1 && gl->wlast[gi] && !memcmp(gl->wlast[gi], gl->mirror[gi], gl->bytes[gi])));
+      dyn[nd++] = (struct dynoff){ L->uniform_binding, t3_wgpu_stream_keep(w, &gl->wtok[gi], &gl->woff[gi], gl->mirror[gi], gl->bytes[gi], !keep) };
+      if (!keep && gl->wtok[gi]) {   /* (streamed: what the kept offset holds) */
+        if (!gl->wlast[gi]) { gl->wlast[gi] = malloc(gl->bytes[gi]); T3_CHECK_ALLOC(gl->wlast[gi]); }
+        memcpy(gl->wlast[gi], gl->mirror[gi], gl->bytes[gi]);
+      }
       gl->dirty[gi] = false;
     }
     for (int bi = 0; bi < gl->n_buffers; bi++) {
