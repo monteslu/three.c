@@ -34,6 +34,16 @@ run test_no_gl ./build/test/test_no_gl
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_graph_version.c build/native/libthree.a -lz -lm -o build/test/test_graph_version
 run test_graph_version ./build/test/test_graph_version
 run test_graph_version_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_graph_version >/dev/null"
+# the world-matrix update gives a plain recursive updateMatrixWorld's matrices bit for bit while objects move and the
+# graph changes (an onUpdateMatrixWorld reshaping it mid-walk too); the control moves objects after the update (must fail)
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_world_walk.c build/native/libthree.a -lz -lm -o build/test/test_world_walk
+run test_world_walk ./build/test/test_world_walk
+run test_world_walk_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_world_walk >/dev/null"
+# the renderer's culling caches follow instance changes (version, count, a set sphere), depth passes draw the casters
+# in view (hidden parents, moves) and update skeletons; the control expects a stale cull and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_cull_caches.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_cull_caches
+run test_cull_caches env EGL_PLATFORM=surfaceless ./build/test/test_cull_caches
+run test_cull_caches_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_cull_caches >/dev/null"
 # GLTFLoader material names, KHR_materials_* and morph target names; the control renames the extensions (must fail)
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_gltf_materials.c build/native/libthree.a -lz -lm -o build/test/test_gltf_materials
 run test_gltf_materials ./build/test/test_gltf_materials

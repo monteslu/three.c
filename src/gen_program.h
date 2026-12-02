@@ -175,14 +175,18 @@ typedef struct t3_gen_gl {
   int n_ext, n_ext_tex;
   /* the extension's own uniforms: a stack of shading parts on one material has
    * dozens (a splat terrain under clustered lights and cascades: 21) */
-  struct { const char *name; int8_t group, buf; uint16_t off, len; bool mat3; } ext[64];   /* (buf >= 0: in that buffer's mirror, not the group's) */
+  struct { const char *name; int8_t group, buf; uint16_t off, len; bool mat3; uint8_t nlen; } ext[64];   /* nlen: the name's length before any "#n" */
+    /* (buf >= 0: in that buffer's mirror, not the group's) */
   /* an extension texture and its flipY flags: one per sample of it in the
    * program (a texture read at several places has several), n_flip of them */
   struct { const char *name; t3_texture *tex; uint8_t n_flip; int8_t flip_group[T3_GEN_MAX_FLIPS]; uint16_t flip_off[T3_GEN_MAX_FLIPS]; } ext_tex[T3_GEN_MAX_TEXTURES];
   /* t3_extension_set_uniform / _set_texture's answers by the name's address (a hook
-   * passes the same string every draw): the one entry of that name, checked
-   * against the name before use (idx -1: the name has no single entry) */
-  struct { const char *name; int16_t idx; } ext_ck[32], ext_tck[16];
+   * passes the same string every draw), checked against the name before use:
+   * the uniform's first entry of that name and how many it has (0: none, the
+   * program lacks it), open addressing over ext_ck (a hook sets dozens of
+   * names on one program); the texture's entry (idx -1: none) */
+  struct { const char *name; int8_t idx, n; } ext_ck[128];
+  struct { const char *name; int16_t idx; } ext_tck[16];
 } t3_gen_gl;
 
 /* NULL with err set when the driver rejects the program or a name is unknown */

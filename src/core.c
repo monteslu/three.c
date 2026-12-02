@@ -392,13 +392,24 @@ t3_material *t3_mesh_normal_material_new(void) { return t3_material_new(T3_MESH_
 #define T3_EXTENSION_NAME_MAX 63
 static char **ext_names;           /* each name its own allocation: a returned name stays put */
 static int n_ext_names, cap_ext_names;
+/* the names' ids by hash (open addressing, 0 = empty): a hook set by name each frame finds its id without a
+ * comparison with every name met so far */
+#define T3_EXT_HASH (T3_MAX_EXTENSIONS * 2)
+static uint16_t ext_hash[T3_EXT_HASH];
+static uint32_t ext_name_hash(const char *s, size_t n) {
+  uint32_t h = 2166136261u;
+  for (size_t i = 0; i < n; i++) h = (h ^ (uint8_t)s[i]) * 16777619u;
+  return h;
+}
 uint16_t t3__extension_id(const char *name) {
   if (!name) return 0;
   size_t n = strlen(name);
   if (!n || n > T3_EXTENSION_NAME_MAX) return 0;
   for (size_t i = 0; i < n; i++)
     if (!((name[i] >= 'a' && name[i] <= 'z') || (name[i] >= '0' && name[i] <= '9') || name[i] == '_')) return 0;
-  for (int i = 0; i < n_ext_names; i++) if (!strcmp(ext_names[i], name)) return (uint16_t)(i + 1);
+  uint32_t h = ext_name_hash(name, n) & (T3_EXT_HASH - 1);
+  for (; ext_hash[h]; h = (h + 1) & (T3_EXT_HASH - 1))
+    if (!strcmp(ext_names[ext_hash[h] - 1], name)) return ext_hash[h];
   if (n_ext_names == T3_MAX_EXTENSIONS) return 0;
   if (n_ext_names == cap_ext_names) {
     int cap = cap_ext_names ? cap_ext_names * 2 : 64;
@@ -410,7 +421,8 @@ uint16_t t3__extension_id(const char *name) {
   if (!copy) return 0;
   memcpy(copy, name, n + 1);
   ext_names[n_ext_names] = copy;
-  return (uint16_t)++n_ext_names;
+  ext_hash[h] = (uint16_t)++n_ext_names;
+  return (uint16_t)n_ext_names;
 }
 const char *t3__extension_name(uint16_t id) { return id >= 1 && id <= n_ext_names ? ext_names[id - 1] : NULL; }
 
@@ -749,6 +761,7 @@ void t3_instanced_mesh_set_bounding_sphere(t3_instanced_mesh *im, const t3_spher
   if (s) { im->_isph[0] = s->center.x; im->_isph[1] = s->center.y; im->_isph[2] = s->center.z; im->_isph[3] = s->radius; }
   else im->_isph_count = -1; /* computed again at the next use */
   im->mesh.base._ws_world = im->mesh.base._world_version - 1; /* the cached world sphere is stale */
+  t3__bounds_epoch++; /* (and copies of it: the renderer's culling arrays) */
 }
 
 void t3_instanced_mesh_set_matrix_at(t3_instanced_mesh *im, int i, const t3_mat4 *m) {

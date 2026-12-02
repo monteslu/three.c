@@ -2005,6 +2005,11 @@ typedef struct {
   t3_object **obj; int *end, *sph; const t3_geometry **geo; int n, cap;
   float *cx, *cy, *cz, *rad; uint8_t *vis; uint32_t *wv; int ns, scap;
   int *inst, ninst, instcap; /* the entries that are instanced meshes: their spheres follow the instances */
+  /* each instanced entry's instance attribute, its version, count and geometry when its sphere was last taken: an
+   * unchanged one is skipped without touching its sphere (read from arrays, so the checks of many meshes overlap) */
+  const t3_attribute **iattr; uint32_t *iver; int *icount; const t3_geometry **igeo;
+  int *skin, nskin, skincap; /* the entries that are skinned meshes (depth passes update their skeletons) */
+  uint8_t *svis; /* a shadow pass's frustum test, as vis */
   bool spheres_valid; /* the arrays match the current world */
 } scene_flat;
 
@@ -2032,6 +2037,14 @@ static void flat_add(scene_flat *f, t3_object *o) {
   }
   int i = f->n++;
   f->obj[i] = o;
+  if (o->type == T3_SKINNED_MESH) {
+    if (f->nskin == f->skincap) {
+      f->skincap = f->skincap ? f->skincap * 2 : 16;
+      f->skin = realloc(f->skin, (size_t)f->skincap * sizeof *f->skin);
+      T3_CHECK_ALLOC(f->skin);
+    }
+    f->skin[f->nskin++] = i;
+  }
   f->sph[i] = -1;
   f->geo[i] = NULL;
   if (sphere_kind(o)) {
@@ -2042,6 +2055,8 @@ static void flat_add(scene_flat *f, t3_object *o) {
       f->cz = realloc(f->cz, (size_t)f->scap * sizeof(float));
       f->rad = realloc(f->rad, (size_t)f->scap * sizeof(float));
       f->vis = realloc(f->vis, (size_t)f->scap);
+      f->svis = realloc(f->svis, (size_t)f->scap);
+      T3_CHECK_ALLOC(f->svis);
       f->wv = realloc(f->wv, (size_t)f->scap * sizeof(uint32_t));
       T3_CHECK_ALLOC(f->cx); T3_CHECK_ALLOC(f->cy); T3_CHECK_ALLOC(f->cz); T3_CHECK_ALLOC(f->rad); T3_CHECK_ALLOC(f->vis);
       T3_CHECK_ALLOC(f->wv);
@@ -2056,8 +2071,18 @@ static void flat_add(scene_flat *f, t3_object *o) {
       if (f->ninst == f->instcap) {
         f->instcap = f->instcap ? f->instcap * 2 : 16;
         f->inst = realloc(f->inst, (size_t)f->instcap * sizeof *f->inst);
-        T3_CHECK_ALLOC(f->inst);
+        f->iattr = realloc(f->iattr, (size_t)f->instcap * sizeof *f->iattr);
+        f->iver = realloc(f->iver, (size_t)f->instcap * sizeof *f->iver);
+        f->icount = realloc(f->icount, (size_t)f->instcap * sizeof *f->icount);
+        f->igeo = realloc(f->igeo, (size_t)f->instcap * sizeof *f->igeo);
+        T3_CHECK_ALLOC(f->inst); T3_CHECK_ALLOC(f->iattr); T3_CHECK_ALLOC(f->iver); T3_CHECK_ALLOC(f->icount);
+        T3_CHECK_ALLOC(f->igeo);
       }
+      const t3_instanced_mesh *im = (const t3_instanced_mesh *)o;
+      f->iattr[f->ninst] = im->instance_matrix;
+      f->iver[f->ninst] = im->instance_matrix ? im->instance_matrix->version : 0;
+      f->icount[f->ninst] = im->count;
+      f->igeo[f->ninst] = g;
       f->inst[f->ninst++] = i;
     }
     f->geo[i] = g;
@@ -2066,12 +2091,22 @@ static void flat_add(scene_flat *f, t3_object *o) {
   f->end[i] = f->n;
 }
 
-/* an instanced mesh's sphere moves with its instances, not only its world matrix */
+/* an instanced mesh's sphere moves with its instances, not only its world matrix: one whose instance attribute (its
+ * version), count and geometry are as they were keeps its sphere (a world change was handled before this, and a
+ * bounds change refreshed every sphere) */
 static void flat_instances(scene_flat *f) {
   for (int q = 0; q < f->ninst; q++) {
     int i = f->inst[q], k = f->sph[i];
-    t3_object *o = f->obj[i];
-    t3_geometry *g = ((t3_mesh *)o)->geometry;
+    t3_instanced_mesh *im = (t3_instanced_mesh *)f->obj[i];
+    const t3_attribute *a = f->iattr[q];
+    if (im->instance_matrix == a && a && a->version == f->iver[q] && im->count == f->icount[q] && im->mesh.geometry == f->igeo[q])
+      continue;
+    t3_object *o = &im->mesh.base;
+    t3_geometry *g = im->mesh.geometry;
+    f->iattr[q] = im->instance_matrix;
+    f->iver[q] = im->instance_matrix ? im->instance_matrix->version : 0;
+    f->icount[q] = im->count;
+    f->igeo[q] = g;
     if (g != f->geo[i] || !g || !g->attributes[T3_ATTR_POSITION]) continue; /* tested the scalar way */
     const float *ws = t3__world_sphere(o, g);
     f->cx[k] = ws[0]; f->cy[k] = ws[1]; f->cz[k] = ws[2]; f->rad[k] = ws[3];
@@ -2107,7 +2142,7 @@ static scene_flat *flatten_scene(t3_object *root) {
     flat_instances(f);
     return f;
   }
-  f->n = f->ns = f->ninst = 0;
+  f->n = f->ns = f->ninst = f->nskin = 0;
   flat_add(f, root);
   f->root = root;
   f->graph_epoch = t3__graph_epoch;
@@ -2120,10 +2155,10 @@ static scene_flat *flatten_scene(t3_object *root) {
 /* Frustum.intersectsObject for every sphere, 4 at a time: the scalar test's
  * float operations lane by lane (per plane, n.x*cx + n.y*cy + n.z*cz + c < -r
  * rejects), so the same answers */
-static void cull_flat(t3_renderer *r, scene_flat *f) {
+static void cull_flat_to(const t3_frustum *fr, scene_flat *f, uint8_t *vis) {
   int n = f->ns;
   while (n & 3) { f->cx[n] = f->cy[n] = f->cz[n] = f->rad[n] = 0; n++; }
-  const t3_plane *pl = r->frustum.planes;
+  const t3_plane *pl = fr->planes;
   for (int i = 0; i < n; i += 4) {
     t3v4 cx = v4_load(f->cx + i), cy = v4_load(f->cy + i), cz = v4_load(f->cz + i);
     t3v4 neg = -v4_load(f->rad + i);
@@ -2134,9 +2169,10 @@ static void cull_flat(t3_renderer *r, scene_flat *f) {
       out |= d < neg;
     }
     unsigned rejected = m4_bits(out);
-    for (int k = 0; k < 4; k++) f->vis[i + k] = !(rejected >> k & 1);
+    for (int k = 0; k < 4; k++) vis[i + k] = !(rejected >> k & 1);
   }
 }
+static void cull_flat(t3_renderer *r, scene_flat *f) { cull_flat_to(&r->frustum, f, f->vis); }
 
 static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layers) {
   scene_flat *f = flatten_scene(root);

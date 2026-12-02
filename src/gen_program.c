@@ -582,6 +582,7 @@ void t3_gen_common(t3_gen_gl *g) {
     g->ext[g->n_ext].off = pr->offset;
     g->ext[g->n_ext].len = pr->length;
     g->ext[g->n_ext].mat3 = pr->std140_mat3;
+    g->ext[g->n_ext].nlen = (uint8_t)strcspn(pr->path + 4, "#");
     g->n_ext++;
   }
   for (int pass = 0; pass < 2; pass++)

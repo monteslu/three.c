@@ -571,21 +571,26 @@ t3_render_target *t3_pmrem_scene_job_step(t3_pmrem_scene_job *j, t3_scene *scene
 
 /* ── depth passes for embedders (three.h): the shadow pass's caster programs
  * from any camera into the bound framebuffer / an embedder's target ── */
-static void depth_skeletons(t3_object *o, void *ctx) {
-  t3_renderer *r = ctx;
-  if (o->type != T3_SKINNED_MESH || !o->visible) return;
+static void depth_skeleton(t3_renderer *r, t3_object *o) {
+  if (!o->visible) return;
   t3_skeleton *sk = ((t3_skinned_mesh *)o)->skeleton;
   if (sk && sk->frame != r->info.frame + 1 && sk->frame != r->info.frame) {
     t3_skeleton_update(sk);
     sk->frame = r->info.frame + 1;
   }
 }
+/* every skinned mesh of the scene (hidden parents too, as a traversal), in traversal order, from the flattened
+ * scene's list of them: not a walk of every object a depth pass */
+static void depth_skeletons(t3_renderer *r, t3_scene *scene) {
+  scene_flat *f = flatten_scene(&scene->base);
+  for (int q = 0; q < f->nskin; q++) depth_skeleton(r, f->obj[f->skin[q]]);
+}
 void t3_renderer_render_depth(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   draw_epoch++;
   if (r->wgpu) { gen_note(r, "render_depth: on WebGPU use t3_renderer_render_depth_to (a pass needs its depth view)"); return; }
   if (scene->auto_update) t3_object_update_matrix_world(scene, false);
   if (!cam->base.parent) t3_object_update_matrix_world(cam, false);
-  t3_object_traverse(scene, depth_skeletons, r);
+  depth_skeletons(r, scene);
   r->rendering_shadows = true;
   if (r->cur_blend != 0) { glDisable(GL_BLEND); r->cur_blend = 0; }
   if (r->cur_depth_write != 1) { glDepthMask(GL_TRUE); r->cur_depth_write = 1; }
@@ -607,7 +612,7 @@ void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam
     t3_wgpu *w = r->wgpu;
     if (scene->auto_update) t3_object_update_matrix_world(scene, false);
     if (!cam->base.parent) t3_object_update_matrix_world(cam, false);
-    t3_object_traverse(scene, depth_skeletons, r);
+    depth_skeletons(r, scene);
     int pf = r->wg_pass_format, df = r->wg_depth_format, ns = r->wg_samples;
     bool flip = r->wg_flip;
     r->wg_pass_format = 0; r->wg_depth_format = t->depth_format; r->wg_samples = t->samples > 1 ? t->samples : 1; r->wg_flip = t->flip_y;

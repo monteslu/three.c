@@ -819,11 +819,6 @@ static void ext_put(t3_gen_gl *gl, int group, uint16_t off, const void *v, size_
   uint8_t *d = gl->mirror[group] + off;
   if (memcmp(d, v, n)) { memcpy(d, v, n); gl->dirty[group] = true; }
 }
-/* "tint" against a manifest name, which may carry "#n" (another copy) */
-static bool ext_name_is(const char *manifest, const char *name) {
-  size_t n = strlen(name);
-  return !strncmp(manifest, name, n) && (manifest[n] == 0 || manifest[n] == '#');
-}
 static void ext_uniform_put(t3_gen_gl *gl, int i, const float *v, int n, bool *ok) {
   if (gl->ext[i].buf >= 0) {
     /* in an extension buffer (an r187 uniformArray element) */
@@ -845,24 +840,57 @@ static void ext_uniform_put(t3_gen_gl *gl, int i, const float *v, int n, bool *o
 /* a hook passes the same names every draw: the entry a name found is
  * remembered by the name's address (and checked against the name) */
 static unsigned ext_slot(const char *name, unsigned n) { return (unsigned)(((uintptr_t)name >> 3) ^ ((uintptr_t)name >> 9)) & (n - 1); }
+/* entry i is name: its manifest name is name, or name then "#n" (another copy); by the entry's stored length, so
+ * no strlen of name */
+static inline bool ext_entry_is(const t3_gen_gl *gl, int i, const char *name) {
+  unsigned l = gl->ext[i].nlen;
+  if (gl->ext[i].name[0] != name[0] || strncmp(gl->ext[i].name, name, l)) return false;
+  return name[l] == 0 || !strcmp(gl->ext[i].name + l, name + l);
+}
+static inline bool ext_entry_live(const t3_gen_gl *gl, int i) { return gl->ext[i].buf >= 0 || gl->mirror[gl->ext[i].group]; }
+#define EXT_CK_SLOTS 128
+#define EXT_CK_PROBES 4
 bool t3_extension_set_uniform(t3_extension_ctx *c, const char *name, const float *v, int n) {
   t3_gen_gl *gl = c->gl;
   bool ok = true;
-  unsigned s = ext_slot(name, 32);
-  int k = gl->ext_ck[s].name == name ? gl->ext_ck[s].idx : -1;
-  if (k >= 0 && k < gl->n_ext && ext_name_is(gl->ext[k].name, name)) {
-    ext_uniform_put(gl, k, v, n, &ok);
-    return ok;
+  unsigned s = ext_slot(name, EXT_CK_SLOTS), hit = EXT_CK_SLOTS, room = EXT_CK_SLOTS;
+  for (unsigned p = 0; p < EXT_CK_PROBES; p++) {
+    unsigned q = (s + p) & (EXT_CK_SLOTS - 1);
+    if (gl->ext_ck[q].name == name) { hit = q; break; }
+    if (!gl->ext_ck[q].name && room == EXT_CK_SLOTS) room = q;
+  }
+  if (hit < EXT_CK_SLOTS) {
+    int k = gl->ext_ck[hit].idx, cnt = gl->ext_ck[hit].n;
+    if (cnt == 0) {
+      /* (no entry of that name: the name checked again, the address may hold another one now) */
+      bool any = false;
+      for (int i = 0; i < gl->n_ext && !any; i++) any = ext_entry_is(gl, i, name);
+      if (!any) {
+        if (c->r->ext_miss_hook) c->r->ext_miss_hook(c->r->ext_miss_user, gl->src->state, name, false);
+        return false;
+      }
+    } else if (k < gl->n_ext && ext_entry_is(gl, k, name)) {
+      ext_uniform_put(gl, k, v, n, &ok);
+      if (cnt == 1 || !ok) return ok;
+      for (int i = k + 1; i < gl->n_ext; i++) {
+        if (!ext_entry_is(gl, i, name) || !ext_entry_live(gl, i)) continue;
+        ext_uniform_put(gl, i, v, n, &ok);
+        if (!ok) return false;
+      }
+      return true;
+    }
   }
   int found = 0, first = -1;
   for (int i = 0; i < gl->n_ext; i++) {
-    if (!ext_name_is(gl->ext[i].name, name) || (gl->ext[i].buf < 0 && !gl->mirror[gl->ext[i].group])) continue;
+    if (!ext_entry_is(gl, i, name) || !ext_entry_live(gl, i)) continue;
     ext_uniform_put(gl, i, v, n, &ok);
     if (!ok) return false;
     if (!found++) first = i;
   }
-  gl->ext_ck[s].name = name;
-  gl->ext_ck[s].idx = (int16_t)(found == 1 ? first : -1);
+  unsigned put = hit < EXT_CK_SLOTS ? hit : room < EXT_CK_SLOTS ? room : s;
+  gl->ext_ck[put].name = name;
+  gl->ext_ck[put].idx = (int8_t)first;
+  gl->ext_ck[put].n = (int8_t)(found > 1 ? 2 : found);
   if (!found && c->r->ext_miss_hook) c->r->ext_miss_hook(c->r->ext_miss_user, gl->src->state, name, false);
   return found > 0;
 }
@@ -1406,12 +1434,13 @@ static void gen_casters(t3_renderer *r, t3_object *o, const t3_camera *sc) {
 }
 static void gen_cast_one(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_material *src, const t3_group *grp,
                          const t3_camera *sc, int count, int offset);
-static void gen_collect_casters(t3_renderer *r, t3_object *o, const t3_camera *sc) {
-  if (!o->visible) return;
+/* one object of the caster walk (its children are the walk's): in_frustum is the batched shadow-frustum test's
+ * answer for it, or -1 when it was not tested that way */
+static void gen_collect_caster(t3_renderer *r, t3_object *o, const t3_camera *sc, int in_frustum) {
   if ((o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH || o->type == T3_BATCHED_MESH) && o->cast_shadow) {
     t3_mesh *mesh = (t3_mesh *)o;
     t3_geometry *g = mesh->geometry;
-    if (g && g->attributes[T3_ATTR_POSITION] && (!o->frustum_culled || in_shadow_frustum(r, o, g))) {
+    if (g && g->attributes[T3_ATTR_POSITION] && (!o->frustum_culled || (in_frustum >= 0 ? in_frustum : in_shadow_frustum(r, o, g)))) {
       for (int k = 0; k < (mesh->material_count > 1 && g->group_count ? g->group_count : 1); k++) {
         const t3_group *grp = mesh->material_count > 1 && g->group_count ? &g->groups[k] : NULL;
         int mi = grp ? grp->material_index : 0;
@@ -1434,7 +1463,22 @@ static void gen_collect_casters(t3_renderer *r, t3_object *o, const t3_camera *s
       }
     }
   }
-  for (int i = 0; i < o->child_count; i++) gen_collect_casters(r, o->children[i], sc);
+}
+/* the visible objects in traversal order (a hidden one hides its subtree), from the flattened scene with the shadow
+ * frustum tested over its sphere arrays 4 at a time (the same answers as in_shadow_frustum) */
+static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera *sc) {
+  (void)sc;
+  scene_flat *f = flatten_scene(root);
+  bool batched = f->spheres_valid;
+  if (batched) cull_flat_to(&r->shadow_frustum, f, f->svis);
+  for (int i = 0; i < f->n;) {
+    t3_object *o = f->obj[i];
+    if (!o->visible) { i = f->end[i]; continue; }
+    int k = f->sph[i];
+    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] ? f->svis[k] : -1;
+    gen_collect_caster(r, o, sc, in_frustum);
+    i++;
+  }
 }
 /* one caster draw (count > 0: an auto-instanced group, its matrices at offset in the pass's instance stream): drawn
  * now on WebGPU, collected on GLES */
