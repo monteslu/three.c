@@ -53,6 +53,10 @@ typedef struct {
   uint16_t irec_mask;
   uint8_t irec_stride;
   WGPUTextureFormat color, depth;
+  /* bit t of a group: its texture t (manifest order), declared filterable, is bound with a 32-bit float format on a
+   * device without float32-filterable, so the pipeline layout says unfilterable-float with a non-filtering sampler
+   * there (t3_wgpu_format_unfilterable) */
+  uint32_t ufloat[T3_GEN_MAX_GROUPS];
 } t3_wgpu_state;
 
 /* one frame: begin a pass on a color + depth view (clear or load), draw,
@@ -122,6 +126,20 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
  * from the stream (dynamic offsets), its textures and samplers given in
  * manifest order */
 WGPUBindGroup t3_wgpu_bind_group(t3_wgpu *w, t3_gen_gl *g, int group, WGPUTextureView const *views, WGPUSampler const *samplers);
+/* the same against the group's layout with the textures of bit mask ufloat (t3_wgpu_state.ufloat) bound as
+ * unfilterable-float with a non-filtering sampler */
+WGPUBindGroup t3_wgpu_bind_group_ex(t3_wgpu *w, t3_gen_gl *g, int group, WGPUTextureView const *views, WGPUSampler const *samplers,
+                                    uint32_t ufloat);
+/* r187 WebGPUBindingUtils: a 32-bit float texture is filterable only on a device with the float32-filterable
+ * feature. true: the device lacks it and fmt is such a format (R32Float, RG32Float, RGBA32Float), which a filtering
+ * sampler may not read (a bind group with it in a filterable slot is a validation error and the draw is lost):
+ * three.c binds it as unfilterable-float with a nearest sampler there, and makes it no mipmaps.
+ * T3_TEST_WGPU_F32_OLD=1 (a test's control) answers false: the bind before this rule. */
+bool t3_wgpu_format_unfilterable(const t3_wgpu *w, WGPUTextureFormat fmt);
+/* the same for a texture three.c has made or adopted (t3_wgpu_texture, a render target's texture) */
+bool t3_wgpu_texture_unfilterable(const t3_wgpu *w, const t3_texture *t);
+/* the device has float32-filterable */
+bool t3_wgpu_float32_filterable(const t3_wgpu *w);
 
 /* resources made from three.c objects, cached on them */
 WGPUBuffer t3_wgpu_attribute(t3_wgpu *w, t3_attribute *a, bool index, uint32_t *index_format);
@@ -130,6 +148,8 @@ WGPUBuffer t3_wgpu_floats(t3_wgpu *w, void **slot, const float *data, size_t n_f
 WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t);
 WGPUTextureView t3_wgpu_data_texture(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, const void *data, uint32_t bytes_per_row);
 WGPUSampler t3_wgpu_sampler(t3_wgpu *w, const t3_texture *t, bool compare);
+/* t3_wgpu_sampler with every filter nearest (a non-filtering sampler: an unfilterable texture's) */
+WGPUSampler t3_wgpu_sampler_nearest(t3_wgpu *w, const t3_texture *t);
 /* t3_texture_adopt_wgpu; and releasing a freed object's WebGPU side */
 void t3_wgpu_adopt(t3_texture *t, WGPUTexture tex, WGPUTextureView view, int levels, bool owns);
 void t3_wgpu_release(uint32_t kind, void *thing);

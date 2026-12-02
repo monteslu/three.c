@@ -391,6 +391,21 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   if [ $st = 77 ]; then echo "skip  test_wgpu_arenas_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  an index rewritten: the picture differs" build/test/test_wgpu_arenas_control.log; then echo "ok    test_wgpu_arenas_control"
   else echo "FAIL  test_wgpu_arenas_control (the control passed)"; fail=1; fi
+  # 32-bit float textures in a filterable map slot, as r187 binds them: filtered on a device with float32-filterable,
+  # read nearest through an unfilterable-float binding on one without (a DataTexture and a render target of FloatType),
+  # with no WebGPU error; the control (T3_TEST_WGPU_F32_OLD=1) binds them as declared and must fail on the errors
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_float_filter.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_float_filter
+  for m in feature no-feature; do
+    set +e; ./build/test/test_wgpu_float_filter --$m > build/test/test_wgpu_float_filter_$m.log 2>&1; st=$?; set -e
+    if [ $st = 0 ]; then echo "ok    test_wgpu_float_filter --$m"; elif [ $st = 77 ]; then echo "skip  test_wgpu_float_filter --$m (no WebGPU adapter or feature)"
+    else echo "FAIL  test_wgpu_float_filter --$m"; grep -v '^Warning' build/test/test_wgpu_float_filter_$m.log; fail=1; fi
+  done
+  set +e; T3_TEST_WGPU_F32_OLD=1 ./build/test/test_wgpu_float_filter --no-feature > build/test/test_wgpu_float_filter_control.log 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_float_filter_control (no WebGPU adapter)"
+  elif [ $st != 0 ] && grep -q "FAIL  a DataTexture of FloatType: .* WebGPU error" build/test/test_wgpu_float_filter_control.log \
+    && grep -q "FAIL  a render target of FloatType: .* WebGPU error" build/test/test_wgpu_float_filter_control.log; then echo "ok    test_wgpu_float_filter_control"
+  else echo "FAIL  test_wgpu_float_filter_control (the control passed)"; fail=1; fi
   # a per-draw uniform block that holds what was last streamed keeps its offset (its bind group set skipped): the
   # picture with every block streamed (T3_TEST_WGPU_BLOCKS=1) byte for byte in fewer pass sets; the control (=2, kept
   # unread) must fail on the picture
