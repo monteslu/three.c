@@ -112,6 +112,9 @@ struct t3_wgpu {
   } bound;
   struct sampler_entry samplers[64];
   int n_samplers;
+  /* the instance record arenas (t3_wgpu_instance_record), one a record stride */
+  struct rarena { uint8_t stride; struct vbuf *vb; uint32_t cap, top, live, gen; } arenas[16];
+  int n_arenas;
   /* r187's mipmap generator (WebGPUTexturePassUtils): one pipeline per format */
   WGPUShaderModule mip_module, cube_mip_module;
   WGPUSampler cube_mip_sampler;
@@ -302,6 +305,7 @@ void t3_wgpu_destroy(t3_wgpu *w) {
   if (w->mip_sampler) wgpuSamplerRelease(w->mip_sampler);
   if (w->mip_noflip) wgpuBufferRelease(w->mip_noflip);
   if (w->mip_flip) wgpuBufferRelease(w->mip_flip);
+  for (int i = 0; i < w->n_arenas; i++) vb_drop(w->arenas[i].vb);
   free(w->stage);
   free(w);
 }
@@ -1376,21 +1380,76 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
   return S->vb->current->b;
 }
 /* An InstancedMesh's instance inputs (its matrices, its colours and its geometry's per-instance attributes) side by
- * side in one buffer, each instance's values together: a draw binds it once for every instance input the program
- * reads, where a buffer each made two to four setVertexBuffer calls a draw. Kept with the mesh's instance matrix
- * attribute, made again when an input changes (a version, the geometry's attribute list, the colour attribute); a
- * mesh whose inputs keep changing in part (update ranges) draws from its attributes' own buffers instead. */
+ * side, each instance's values together, as one instance record: a draw binds it once for every instance input the
+ * program reads, at each input's offset, where a buffer each made two to four setVertexBuffer calls a draw. A record
+ * is kept with the mesh's instance matrix attribute and made again when an input changes (a version, the geometry's
+ * attribute list, the colour attribute).
+ * Records of one stride live in an arena, one buffer for all of them: a draw starts at its record with firstInstance
+ * and the arena stays bound across draws (a program that reads instance_index, which counts firstInstance, binds the
+ * arena at its record instead). An arena is only appended to: a record made again takes new room and its old room is
+ * never written, so no write can reach a draw already recorded; a full arena is replaced by one twice its live
+ * records, and every record in it is made again on its next draw. A record made again more than RECORD_REMAKES
+ * times moves to a buffer of its own (written as attribute buffers are), and one whose inputs keep changing in part
+ * (update ranges) draws from the attributes' own buffers instead. */
+#define RECORD_REMAKES 8
 struct irec {
-  struct vbuf *vb;
+  t3_wgpu *w; uint32_t gen;     /* the arena's generation it was written to (0: none, or its own buffer) */
+  uint32_t base;                /* its first instance in the arena */
+  struct vbuf *vb;              /* its own buffer, once it has moved there */
   const t3_geometry *g; uint32_t gver;
   const t3_attribute *color;
   uint32_t mver, cver, nver[T3_WGPU_IREC_NAMED];
   const t3_attribute *named[T3_WGPU_IREC_NAMED];
   uint8_t nn, stride, off_color, off_named[T3_WGPU_IREC_NAMED];
-  int n, partial_builds;
-  bool off_for_good, made;
+  int n, remakes, partial_builds;
+  bool off_for_good, made, own;
 };
-static void irec_free(struct irec *R) { vb_drop(R->vb); free(R); }
+static uint32_t arena_gens;
+static struct rarena *arena_of(t3_wgpu *w, uint8_t stride) {
+  for (int i = 0; i < w->n_arenas; i++) if (w->arenas[i].stride == stride) return &w->arenas[i];
+  if (w->n_arenas == (int)(sizeof w->arenas / sizeof w->arenas[0])) return NULL;
+  struct rarena *A = &w->arenas[w->n_arenas++];
+  memset(A, 0, sizeof *A);
+  A->stride = stride;
+  return A;
+}
+static struct rarena *arena_by_gen(t3_wgpu *w, uint32_t gen) {
+  for (int i = 0; gen && i < w->n_arenas; i++) if (w->arenas[i].gen == gen) return &w->arenas[i];
+  return NULL;
+}
+/* room for n records: their first instance, or -1 when the arena was just replaced (every record in it is made again) */
+static int64_t arena_take(t3_wgpu *w, struct rarena *A, uint32_t n) {
+  if (!A->vb || A->top + n > A->cap) {
+    uint32_t cap = 4096;
+    while (cap < 2 * (A->live + n)) cap *= 2;
+    if (!A->vb) { A->vb = calloc(1, sizeof *A->vb); T3_CHECK_ALLOC(A->vb); }
+    /* (the old buffer goes when the draws recorded with it are submitted) */
+    vb_select(w, A->vb, (size_t)cap * A->stride * 4 + 4, (size_t)cap * A->stride * 4 + 4, WGPUBufferUsage_Vertex);
+    if (A->vb->current->size < (size_t)cap * A->stride * 4) return -1;
+    A->cap = cap; A->top = 0; A->live = 0; A->gen = ++arena_gens;
+  }
+  A->top += n; A->live += n;
+  return A->top - n;
+}
+static void irec_leave(struct irec *R) {   /* its room is no longer its */
+  if (!R->w) return;
+  struct rarena *A = arena_by_gen(R->w, R->gen);
+  if (A && A->live >= (uint32_t)R->n) A->live -= (uint32_t)R->n;
+  R->gen = 0;
+}
+static void irec_free(struct irec *R) {
+  /* (a record outlives no renderer it was drawn with: a destroyed t3_wgpu takes its arenas, and generations never repeat) */
+  bool alive = false;
+  for (int k = 0; k < MAX_LIVE; k++) if (live[k] && live[k] == R->w) alive = true;
+  if (alive) irec_leave(R);
+  vb_drop(R->vb);
+  free(R);
+}
+static bool records_off(void) {
+  static int off = -1;   /* T3_TEST_WGPU_RECORDS_OWN=1: every record in a buffer of its own (a test's reference) */
+  if (off < 0) off = getenv("T3_TEST_WGPU_RECORDS_OWN") != NULL;
+  return off;
+}
 bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometry *g, t3_wgpu_irec *out) {
   t3_attribute *ma = im->instance_matrix;
   if (!ma || ma->type != T3_FLOAT32 || ma->item_size != 16 || !ma->array || inter_disabled()) return false;
@@ -1400,14 +1459,18 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   if (!R) { R = calloc(1, sizeof *R); T3_CHECK_ALLOC(R); mv->rec = R; }
   if (R->off_for_good) return false;
   const t3_attribute *ca = im->instance_color;
-  bool current = R->made && R->vb && R->vb->current && R->g == g && R->gver == g->version && R->color == ca && R->mver == ma->version &&
-                 (!ca || R->cver == ca->version);
+  struct rarena *A = R->own ? NULL : R->w == w ? arena_by_gen(w, R->gen) : NULL;
+  bool current = R->made && (R->own ? R->vb && R->vb->current && R->w == w : A != NULL) && R->g == g && R->gver == g->version &&
+                 R->color == ca && R->mver == ma->version && (!ca || R->cver == ca->version);
   for (int k = 0; k < R->nn && current; k++) current = R->named[k]->version == R->nver[k];
   if (!current) {
     /* the inputs: the matrices, the colours (an instance colour attribute of rgb float32), the geometry's float32
      * per-instance attributes of one to four floats (at most T3_WGPU_IREC_NAMED) */
+    bool changed = R->made && R->w == w;   /* (not its first making, nor an arena replaced: its inputs changed) */
     bool partial = (ma->version != R->mver && ma->update_count > 0) || (ca && ca->version != R->cver && ca->update_count > 0);
     int n = ma->count, fl = 16;
+    if (R->w == w) irec_leave(R);
+    R->w = w;
     R->g = g; R->gver = g->version; R->color = ca; R->nn = 0;
     if (ca) {
       if (ca->type != T3_FLOAT32 || ca->item_size != 3 || !ca->array) { R->off_for_good = true; return false; }
@@ -1424,11 +1487,14 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
       if (a->count < n) n = a->count;
     }
     if (partial && ++R->partial_builds > 3) { R->off_for_good = true; vb_drop(R->vb); R->vb = NULL; return false; }
+    if (changed && ++R->remakes > RECORD_REMAKES) R->own = true;
+    if (records_off()) R->own = true;
     R->stride = (uint8_t)fl;
-    R->n = n;
+    R->n = n > 0 ? n : 0;
     R->mver = ma->version; R->cver = ca ? ca->version : 0;
     for (int k = 0; k < R->nn; k++) R->nver[k] = R->named[k]->version;
-    size_t bytes = (size_t)(n > 0 ? n : 1) * (size_t)fl * 4;
+    uint32_t recs = n > 0 ? (uint32_t)n : 1;
+    size_t bytes = (size_t)recs * (size_t)fl * 4;
     float *data = calloc(1, bytes);
     T3_CHECK_ALLOC(data);
     for (int i = 0; i < n; i++) {
@@ -1440,13 +1506,24 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
         memcpy(d + R->off_named[k], (const float *)R->named[k]->array + (size_t)i * it, (size_t)it * 4);
       }
     }
-    if (!R->vb) { R->vb = calloc(1, sizeof *R->vb); T3_CHECK_ALLOC(R->vb); }
-    struct vbstore *b = vb_select(w, R->vb, bytes, bytes, WGPUBufferUsage_Vertex);
-    wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
+    A = R->own ? NULL : arena_of(w, R->stride);
+    int64_t at = A ? arena_take(w, A, recs) : -1;
+    if (A && at < 0) at = arena_take(w, A, recs);   /* (a replaced arena: room in the new one) */
+    if (A && at >= 0) {
+      R->gen = A->gen; R->base = (uint32_t)at;
+      wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * fl * 4, data, bytes);
+    } else {
+      R->own = true;
+      if (!R->vb) { R->vb = calloc(1, sizeof *R->vb); T3_CHECK_ALLOC(R->vb); }
+      struct vbstore *b = vb_select(w, R->vb, bytes, bytes, WGPUBufferUsage_Vertex);
+      wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
+    }
     free(data);
     R->made = true;
+    if (!R->own) A = arena_by_gen(w, R->gen);
   }
-  out->buf = R->vb->current->b;
+  out->buf = R->own ? R->vb->current->b : A->vb->current->b;
+  out->base = R->own ? 0 : R->base;
   out->stride = R->stride;
   out->off_color = R->off_color;
   out->nn = R->nn;

@@ -1,11 +1,14 @@
 /* WebGPU: an InstancedMesh's instance inputs (its matrices, its instance colours and its geometry's per-instance
- * attributes) are bound as one instance record buffer, each instance's values side by side, instead of a buffer each.
+ * attributes) are one instance record, each instance's values side by side, in an arena of records drawn with
+ * firstInstance, instead of a buffer each.
  * 30 InstancedMeshes of three instances, each with instance colours and an instanced attribute of its own on its
  * geometry (carried, not read by the program), a lit MeshStandardMaterial, casting shadows on a plane:
  *   - drawn: the picture drawn with every input in its own buffer (T3_TEST_WGPU_SEPARATE=1, the --write run) byte for
  *     byte, in fewer pass sets;
  *   - instance matrices and colours changed (versions bumped) and a count lowered: the same;
- *   - a third of the meshes freed: the same.
+ *   - a third of the meshes freed: the same;
+ *   - one mesh's matrices changed and drawn a dozen times (its record moves to a buffer of its own): the same;
+ *   - a mesh of 6000 instances added (the record arena is replaced, every record made again): the same.
  * No WebGPU error.
  *   ./test_wgpu_instance_record --write <file>     (with T3_TEST_WGPU_SEPARATE=1)
  *   ./test_wgpu_instance_record --compare <file>
@@ -119,7 +122,7 @@ int main(int argc, char **argv) {
     t3_object_add(&scene->base, mesh[i]);
   }
 
-  static uint8_t px[3][W * H * 4], ref[3][W * H * 4];
+  static uint8_t px[5][W * H * 4], ref[5][W * H * 4];
   t3_renderer *r = renderer();
   t3_renderer_set_shadow_map(r, true, T3_PCF_SHADOW_MAP);
   draw(r, px[0]);
@@ -143,6 +146,27 @@ int main(int argc, char **argv) {
   /* a third freed */
   for (int i = 0; i < N; i += 3) { t3_object_remove(&scene->base, mesh[i]); t3_release(mesh[i]); mesh[i] = NULL; }
   draw(r, px[2]);
+  /* one mesh's matrices changed and drawn a dozen times (its record moves to a buffer of its own) */
+  for (int t = 0; t < 12; t++) {
+    t3_mat4 m;
+    t3_mat4_identity(&m);
+    m.e[12] = -4.5f + 1 + 0.05f * t; m.e[13] = 0.3f; m.e[14] = -2;
+    t3_instanced_mesh_set_matrix_at(mesh[1], 0, &m);
+    mesh[1]->instance_matrix->version++;
+    draw(r, px[3]);
+  }
+  /* a mesh of 6000 instances added (more than the record arena holds: it is replaced and every record made again) */
+  t3_instanced_mesh *big = t3_instanced_mesh_new(shape, mat, 6000);
+  for (int k = 0; k < 6000; k++) {
+    t3_mat4 m;
+    t3_mat4_identity(&m);
+    m.e[0] = m.e[5] = m.e[10] = 0.2f;
+    m.e[12] = -5 + 0.1f * (k % 100); m.e[13] = 3.0f + 0.02f * (k / 100); m.e[14] = 2.5f;
+    t3_instanced_mesh_set_matrix_at(big, k, &m);
+    t3_instanced_mesh_set_color_at(big, k, t3_color_hex((unsigned)(k * 0x010203) & 0xffffff));
+  }
+  t3_object_add(&scene->base, big);
+  draw(r, px[4]);
   int fails = 0;
   if (write) {
     FILE *f = fopen(argv[2], "wb");
@@ -154,10 +178,11 @@ int main(int argc, char **argv) {
     unsigned want = 0;
     if (!f || fread(&want, sizeof want, 1, f) != 1 || fread(ref, sizeof ref, 1, f) != 1) { fprintf(stderr, "cannot read %s\n", argv[2]); return 1; }
     fclose(f);
-    static const char *step[3] = { "drawn", "matrices and colours changed", "a third freed" };
+    static const char *step[5] = { "drawn", "matrices and colours changed", "a third freed", "one mesh changed a dozen times",
+                                   "a mesh of 6000 instances added" };
     printf("instance records: %u pass sets in a frame (separate buffers: %u)\n", made, want);
     if (!(made < want)) { printf("FAIL  no fewer pass sets than with separate buffers\n"); fails++; }
-    for (int k = 0; k < 3; k++) {
+    for (int k = 0; k < 5; k++) {
       int d = differ(px[k], ref[k]);
       if (d) { printf("FAIL  %s: the picture differs from the separate buffers' (%d bytes)\n", step[k], d); fails++; }
     }
@@ -166,6 +191,7 @@ int main(int argc, char **argv) {
   if (errors) { printf("FAIL  %d WebGPU error(s)\n", errors); fails++; }
   t3_renderer_destroy(r);
   for (int i = 0; i < N; i++) if (mesh[i]) t3_release(mesh[i]);
+  t3_release(big);
   t3_release(shape); t3_release(mat); t3_release(cam); t3_release(scene);
   if (!fails) puts("test_wgpu_instance_record: ok");
   return fails ? 1 : 0;

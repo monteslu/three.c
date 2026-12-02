@@ -101,12 +101,13 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
 /* the program's vertex stage reads @builtin( instance_index ), whose value includes a draw's firstInstance (so such a
  * program's batch draws start their instance buffer at the batch instead) */
 bool t3_wgpu_reads_instance_index(const t3_gen_gl *g);
-/* an InstancedMesh's instance inputs in one buffer (see gen_wgpu.c): the buffer, its floats an instance, the colour's
- * offset (255: none), the per-instance attributes of g with theirs, and the instances it holds; false: none (draw
- * from the attributes' own buffers) */
+/* an InstancedMesh's instance inputs as one record (see gen_wgpu.c): the buffer and the record's first instance in
+ * it, its floats an instance, the colour's offset (255: none), the per-instance attributes of g with theirs, and the
+ * instances it holds; false: none (draw from the attributes' own buffers) */
 #define T3_WGPU_IREC_NAMED 8
 typedef struct {
   WGPUBuffer buf;
+  uint32_t base;   /* the record's first instance in buf */
   uint8_t stride, off_color, nn, off_named[T3_WGPU_IREC_NAMED];
   const t3_attribute *named[T3_WGPU_IREC_NAMED];
   int n;

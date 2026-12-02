@@ -366,8 +366,8 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   if [ $st = 77 ]; then echo "skip  test_wgpu_shared_interleave_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  the normals rewritten: the picture differs" build/test/test_wgpu_shared_interleave_control.log; then echo "ok    test_wgpu_shared_interleave_control"
   else echo "FAIL  test_wgpu_shared_interleave_control (the control passed)"; fail=1; fi
-  # an InstancedMesh's instance inputs as one instance record buffer: the separate buffers' pictures byte for byte (drawn,
-  # matrices and colours changed, a third freed) in fewer pass sets; the control changes matrices without a version bump
+  # an InstancedMesh's instance inputs as one record in an arena drawn with firstInstance: the separate buffers' pictures (drawn,
+  # changed, a third freed, one changed a dozen times, the arena replaced) in fewer pass sets; the control changes matrices without a version bump
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_instance_record.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_instance_record
   set +e; T3_TEST_WGPU_SEPARATE=1 ./build/test/test_wgpu_instance_record --write build/test/instance-record-separate.bin > build/test/test_wgpu_instance_record.log 2>&1; st=$?

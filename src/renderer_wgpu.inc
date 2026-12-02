@@ -223,7 +223,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   bool use_rec = o->type == T3_INSTANCED_MESH && !batched && t3_wgpu_instance_record(w, (t3_instanced_mesh *)o, g, &rec) &&
                  ((t3_instanced_mesh *)o)->count <= rec.n;
   bool rec_bound = false;
-#define REC_INPUT(a, off) do { if (!rec_bound) { vbs[nvb] = rec.buf; voffs[nvb++] = 0; rec_bound = true; } \
+  /* (the record's arena bound whole and the draw started at the record, unless the program reads instance_index, which
+   * counts firstInstance: then bound at the record) */
+#define REC_INPUT(a, off) do { if (!rec_bound) { bool ii = t3_wgpu_reads_instance_index(gl); vbs[nvb] = rec.buf; \
+                                                 voffs[nvb++] = ii ? (uint64_t)rec.base * rec.stride * 4 : 0; \
+                                                 first_instance = ii ? 0 : rec.base; rec_bound = true; } \
                                st.irec_mask |= (uint16_t)(1u << (a)); st.inter_off[a] = (uint8_t)(off); } while (0)
   for (int a = 0; a < gl->src->n_attributes && a < 16; a++) {
     const t3_gen_attribute *A = &gl->src->attributes[a];
