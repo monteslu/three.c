@@ -24,6 +24,7 @@ static uint32_t view_epoch;
 struct gen_wgpu_prog {
   WGPUShaderModule vs, fs;
   WGPUShaderModule vs_flip;   /* made on first use: clip y negated */
+  bool instance_index;        /* the vertex program reads @builtin( instance_index ) (t3_wgpu_reads_instance_index) */
   WGPUShaderModule fs_flip;   /* made on first use: screen y derivatives negated */
   char *vtext, *ftext;        /* the sources, for vs_flip and fs_flip */
   WGPUBindGroupLayout bgl[T3_GEN_MAX_GROUPS];
@@ -353,6 +354,7 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
   g->n_groups = src->n_groups;
   wg->vs = module(w, vt);
   wg->vtext = vt;
+  wg->instance_index = strstr(vt, "instance_index") != NULL;
   wg->fs = module(w, ft);
   /* which groups the stages declare */
   for (int i = 0; i < src->n_groups; i++) {
@@ -569,6 +571,7 @@ static WGPUBlendState wgpu_blend_state(const t3_wgpu_state *st) {
   return b;
 }
 
+bool t3_wgpu_reads_instance_index(const t3_gen_gl *g) { return g->wg->instance_index; }
 WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st) {
   struct gen_wgpu_prog *wg = g->wg;
   if (wg->last_pipe < wg->n_pipes && !memcmp(&wg->pipes[wg->last_pipe].st, st, sizeof *st)) return wg->pipes[wg->last_pipe].p;

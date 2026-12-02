@@ -94,6 +94,9 @@ void t3_wgpu_set_encoder(t3_wgpu *w, WGPUCommandEncoder enc);   /* NULL: back to
 
 /* the pipeline for a program in a state, made on first use */
 WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st);
+/* the program's vertex stage reads @builtin( instance_index ), whose value includes a draw's firstInstance (so such a
+ * program's batch draws start their instance buffer at the batch instead) */
+bool t3_wgpu_reads_instance_index(const t3_gen_gl *g);
 /* a group's bind group for this draw: its uniform struct and buffers come
  * from the stream (dynamic offsets), its textures and samplers given in
  * manifest order */

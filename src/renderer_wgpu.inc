@@ -212,6 +212,7 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   /* vertex buffers in the manifest's attribute order */
   WGPUBuffer vbs[16]; uint64_t voffs[16];
   int nvb = 0, ns = 0;
+  uint32_t first_instance = 0;
   /* the geometry's interleaved buffer (its static float attributes side by side): one bind for all the program reads
    * of it, each at its offset (an input with more components than the geometry's items reads its own buffer) */
   uint8_t ioff[T3_ATTR_COUNT], istride = 0;
@@ -233,7 +234,19 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
     }
     if (slot == T3_ATTR_IN_INSTANCE_DONE) continue;
     if (slot == T3_ATTR_IN_INSTANCE) {
-      if (batched) { vbs[nvb] = t3_wgpu_floats(w, r->wg_inst_slot ? r->wg_inst_slot : &r->wg_inst, NULL, 0); voffs[nvb++] = (uint64_t)it->batch_offset * INST_FLOATS * 4; }
+      if (batched) {
+        /* the batch's matrices: the instance stream bound whole for every batch of the pass, each draw starting at its
+         * batch with firstInstance (one setVertexBuffer a pass, not one a batch); a program that reads instance_index
+         * would see the batch's offset in it (WebGPU counts firstInstance in it), so its draws bind the stream at the
+         * batch instead and start at instance 0, as r187's instanced draw sees its instances */
+        /* (T3_TEST_WGPU_BATCH_OFFSETS=1: every program as one that reads instance_index, a test's reference; =2: the
+         * firstInstance left out, a test's control that must draw a different picture) */
+        static int mode = -1;
+        if (mode < 0) { const char *e = getenv("T3_TEST_WGPU_BATCH_OFFSETS"); mode = e ? atoi(e) : 0; }
+        vbs[nvb] = t3_wgpu_floats(w, r->wg_inst_slot ? r->wg_inst_slot : &r->wg_inst, NULL, 0);
+        if (mode == 1 || t3_wgpu_reads_instance_index(gl)) voffs[nvb++] = (uint64_t)it->batch_offset * INST_FLOATS * 4;
+        else { voffs[nvb++] = 0; first_instance = mode == 2 ? 0 : (uint32_t)it->batch_offset; }
+      }
       else if (o->type == T3_INSTANCED_MESH) { vbs[nvb] = t3_wgpu_attribute(w, ((t3_instanced_mesh *)o)->instance_matrix, false, NULL); voffs[nvb++] = 0; }
       else return;
       continue;
@@ -293,9 +306,9 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
     uint32_t fmt;
     WGPUBuffer ib = t3_wgpu_attribute(w, g->index, true, &fmt);
     t3_wgpu_set_index_buffer(w, ib, fmt);
-    wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, (uint32_t)start, 0, 0);
+    wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, (uint32_t)start, 0, first_instance);
   } else {
-    wgpuRenderPassEncoderDraw(pass, (uint32_t)count, (uint32_t)instances, (uint32_t)start, 0);
+    wgpuRenderPassEncoderDraw(pass, (uint32_t)count, (uint32_t)instances, (uint32_t)start, first_instance);
   }
   r->info.calls++;
   if (st.topology == 0) r->info.triangles += (unsigned)(count / 3 * instances);
