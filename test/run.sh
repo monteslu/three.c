@@ -342,6 +342,17 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   if [ $st = 77 ]; then echo "skip  test_wgpu_first_instance_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  the picture differs" build/test/test_wgpu_first_instance_control.log; then echo "ok    test_wgpu_first_instance_control"
   else echo "FAIL  test_wgpu_first_instance_control (the control passed)"; fail=1; fi
+  # the vertex buffer table grows with thousands of buffers (3000 InstancedMeshes, a third freed, a third moved): the
+  # pictures of a fresh renderer, byte for byte; the control moves one more mesh before the last render and must fail
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_many_buffers.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_many_buffers
+  set +e; ./build/test/test_wgpu_many_buffers > build/test/test_wgpu_many_buffers.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_many_buffers"; elif [ $st = 77 ]; then echo "skip  test_wgpu_many_buffers (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_many_buffers"; grep -v '^Warning' build/test/test_wgpu_many_buffers.log; fail=1; fi
+  set +e; T3_TEST_CONTROL=1 ./build/test/test_wgpu_many_buffers > build/test/test_wgpu_many_buffers_control.log 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_many_buffers_control (no WebGPU adapter)"
+  elif [ $st != 0 ] && grep -q "FAIL  after the removals and moves the picture differs" build/test/test_wgpu_many_buffers_control.log; then echo "ok    test_wgpu_many_buffers_control"
+  else echo "FAIL  test_wgpu_many_buffers_control (the control passed)"; fail=1; fi
   # texture sampling (mipmaps, anisotropy, sampler fields changed after the upload): GLES and WebGPU draw the same
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_parity.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_parity

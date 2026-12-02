@@ -154,9 +154,33 @@ static void release_buffer(WGPUBuffer b) { forget_buffer(b); wgpuBufferRelease(b
  * buffers that recorded commands can read. A use survives encoder detachment
  * and uniform-stream replacement. Queue submission, not GPU completion, makes
  * subsequent queue writes safe: writes and submitted draws are ordered. */
-#define VB_BUCKETS 1024
-static struct vbstore *vb_table[VB_BUCKETS];
-static size_t vb_hash(WGPUBuffer b) { return (((uintptr_t)b >> 4) * (uintptr_t)2654435761u) & (VB_BUCKETS - 1); }
+/* The table by handle grows with the buffers in it (at most two a bucket): every draw's buffer sets look their
+ * buffers up in it, and a scene of many meshes with buffers of their own (thousands of InstancedMeshes) made chains
+ * of dozens in a fixed table. The hash takes the product's high bits (the low ones depend on the handle's low bits
+ * alone). */
+static struct vbstore **vb_table;
+static unsigned vb_bits, vb_n;
+static size_t vb_hash(WGPUBuffer b) { return vb_bits ? (size_t)(((uint32_t)((uintptr_t)b >> 3) * 2654435761u) >> (32 - vb_bits)) : 0; }
+static void vb_insert(struct vbstore *b) {
+  if (!vb_table || vb_n + 1 > (2u << vb_bits)) {
+    unsigned bits = vb_bits ? vb_bits + 1 : 10;
+    struct vbstore **old = vb_table;
+    unsigned old_n = vb_table ? 1u << vb_bits : 0;
+    vb_table = calloc((size_t)1 << bits, sizeof *vb_table);
+    T3_CHECK_ALLOC(vb_table);
+    vb_bits = bits;
+    for (unsigned i = 0; i < old_n; i++)
+      for (struct vbstore *e = old[i], *next; e; e = next) {
+        next = e->hash_next;
+        size_t h = vb_hash(e->b);
+        e->hash_next = vb_table[h]; vb_table[h] = e;
+      }
+    free(old);
+  }
+  size_t h = vb_hash(b->b);
+  b->hash_next = vb_table[h]; vb_table[h] = b;
+  vb_n++;
+}
 static bool vb_busy(const struct vbstore *b) {
   for (const struct vbuse *u = b->uses; u; u = u->buffer_next)
     if (u->internal || u->external) return true;
@@ -175,12 +199,13 @@ static void vb_free(struct vbstore *b) {
   struct vbstore **p = &vb_table[vb_hash(b->b)];
   while (*p != b) p = &(*p)->hash_next;
   *p = b->hash_next;
+  vb_n--;
   while (b->uses) vb_unlink_use(b->uses);
   release_buffer(b->b);
   free(b);
 }
 static void vb_note_use(t3_wgpu *w, WGPUBuffer handle) {
-  struct vbstore *b = vb_table[vb_hash(handle)];
+  struct vbstore *b = vb_table ? vb_table[vb_hash(handle)] : NULL;
   while (b && b->b != handle) b = b->hash_next;
   if (!b) return; /* caller-owned buffer, never rewritten by these helpers */
   struct vbuse *u = b->uses;
@@ -233,7 +258,7 @@ static struct vbstore *vb_select(t3_wgpu *w, struct vbuf *v, size_t bytes, size_
   WGPUBufferDescriptor d = { .usage = usage | WGPUBufferUsage_CopyDst, .size = capacity };
   b->b = wgpuDeviceCreateBuffer(w->dev, &d);
   w->n_vertex_buffers_made++;
-  size_t h = vb_hash(b->b); b->hash_next = vb_table[h]; vb_table[h] = b;
+  vb_insert(b);
   b->pool_next = v->pool; v->pool = b; v->current = b;
   return b;
 }
