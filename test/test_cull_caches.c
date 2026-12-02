@@ -7,6 +7,7 @@
  *  - a depth pass (t3_renderer_render_depth) draws the visible casters in its
  *    camera's frustum (batched over the culling arrays): not one whose parent
  *    is hidden, not one outside, one moved into view the next pass;
+ *  - the same for meshes deep in a list of 600 instanced meshes (tested in chunks);
  *  - a depth pass updates the skeleton of every skinned mesh in the scene.
  * The control (T3_TEST_CONTROL=1) expects the culled mesh to stay culled after
  * its instance moved back into view and must fail. GLES (EGL surfaceless). */
@@ -108,6 +109,29 @@ int main(void) {
   check(draws(r, s, cam) == 2, "the bounding sphere cleared: computed from the instances again");
   t3_object_remove(&s->base, im2);
   t3_release(im2);
+
+  /* many instanced meshes (the renderer tests them in chunks of 256): ones far into the list follow their moves too */
+  t3_object *grove = t3_group_new();
+  t3_object_add(&s->base, grove);
+  t3_instanced_mesh *many[600];
+  for (int i = 0; i < 600; i++) {
+    many[i] = t3_instanced_mesh_new(g, m, 2);
+    place(many[i], 0, 1000 + i, 0, 0);
+    place(many[i], 1, i == 599 ? 2 : 1000 + i, i == 599 ? -2 : 5, 0);   /* (the last one's second instance in view) */
+    many[i]->count = 1;
+    t3_object_add(grove, many[i]);
+  }
+  check(draws(r, s, cam) == 1, "600 more instanced meshes, all out of view: only the first one draws");
+  place(many[300], 0, -2, 0, 0); many[300]->instance_matrix->version++;
+  many[599]->count = 2;
+  check(draws(r, s, cam) == 3, "one in the second chunk moved into view, the last one's count raised to its instance in view: drawn");
+  place(many[300], 0, 900, 0, 0); many[300]->instance_matrix->version++;
+  check(draws(r, s, cam) == 2, "the one in the second chunk moved out again: culled");
+  many[599]->count = 1;
+  check(draws(r, s, cam) == 1, "the last one's count dropped back: culled");
+  t3_object_remove(&s->base, grove);
+  for (int i = 0; i < 600; i++) t3_release(many[i]);
+  t3_release(grove);
 
   /* depth passes: casters, culled by the pass camera's frustum */
   im->mesh.base.cast_shadow = true;

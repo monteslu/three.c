@@ -2131,21 +2131,39 @@ static void flat_add(scene_flat *f, t3_object *o) {
  * t3_instanced_mesh_set_bounding_sphere makes it stale), keeps its sphere (a world change was handled before this, a
  * bounds change refreshed every sphere, and an entry whose geometry was swapped is tested the scalar way) */
 static void flat_instances(scene_flat *f) {
-  for (int q = 0; q < f->ninst; q++) {
-    int i = f->inst[q], k = f->sph[i];
-    t3_instanced_mesh *im = (t3_instanced_mesh *)f->obj[i];
-    const t3_attribute *a = f->iattr[q];
-    if (im->instance_matrix == a && a && a->version == f->iver[q] && im->count == f->icount[q] &&
-        im->mesh.base._ws_world == im->mesh.base._world_version)
-      continue;
-    t3_object *o = &im->mesh.base;
-    t3_geometry *g = im->mesh.geometry;
-    f->iattr[q] = im->instance_matrix;
-    f->iver[q] = im->instance_matrix ? im->instance_matrix->version : 0;
-    f->icount[q] = im->count;
-    if (g != f->geo[i] || !g || !g->attributes[T3_ATTR_POSITION]) continue; /* tested the scalar way */
-    const float *ws = t3__world_sphere(o, g);
-    f->cx[k] = ws[0]; f->cy[k] = ws[1]; f->cz[k] = ws[2]; f->rad[k] = ws[3];
+  /* first every entry's test alone, with no branch on what it finds: each reads three places of its mesh (the mesh's
+   * walk fields, its instance fields, its instance attribute) that are rarely in cache, and a loop that branches on
+   * each answer before reading the next entry waits for those reads one entry at a time; this one lets the reads of
+   * many entries overlap. Then the few changed ones. */
+  enum { CHUNK = 256 };
+  uint8_t chg[CHUNK];
+  for (int q0 = 0; q0 < f->ninst; q0 += CHUNK) {
+    int n = f->ninst - q0 < CHUNK ? f->ninst - q0 : CHUNK;
+    unsigned any = 0;
+    for (int j = 0; j < n; j++) {
+      int q = q0 + j;
+      const t3_instanced_mesh *im = (const t3_instanced_mesh *)f->obj[f->inst[q]];
+      const t3_attribute *a = f->iattr[q];
+      uint32_t ver = a ? a->version : ~f->iver[q];   /* (no attribute: changed, as the scalar test said) */
+      unsigned c = (unsigned)(im->instance_matrix != a) | (unsigned)(ver != f->iver[q]) | (unsigned)(im->count != f->icount[q]) |
+                   (unsigned)(im->mesh.base._ws_world != im->mesh.base._world_version);
+      chg[j] = (uint8_t)c;
+      any |= c;
+    }
+    if (!any) continue;
+    for (int j = 0; j < n; j++) {
+      if (!chg[j]) continue;
+      int q = q0 + j, i = f->inst[q], k = f->sph[i];
+      t3_instanced_mesh *im = (t3_instanced_mesh *)f->obj[i];
+      t3_object *o = &im->mesh.base;
+      t3_geometry *g = im->mesh.geometry;
+      f->iattr[q] = im->instance_matrix;
+      f->iver[q] = im->instance_matrix ? im->instance_matrix->version : 0;
+      f->icount[q] = im->count;
+      if (g != f->geo[i] || !g || !g->attributes[T3_ATTR_POSITION]) continue; /* tested the scalar way */
+      const float *ws = t3__world_sphere(o, g);
+      f->cx[k] = ws[0]; f->cy[k] = ws[1]; f->cz[k] = ws[2]; f->rad[k] = ws[3];
+    }
   }
 }
 
