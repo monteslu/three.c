@@ -588,6 +588,7 @@ struct t3_object {
    * a forced update skips what cannot have changed: the same local matrix
    * under the same parent world */
   uint32_t _world_version, _parent_wv;
+  uint32_t _ws_world;       /* internal: the _world_version the cached world sphere (_ws) was taken at */
   /* a subclass's updateMatrixWorld override: runs first, then the default */
   void (*on_update_matrix_world)(t3_object *);
   /* internal: position, quaternion, scale as last composed into matrix by
@@ -605,8 +606,8 @@ struct t3_object {
   void *user_data;
   void (*on_destroy)(t3_object *);
   /* internal: the world bounding sphere, cached against _world_version
-   * (meshes; see t3__world_sphere) */
-  uint32_t _ws_world, _ws_bounds;
+   * (_ws_world; meshes; see t3__world_sphere) */
+  uint32_t _ws_bounds;
   const void *_ws_geometry;
   float _ws[4];
   /* matrix and matrix_world in double precision, as three.js holds them

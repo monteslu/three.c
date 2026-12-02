@@ -582,7 +582,8 @@ static void depth_skeleton(t3_renderer *r, t3_object *o) {
 /* every skinned mesh of the scene (hidden parents too, as a traversal), in traversal order, from the flattened
  * scene's list of them: not a walk of every object a depth pass */
 static void depth_skeletons(t3_renderer *r, t3_scene *scene) {
-  scene_flat *f = flatten_scene(&scene->base);
+  /* (the list alone: the flattened scene of this graph as it stands, without refreshing its spheres) */
+  scene_flat *f = g_flat.root == &scene->base && g_flat.graph_epoch == t3__graph_epoch && g_flat.obj ? &g_flat : flatten_scene(&scene->base);
   for (int q = 0; q < f->nskin; q++) depth_skeleton(r, f->obj[f->skin[q]]);
 }
 void t3_renderer_render_depth(t3_renderer *r, t3_scene *scene, t3_camera *cam) {

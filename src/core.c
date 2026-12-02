@@ -761,7 +761,6 @@ void t3_instanced_mesh_set_bounding_sphere(t3_instanced_mesh *im, const t3_spher
   if (s) { im->_isph[0] = s->center.x; im->_isph[1] = s->center.y; im->_isph[2] = s->center.z; im->_isph[3] = s->radius; }
   else im->_isph_count = -1; /* computed again at the next use */
   im->mesh.base._ws_world = im->mesh.base._world_version - 1; /* the cached world sphere is stale */
-  t3__bounds_epoch++; /* (and copies of it: the renderer's culling arrays) */
 }
 
 void t3_instanced_mesh_set_matrix_at(t3_instanced_mesh *im, int i, const t3_mat4 *m) {

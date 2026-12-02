@@ -2005,9 +2005,9 @@ typedef struct {
   t3_object **obj; int *end, *sph; const t3_geometry **geo; int n, cap;
   float *cx, *cy, *cz, *rad; uint8_t *vis; uint32_t *wv; int ns, scap;
   int *inst, ninst, instcap; /* the entries that are instanced meshes: their spheres follow the instances */
-  /* each instanced entry's instance attribute, its version, count and geometry when its sphere was last taken: an
+  /* each instanced entry's instance attribute, its version and count when its sphere was last taken: an
    * unchanged one is skipped without touching its sphere (read from arrays, so the checks of many meshes overlap) */
-  const t3_attribute **iattr; uint32_t *iver; int *icount; const t3_geometry **igeo;
+  const t3_attribute **iattr; uint32_t *iver; int *icount;
   int *skin, nskin, skincap; /* the entries that are skinned meshes (depth passes update their skeletons) */
   uint8_t *svis; /* a shadow pass's frustum test, as vis */
   bool spheres_valid; /* the arrays match the current world */
@@ -2074,15 +2074,12 @@ static void flat_add(scene_flat *f, t3_object *o) {
         f->iattr = realloc(f->iattr, (size_t)f->instcap * sizeof *f->iattr);
         f->iver = realloc(f->iver, (size_t)f->instcap * sizeof *f->iver);
         f->icount = realloc(f->icount, (size_t)f->instcap * sizeof *f->icount);
-        f->igeo = realloc(f->igeo, (size_t)f->instcap * sizeof *f->igeo);
         T3_CHECK_ALLOC(f->inst); T3_CHECK_ALLOC(f->iattr); T3_CHECK_ALLOC(f->iver); T3_CHECK_ALLOC(f->icount);
-        T3_CHECK_ALLOC(f->igeo);
       }
       const t3_instanced_mesh *im = (const t3_instanced_mesh *)o;
       f->iattr[f->ninst] = im->instance_matrix;
       f->iver[f->ninst] = im->instance_matrix ? im->instance_matrix->version : 0;
       f->icount[f->ninst] = im->count;
-      f->igeo[f->ninst] = g;
       f->inst[f->ninst++] = i;
     }
     f->geo[i] = g;
@@ -2092,21 +2089,22 @@ static void flat_add(scene_flat *f, t3_object *o) {
 }
 
 /* an instanced mesh's sphere moves with its instances, not only its world matrix: one whose instance attribute (its
- * version), count and geometry are as they were keeps its sphere (a world change was handled before this, and a
- * bounds change refreshed every sphere) */
+ * version) and count are as they were, and whose cached world sphere is current (a sphere set or cleared with
+ * t3_instanced_mesh_set_bounding_sphere makes it stale), keeps its sphere (a world change was handled before this, a
+ * bounds change refreshed every sphere, and an entry whose geometry was swapped is tested the scalar way) */
 static void flat_instances(scene_flat *f) {
   for (int q = 0; q < f->ninst; q++) {
     int i = f->inst[q], k = f->sph[i];
     t3_instanced_mesh *im = (t3_instanced_mesh *)f->obj[i];
     const t3_attribute *a = f->iattr[q];
-    if (im->instance_matrix == a && a && a->version == f->iver[q] && im->count == f->icount[q] && im->mesh.geometry == f->igeo[q])
+    if (im->instance_matrix == a && a && a->version == f->iver[q] && im->count == f->icount[q] &&
+        im->mesh.base._ws_world == im->mesh.base._world_version)
       continue;
     t3_object *o = &im->mesh.base;
     t3_geometry *g = im->mesh.geometry;
     f->iattr[q] = im->instance_matrix;
     f->iver[q] = im->instance_matrix ? im->instance_matrix->version : 0;
     f->icount[q] = im->count;
-    f->igeo[q] = g;
     if (g != f->geo[i] || !g || !g->attributes[T3_ATTR_POSITION]) continue; /* tested the scalar way */
     const float *ws = t3__world_sphere(o, g);
     f->cx[k] = ws[0]; f->cy[k] = ws[1]; f->cz[k] = ws[2]; f->rad[k] = ws[3];
