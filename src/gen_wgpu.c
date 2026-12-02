@@ -9,7 +9,6 @@
 #include <string.h>
 
 #define SV(s) ((WGPUStringView){ (s), WGPU_STRLEN })
-#define MAX_PIPES 32
 #define MAX_BG 64
 
 struct pipe { t3_wgpu_state st; WGPURenderPipeline p; };
@@ -30,7 +29,9 @@ struct gen_wgpu_prog {
   WGPUBindGroupLayout bgl[T3_GEN_MAX_GROUPS];
   bool present[T3_GEN_MAX_GROUPS];
   WGPUPipelineLayout layout;
-  struct pipe pipes[MAX_PIPES]; int n_pipes;
+  /* the pipelines made for it, one a render state (grown as states are met: a state past a fixed table made its
+   * pipeline again on every draw); last_pipe the one the last lookup returned (consecutive draws mostly repeat it) */
+  struct pipe *pipes; int n_pipes, cap_pipes, last_pipe;
   struct bg bgs[T3_GEN_MAX_GROUPS][MAX_BG]; int n_bgs[T3_GEN_MAX_GROUPS], next_bg[T3_GEN_MAX_GROUPS];
   int last_bg[T3_GEN_MAX_GROUPS];   /* the entry the group's last lookup returned (consecutive draws mostly repeat it) */
   /* per group: its textures (manifest order) and extra buffers */
@@ -428,6 +429,7 @@ void t3_gen_wgpu_free(t3_gen_gl *g) {
   if (!g || !g->wg) return;
   struct gen_wgpu_prog *wg = g->wg;
   for (int i = 0; i < wg->n_pipes; i++) release_pipeline(wg->pipes[i].p);
+  free(wg->pipes);
   for (int i = 0; i < T3_GEN_MAX_GROUPS; i++) {
     for (int k = 0; k < wg->n_bgs[i]; k++) release_bind_group(wg->bgs[i][k].g);
     if (wg->bgl[i]) wgpuBindGroupLayoutRelease(wg->bgl[i]);
@@ -569,7 +571,8 @@ static WGPUBlendState wgpu_blend_state(const t3_wgpu_state *st) {
 
 WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st) {
   struct gen_wgpu_prog *wg = g->wg;
-  for (int i = 0; i < wg->n_pipes; i++) if (!memcmp(&wg->pipes[i].st, st, sizeof *st)) return wg->pipes[i].p;
+  if (wg->last_pipe < wg->n_pipes && !memcmp(&wg->pipes[wg->last_pipe].st, st, sizeof *st)) return wg->pipes[wg->last_pipe].p;
+  for (int i = 0; i < wg->n_pipes; i++) if (!memcmp(&wg->pipes[i].st, st, sizeof *st)) { wg->last_pipe = i; return wg->pipes[i].p; }
   /* vertex buffers: one per geometry attribute (float32), the instance
    * matrix columns (nodeAttribute0..3) from one instance-step buffer */
   const t3_gen_program *src = g->src;
@@ -663,7 +666,13 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
     .fragment = &fs,
   };
   WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(w->dev, &d);
-  if (wg->n_pipes < MAX_PIPES) wg->pipes[wg->n_pipes++] = (struct pipe){ *st, p };
+  if (wg->n_pipes == wg->cap_pipes) {
+    wg->cap_pipes = wg->cap_pipes ? wg->cap_pipes * 2 : 8;
+    wg->pipes = realloc(wg->pipes, (size_t)wg->cap_pipes * sizeof *wg->pipes);
+    T3_CHECK_ALLOC(wg->pipes);
+  }
+  wg->last_pipe = wg->n_pipes;
+  wg->pipes[wg->n_pipes++] = (struct pipe){ *st, p };
   return p;
 }
 
