@@ -1520,9 +1520,11 @@ struct irec {
   const t3_geometry *g; uint32_t gver;
   const t3_attribute *color;
   uint32_t mver, cver, nver[T3_WGPU_IREC_NAMED];
+  uint32_t cser, nser[T3_WGPU_IREC_NAMED];   /* the colour's and the named inputs' serials (attr_serial) */
   const t3_attribute *named[T3_WGPU_IREC_NAMED];
   uint8_t nn, stride, off_color, off_named[T3_WGPU_IREC_NAMED];
-  int n, remakes, partial_builds;
+  int n, remakes;
+  float *mirror;                /* what the record holds (n x stride) */
   bool off_for_good, made, own;
   bool beside;                  /* allocated with the attribute's vbuf (freed with it) */
 };
@@ -1532,8 +1534,27 @@ static void irec_leave(struct irec *R) {   /* its room is no longer its */
 }
 static void irec_free(struct irec *R) {
   irec_leave(R);
+  free(R->mirror);
   vb_drop(R->vb);
   if (!R->beside) free(R);
+}
+/* one input's column of a record made again, as the input's own buffer would hold it: its last values kept (from the
+ * record before, at off0 of stride fl0, n0 instances; off0 255: none) unless its version moved, then its update range
+ * (or all of it) from the attribute, the range consumed as an upload consumes it. A value written to an attribute
+ * without a version bump reaches the record no sooner than it would reach that buffer. */
+static void irec_column(float *m, int n, int fl, int off, const t3_attribute *ac, const float *m0, int n0, int fl0, int off0, uint32_t ver0) {
+  t3_attribute *a = (t3_attribute *)ac;
+  int item = a->item_size;
+  const float *src = a->array;
+  bool have = m0 && off0 != 255;
+  int kept = have ? (n < n0 ? n : n0) : 0;
+  for (int i = 0; i < kept; i++) memcpy(m + (size_t)i * fl + off, m0 + (size_t)i * fl0 + off0, (size_t)item * 4);
+  for (int i = kept; i < n; i++) memcpy(m + (size_t)i * fl + off, src + (size_t)i * item, (size_t)item * 4);
+  if (have && a->version == ver0) return;
+  int from = 0, to = n;
+  if (have && a->update_count > 0) { from = a->update_start; to = a->update_start + a->update_count; if (to > n) to = n; }
+  for (int i = from; i < to; i++) memcpy(m + (size_t)i * fl + off, src + (size_t)i * item, (size_t)item * 4);
+  a->update_start = a->update_count = 0;
 }
 bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometry *g, t3_wgpu_irec *out) {
   t3_attribute *ma = im->instance_matrix;
@@ -1556,8 +1577,17 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   if (!current) {
     /* the inputs: the matrices, the colours (an instance colour attribute of rgb float32), the geometry's float32
      * per-instance attributes of one to four floats (at most T3_WGPU_IREC_NAMED) */
-    bool changed = R->made && R->w == w;   /* (not its first making, nor an arena replaced: its inputs changed) */
-    bool partial = (ma->version != R->mver && ma->update_count > 0) || (ca && ca->version != R->cver && ca->update_count > 0);
+    bool same_inputs = R->made && R->g == g && R->gver == g->version && R->color == ca && R->mver == ma->version &&
+                       (!ca || R->cver == ca->version);
+    for (int k = 0; k < R->nn && same_inputs; k++) same_inputs = R->named[k]->version == R->nver[k];
+    bool changed = R->made && R->w == w && !same_inputs;   /* (not its first making, nor an arena replaced: its inputs changed) */
+    /* the record before (its columns are kept for inputs whose version did not move) */
+    float *m0 = R->made ? R->mirror : NULL;
+    int n0 = R->n, fl0 = R->stride;
+    uint8_t offc0 = m0 && ca && R->color && R->cser == attr_serial((t3_attribute *)ca) ? R->off_color : 255;
+    uint32_t mver0 = R->mver, cver0 = R->cver, nn0 = R->nn, nser0[T3_WGPU_IREC_NAMED], nver0[T3_WGPU_IREC_NAMED];
+    uint8_t offn0[T3_WGPU_IREC_NAMED];
+    for (uint32_t k = 0; k < nn0; k++) { nser0[k] = R->nser[k]; nver0[k] = R->nver[k]; offn0[k] = R->off_named[k]; }
     int n = ma->count, fl = 16;
     irec_leave(R);
     R->w = w;
@@ -1565,6 +1595,7 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     if (ca) {
       if (ca->type != T3_FLOAT32 || ca->item_size != 3 || !ca->array) { R->off_for_good = true; return false; }
       R->off_color = (uint8_t)fl; fl += 3;
+      R->cser = attr_serial((t3_attribute *)ca);
       if (ca->count < n) n = ca->count;
     } else R->off_color = 255;
     for (int i = 0; i < g->named_count; i++) {
@@ -1572,30 +1603,30 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
       if (!a || a->mesh_per_attribute != 1 || a->type != T3_FLOAT32 || a->item_size < 1 || a->item_size > 4 || !a->array) continue;
       if (R->nn == T3_WGPU_IREC_NAMED) break;
       int k = R->nn++;
-      partial |= a->version != R->nver[k] && a->update_count > 0;
       R->named[k] = a; R->off_named[k] = (uint8_t)fl; fl += a->item_size;
+      R->nser[k] = attr_serial((t3_attribute *)a);
       if (a->count < n) n = a->count;
     }
-    if (partial && ++R->partial_builds > 3) { R->off_for_good = true; vb_drop(R->vb); R->vb = NULL; return false; }
     if (changed && ++R->remakes > ARENA_REMAKES) R->own = true;
     if (arenas_off()) R->own = true;
-    R->stride = (uint8_t)fl;
-    R->n = n > 0 ? n : 0;
-    R->mver = ma->version; R->cver = ca ? ca->version : 0;
-    for (int k = 0; k < R->nn; k++) R->nver[k] = R->named[k]->version;
+    if (n < 0) n = 0;
     uint32_t recs = n > 0 ? (uint32_t)n : 1;
     size_t bytes = (size_t)recs * (size_t)fl * 4;
     float *data = calloc(1, bytes);
     T3_CHECK_ALLOC(data);
-    for (int i = 0; i < n; i++) {
-      float *d = data + (size_t)i * fl;
-      memcpy(d, (const float *)ma->array + (size_t)i * 16, 64);
-      if (ca) memcpy(d + R->off_color, (const float *)ca->array + (size_t)i * 3, 12);
-      for (int k = 0; k < R->nn; k++) {
-        int it = R->named[k]->item_size;
-        memcpy(d + R->off_named[k], (const float *)R->named[k]->array + (size_t)i * it, (size_t)it * 4);
-      }
+    irec_column(data, n, fl, 0, ma, m0, n0, fl0, m0 ? 0 : 255, mver0);
+    if (ca) irec_column(data, n, fl, R->off_color, ca, m0, n0, fl0, offc0, cver0);
+    for (int k = 0; k < R->nn; k++) {
+      uint8_t o0 = 255; uint32_t v0 = 0;
+      for (uint32_t j = 0; m0 && j < nn0; j++) if (nser0[j] == R->nser[k]) { o0 = offn0[j]; v0 = nver0[j]; }
+      irec_column(data, n, fl, R->off_named[k], R->named[k], m0, n0, fl0, o0, v0);
     }
+    R->stride = (uint8_t)fl;
+    R->n = n;
+    R->mver = ma->version; R->cver = ca ? ca->version : 0;
+    for (int k = 0; k < R->nn; k++) R->nver[k] = R->named[k]->version;
+    free(R->mirror);
+    R->mirror = data;
     A = R->own ? NULL : arena_of(w, (uint32_t)R->stride * 4, false);
     if (A) {
       uint32_t at = arena_take(w, A, recs);
@@ -1607,7 +1638,6 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
       struct vbstore *b = vb_select(w, R->vb, bytes, bytes, WGPUBufferUsage_Vertex);
       wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
     }
-    free(data);
     R->made = true;
     if (!R->own) A = arena_by_gen(w, R->gen);
   }

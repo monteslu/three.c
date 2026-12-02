@@ -5,7 +5,8 @@
  * geometry (carried, not read by the program), a lit MeshStandardMaterial, casting shadows on a plane:
  *   - drawn: the picture drawn with every input in its own buffer (T3_TEST_WGPU_SEPARATE=1, the --write run) byte for
  *     byte, in fewer pass sets;
- *   - instance matrices and colours changed (versions bumped) and a count lowered: the same;
+ *   - instance matrices and colours changed (versions bumped) and a count lowered, and a matrix written without a
+ *     version bump beside a colour bumped on one mesh (the record keeps the matrix its buffer would): the same;
  *   - a third of the meshes freed: the same;
  *   - one mesh's matrices changed and drawn a dozen times (its record moves to a buffer of its own): the same;
  *   - a mesh of 6000 instances added (the record arena is replaced, every record made again): the same.
@@ -142,6 +143,16 @@ int main(int argc, char **argv) {
     mesh[i + 1]->instance_color->version++;
   }
   mesh[3]->count = 2;
+  /* a matrix written without a version bump beside a colour bumped on the same mesh: the matrix reaches the GPU no
+   * sooner than its own buffer would take it (not with the colour) */
+  {
+    t3_mat4 m;
+    t3_mat4_identity(&m);
+    m.e[12] = 0.5f; m.e[13] = 3.0f; m.e[14] = 0;
+    t3_instanced_mesh_set_matrix_at(mesh[5], 2, &m);
+    t3_instanced_mesh_set_color_at(mesh[5], 0, t3_color_hex(0x20ff20));
+    mesh[5]->instance_color->version++;
+  }
   draw(r, px[1]);
   /* a third freed */
   for (int i = 0; i < N; i += 3) { t3_object_remove(&scene->base, mesh[i]); t3_release(mesh[i]); mesh[i] = NULL; }
