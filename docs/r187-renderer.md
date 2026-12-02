@@ -245,6 +245,12 @@ that fills it:
   with the program's other textures, and a texture's `flipY` flag follows
   the texture (`gpu_made`). r187 gives each sample of a texture its own
   `flipY` flag on GLES, and every one is filled.
+- A hook that sets many values a draw can resolve each name once:
+  `t3_extension_slot("tintScale")` gives a number for the name (the same for
+  every renderer and program), and `t3_extension_set_uniform_slot(c, slot, v, n)`
+  and `t3_extension_set_texture_slot(c, slot, t)` set what the name calls set,
+  with the same answers and miss-hook calls; each program finds its entries
+  for a slot the first time it is asked, so a draw does no name lookup.
 - A DepthTexture the extension samples with compare (r187's
   `texture(depth).compare(ref)`) gets a LessEqual comparison sampler on
   WebGPU, linear unless the texture is nearest filtered; on GLES the GL

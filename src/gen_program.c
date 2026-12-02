@@ -703,6 +703,7 @@ void t3_gen_gl_free(t3_gen_gl *g) {
   free(g->ops);
   for (int i = 0; i < g->n_buffers; i++) { glDeleteBuffers(1, &g->buf[i].ubo); free(g->buf[i].mirror); }
   glDeleteProgram(g->program);
+  free(g->ext_sl);
   free(g);
 }
 
