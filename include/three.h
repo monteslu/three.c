@@ -570,41 +570,48 @@ struct t3_object {
   const char *name;         /* not owned */
   t3_object *parent;
   t3_object **children; int child_count, _child_cap;
-  t3_vec3 position, scale, up;
-  t3_euler rotation;
+  t3_vec3 position, scale;
   t3_quat quaternion;
+  /* what a world-matrix update (and a render's walk of the scene) reads of
+   * every object, beside position, scale and quaternion: a walk of a large
+   * scene touches a few cache lines an object instead of a dozen spread
+   * over it */
+  bool matrix_auto_update, matrix_world_needs_update;
+  /* the embedder owns matrix_world (t3_object_set_matrix_world): three.c's
+   * matrix updates leave it alone (its children still update from it) */
+  bool matrix_world_external;
+  bool _composed_valid, _world_computed;   /* internal (see _composed, _parent_wv) */
+  bool visible, frustum_culled, cast_shadow, receive_shadow;
+  uint32_t layers;          /* object.layers.mask (1): drawn when it shares a bit with the camera's */
+  /* internal: bumped whenever matrix_world is recomputed; and the parent's
+   * _world_version when matrix_world was last computed (_world_computed), so
+   * a forced update skips what cannot have changed: the same local matrix
+   * under the same parent world */
+  uint32_t _world_version, _parent_wv;
+  /* a subclass's updateMatrixWorld override: runs first, then the default */
+  void (*on_update_matrix_world)(t3_object *);
+  /* internal: position, quaternion, scale as last composed into matrix by
+   * the scene update (bitwise), so an unchanged object skips the work */
+  float _composed[10];
+  t3_vec3 up;
+  t3_euler rotation;
   t3_mat4 matrix, matrix_world;
   t3_mat4 _model_view;       /* renderer scratch, like three's modelViewMatrix */
   t3_mat3 _normal_matrix;
-  bool matrix_auto_update, matrix_world_needs_update;
-  bool visible, frustum_culled, cast_shadow, receive_shadow;
-  uint32_t layers;          /* object.layers.mask (1): drawn when it shares a bit with the camera's */
   /* raycasting leaves this object to the embedder (its raycast is not
    * Mesh.raycast): t3_raycaster_intersect_objects_ex hands it back */
   bool raycast_custom;
   int render_order;
   void *user_data;
   void (*on_destroy)(t3_object *);
-  /* a subclass's updateMatrixWorld override: runs first, then the default */
-  void (*on_update_matrix_world)(t3_object *);
-  /* internal: bumped whenever matrix_world is recomputed, and the world
-   * bounding sphere cached against it (meshes; see t3__world_sphere) */
-  uint32_t _world_version, _ws_world, _ws_bounds;
+  /* internal: the world bounding sphere, cached against _world_version
+   * (meshes; see t3__world_sphere) */
+  uint32_t _ws_world, _ws_bounds;
   const void *_ws_geometry;
   float _ws[4];
-  /* internal: position, quaternion, scale as last composed into matrix by
-   * the scene update (bitwise), so an unchanged object skips the work */
-  float _composed[10]; bool _composed_valid;
   /* matrix and matrix_world in double precision, as three.js holds them
    * (T3_F64_MATH builds keep these; the float ones are their roundings) */
   double _md[16], _mwd[16];
-  /* internal: the parent's _world_version when matrix_world was last
-   * computed (_world_computed), so a forced update skips what cannot have
-   * changed: the same local matrix under the same parent world */
-  uint32_t _parent_wv; bool _world_computed;
-  /* the embedder owns matrix_world (t3_object_set_matrix_world): three.c's
-   * matrix updates leave it alone (its children still update from it) */
-  bool matrix_world_external;
 };
 
 typedef t3_object t3_group_object;
