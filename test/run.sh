@@ -44,6 +44,9 @@ run test_world_walk_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_world_w
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_cull_caches.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_cull_caches
 run test_cull_caches env EGL_PLATFORM=surfaceless ./build/test/test_cull_caches
 run test_cull_caches_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_cull_caches >/dev/null"
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_depth_cull.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_depth_cull
+run test_depth_cull env EGL_PLATFORM=surfaceless ./build/test/test_depth_cull
+run test_depth_cull_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_depth_cull >/dev/null"
 # GLTFLoader material names, KHR_materials_* and morph target names; the control renames the extensions (must fail)
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_gltf_materials.c build/native/libthree.a -lz -lm -o build/test/test_gltf_materials
 run test_gltf_materials ./build/test/test_gltf_materials

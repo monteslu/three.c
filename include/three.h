@@ -1512,11 +1512,18 @@ typedef struct t3_external_target {
   uintptr_t mrt[3], mrt_resolve[3];
   int mrt_format[3];
   bool mrt_blended;
+  /* t3_renderer_render_depth_to: the casters are culled by this projection (16 floats, column-major) with the
+   * camera's view instead of the camera's own projection: a smaller box inside the camera's, the part of the map
+   * the caller reads. The map is drawn through the camera's projection as always, so what is drawn is unchanged;
+   * a caster wholly outside the box is not drawn. NULL: the camera's projection. Other renders: ignored. */
+  const float *cull_projection;
 } t3_external_target;
 /* t3_external_target has the MRT attachments and t3_renderer_set_mrt exists (an embedder can test for it) */
 #define T3_EXTERNAL_TARGET_MRT 1
 /* t3_external_target has keep_multisampled (an embedder can test for it) */
 #define T3_EXTERNAL_TARGET_KEEP_MULTISAMPLED 1
+/* t3_external_target has cull_projection (an embedder can test for it) */
+#define T3_EXTERNAL_TARGET_CULL_PROJECTION 1
 /* t3_renderer_render_prepass draws on WebGPU too (an embedder can test for it) */
 #define T3_WGPU_DEPTH_PREPASS 1
 /* Render into t until set back with NULL (the renderer's own screen target,

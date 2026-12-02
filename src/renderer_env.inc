@@ -586,6 +586,16 @@ static void depth_skeletons(t3_renderer *r, t3_scene *scene) {
   scene_flat *f = g_flat.root == &scene->base && g_flat.graph_epoch == t3__graph_epoch && g_flat.obj ? &g_flat : flatten_scene(&scene->base);
   for (int q = 0; q < f->nskin; q++) depth_skeleton(r, f->obj[f->skin[q]]);
 }
+/* the depth render's culling frustum: the camera's, or the caller's smaller box (cull_projection) with its view */
+static void depth_cull_frustum(t3_renderer *r, const t3_camera *cam) {
+  if (r->depth_cull_proj) {
+    t3_mat4 p, m;
+    memcpy(p.e, r->depth_cull_proj, sizeof p.e);
+    t3_mat4_multiply(&m, &p, &cam->matrix_world_inverse);
+    t3_frustum_from_matrix(&r->shadow_frustum, &m);
+  } else
+    t3_frustum_from_matrix(&r->shadow_frustum, &r->shadow_proj_screen);
+}
 void t3_renderer_render_depth(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   draw_epoch++;
   if (r->wgpu) { gen_note(r, "render_depth: on WebGPU use t3_renderer_render_depth_to (a pass needs its depth view)"); return; }
@@ -596,7 +606,7 @@ void t3_renderer_render_depth(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   if (r->cur_blend != 0) { glDisable(GL_BLEND); r->cur_blend = 0; }
   if (r->cur_depth_write != 1) { glDepthMask(GL_TRUE); r->cur_depth_write = 1; }
   t3_mat4_multiply(&r->shadow_proj_screen, &cam->projection_matrix, &cam->matrix_world_inverse);
-  t3_frustum_from_matrix(&r->shadow_frustum, &r->shadow_proj_screen);
+  depth_cull_frustum(r, cam);
   /* a stamp of its own, as the WebGPU path: before the renderer's first render the
    * stamp is 0, every program's too, and the casters drew with no camera */
   r->stamp++;
@@ -619,7 +629,9 @@ void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam
     r->wg_pass_format = 0; r->wg_depth_format = t->depth_format; r->wg_samples = t->samples > 1 ? t->samples : 1; r->wg_flip = t->flip_y;
     r->rendering_shadows = true;
     t3_mat4_multiply(&r->shadow_proj_screen, &cam->projection_matrix, &cam->matrix_world_inverse);
-    t3_frustum_from_matrix(&r->shadow_frustum, &r->shadow_proj_screen);
+    r->depth_cull_proj = t->cull_projection;
+    depth_cull_frustum(r, cam);
+    r->depth_cull_proj = NULL;
     r->stamp++;
     t3_wgpu_begin_frame(w, 64 * 1024);
     t3_wgpu_pass P = { .depth = (WGPUTextureView)t->depth, .load_depth = t->load_depth, .depth_clear_set = true, .clear_depth = t->clear_depth,
@@ -645,5 +657,7 @@ void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam
     glClear(GL_DEPTH_BUFFER_BIT);
     glClearDepthf(r->reversed_depth ? 0 : 1);
   }
+  r->depth_cull_proj = t->cull_projection;
   t3_renderer_render_depth(r, scene, cam);
+  r->depth_cull_proj = NULL;
 }

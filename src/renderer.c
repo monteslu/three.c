@@ -236,6 +236,7 @@ struct t3_renderer {
   t3_light **casters;          /* lights with castShadow, scene order (shadowsArray) */
   int caster_count, caster_cap;
   t3_mat4 shadow_proj_screen;
+  const float *depth_cull_proj;   /* t3_external_target.cull_projection of the depth render under way */
   t3_frustum shadow_frustum;
 
   /* GL state cache, kept across frames */
