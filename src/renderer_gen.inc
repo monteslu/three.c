@@ -815,16 +815,31 @@ const t3_camera *t3_extension_camera(const t3_extension_ctx *c) { return c->r->e
 const t3_material *t3_extension_material(const t3_extension_ctx *c) { return c->m; }
 /* bytes into a group's mirror, marking it dirty only when they change (a
  * shared group then uploads, or streams, only when its values do) */
+/* (hooks set a few words a call, many calls a draw: compared and copied word by word here, where the library's
+ * memcmp and memcpy were calls each) */
+static inline bool words_put(uint8_t *d, const void *v, size_t n) {
+  const uint8_t *s = v;
+  if (n & 3) {
+    if (!memcmp(d, s, n)) return false;
+    memcpy(d, s, n);
+    return true;
+  }
+  bool changed = false;
+  for (size_t i = 0; i < n; i += 4) {
+    uint32_t a, b;
+    memcpy(&a, d + i, 4); memcpy(&b, s + i, 4);
+    if (a != b) { memcpy(d + i, &b, 4); changed = true; }
+  }
+  return changed;
+}
 static void ext_put(t3_gen_gl *gl, int group, uint16_t off, const void *v, size_t n) {
-  uint8_t *d = gl->mirror[group] + off;
-  if (memcmp(d, v, n)) { memcpy(d, v, n); gl->dirty[group] = true; }
+  if (words_put(gl->mirror[group] + off, v, n)) gl->dirty[group] = true;
 }
 static void ext_uniform_put(t3_gen_gl *gl, int i, const float *v, int n, bool *ok) {
   if (gl->ext[i].buf >= 0) {
     /* in an extension buffer (an r187 uniformArray element) */
     if (n < 1 || (size_t)n * 4 > gl->ext[i].len) { *ok = false; return; }
-    uint8_t *d = gl->buf[gl->ext[i].buf].mirror + gl->ext[i].off;
-    if (memcmp(d, v, (size_t)n * 4)) { memcpy(d, v, (size_t)n * 4); gl->buf[gl->ext[i].buf].dirty = true; }
+    if (words_put(gl->buf[gl->ext[i].buf].mirror + gl->ext[i].off, v, (size_t)n * 4)) gl->buf[gl->ext[i].buf].dirty = true;
     return;
   }
   if (gl->ext[i].mat3) {
@@ -844,8 +859,10 @@ static unsigned ext_slot(const char *name, unsigned n) { return (unsigned)(((uin
  * no strlen of name */
 static inline bool ext_entry_is(const t3_gen_gl *gl, int i, const char *name) {
   unsigned l = gl->ext[i].nlen;
-  if (gl->ext[i].name[0] != name[0] || strncmp(gl->ext[i].name, name, l)) return false;
-  return name[l] == 0 || !strcmp(gl->ext[i].name + l, name + l);
+  const char *e = gl->ext[i].name;
+  /* (strncmp's answer, inline: the entry's l characters are not NUL, so a shorter name differs at its NUL) */
+  for (unsigned j = 0; j < l; j++) if (e[j] != name[j]) return false;
+  return name[l] == 0 || !strcmp(e + l, name + l);
 }
 static inline bool ext_entry_live(const t3_gen_gl *gl, int i) { return gl->ext[i].buf >= 0 || gl->mirror[gl->ext[i].group]; }
 #define EXT_CK_SLOTS 128
