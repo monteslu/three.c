@@ -973,6 +973,14 @@ static bool gen_fill_ext(t3_renderer *r, t3_gen_gl *gl, const t3_material *m, co
       snprintf(buf, sizeof buf, "program %s: extension %s left texture %s unset", gl->src->state, gl->src->extension, gl->ext_tex[t].name);
       return gen_note(r, buf);
     }
+    /* a volume where the program samples texture3D, and only there (any other bind is a GL error or an invalid
+     * WebGPU bind group) */
+    if ((gl->ext_tex[t].dim == T3_BK_DIM_3D) != tx->is_3d) {
+      snprintf(buf, sizeof buf, "program %s: extension %s texture %s is %s where the program samples %s", gl->src->state,
+               gl->src->extension, gl->ext_tex[t].name, tx->is_3d ? "a Data3DTexture" : "not a Data3DTexture",
+               gl->ext_tex[t].dim == T3_BK_DIM_3D ? "texture3D" : "a 2D texture");
+      return gen_note(r, buf);
+    }
     /* r187 TextureNode flipY: a texture the GPU drew is stored flipped */
     for (int k = 0; k < gl->ext_tex[t].n_flip; k++)
       if (gl->mirror[gl->ext_tex[t].flip_group[k]]) {

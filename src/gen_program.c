@@ -548,6 +548,7 @@ void t3_gen_common(t3_gen_gl *g) {
       if (g->n_ext_tex == (int)(sizeof g->ext_tex / sizeof g->ext_tex[0])) { g->complete = false; snprintf(g->unsupported, sizeof g->unsupported, "%s (too many extension textures)", so); continue; }
       g->ext_tex[g->n_ext_tex].name = so + 4;
       g->ext_tex[g->n_ext_tex].n_flip = 0;
+      g->ext_tex[g->n_ext_tex].dim = (uint8_t)src->groups[i]->textures[t].dim;
       g->n_ext_tex++;
     }
   for (int k = 0; k < src->n_properties; k++) {

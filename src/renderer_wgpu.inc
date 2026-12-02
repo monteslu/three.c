@@ -19,10 +19,13 @@ static t3_texture *vp_sampler(t3_renderer *r) {
   }
   return r->vp_sampler;
 }
+/* ufloat: each group's textures bound with a 32-bit float format the device cannot filter (t3_wgpu_state.ufloat),
+ * for the pipeline the caller sets after (a bind group may be set before its pipeline) */
 static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m, const t3_object *o, const t3_geometry *g,
-                             WGPUTextureView output_view) {
+                             WGPUTextureView output_view, uint32_t *ufloat) {
   t3_wgpu *w = r->wgpu;
   for (int gi = 0; gi < gl->n_groups; gi++) {
+    ufloat[gi] = 0;
     const t3_bk_group_layout *L = gl->src->groups[gi];
     struct dynoff { uint32_t binding, off; } dyn[8];
     int nd = 0;
@@ -69,6 +72,8 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
     int nt = 0;
     for (uint32_t t = 0; t < L->n_textures && t < T3_GEN_MAX_TEXTURES; t++) {
       uint8_t kind = gl->wtex_kind[gi][t], arg = gl->wtex_arg[gi][t];
+      const t3_texture *utx = NULL;   /* the slot's texture, for its format */
+      bool uf = false;
       switch (kind) {
       case T3_SRC_DFG: views[nt] = wgpu_dfg(r); samplers[nt] = t3_wgpu_sampler(w, NULL, false); break;
       case T3_SRC_OUTPUT: views[nt] = output_view; samplers[nt] = t3_wgpu_sampler(w, NULL, false); break;
@@ -84,6 +89,7 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
         const t3_texture *tx = kind == T3_SRC_BG ? r->aux.bg : kind == T3_SRC_PMREM ? r->aux.pm_src : r->aux.env;
         if (!tx) return false;
         views[nt] = t3_wgpu_texture(w, (t3_texture *)tx);
+        utx = tx;
         samplers[nt] = t3_wgpu_sampler(w, tx, false);
         if (!views[nt]) return false;
         break;
@@ -91,6 +97,7 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
       case T3_SRC_VIEWPORT:   /* transmission's framebuffer copy, this side's */
         views[nt] = (WGPUTextureView)r->wg_vp_view[m && m->side == T3_BACK_SIDE];
         samplers[nt] = t3_wgpu_sampler(w, vp_sampler(r), false);
+        uf = t3_wgpu_format_unfilterable(w, (WGPUTextureFormat)r->wg_cur_src_format);
         if (!views[nt]) return false;
         break;
       case T3_SRC_MORPH: {
@@ -109,6 +116,7 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
       case T3_SRC_EXT: {   /* (gen_fill_ext has checked it is set) */
         t3_texture *tx = gl->ext_tex[arg].tex;
         views[nt] = t3_wgpu_texture(w, tx);
+        utx = tx;
         /* a DepthTexture the extension samples with compare (r187's
          * texture(depth).compare(ref), a comparison sampler in the layout):
          * a LessEqual comparison sampler, linear unless the texture is nearest */
@@ -122,6 +130,7 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
         const t3_batched_mesh *bm = (const t3_batched_mesh *)o;
         t3_texture *tx = kind == T3_SRC_BATCH_INDIRECT ? bm->indirect_texture : bm->matrices_texture;
         views[nt] = t3_wgpu_texture(w, tx);
+        utx = tx;
         samplers[nt] = t3_wgpu_sampler(w, tx, false);
         if (!views[nt]) return false;
         break;
@@ -130,6 +139,7 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
         t3_texture *tx = arg < r->ls.num_spot ? r->ls.spot[arg]->ies_map : NULL;
         if (!tx) return false;
         views[nt] = t3_wgpu_texture(w, tx);
+        utx = tx;
         samplers[nt] = t3_wgpu_sampler(w, tx, false);
         if (!views[nt]) return false;
         break;
@@ -138,15 +148,23 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
         const t3_texture *tx = m ? gen_tex(m, arg) : NULL;
         if (!tx) return false;
         views[nt] = t3_wgpu_texture(w, (t3_texture *)tx);
+        utx = tx;
         samplers[nt] = t3_wgpu_sampler(w, tx, false);
         if (!views[nt]) return false;
         break;
       }
       default: return false;
       }
+      /* a 32-bit float texture on a device that cannot filter it: an unfilterable-float slot with a nearest
+       * sampler (r187 WebGPUBindingUtils), where the declared filterable slot would be an invalid bind group */
+      if (utx && t3_wgpu_texture_unfilterable(w, utx)) uf = true;
+      if (uf && !L->textures[t].compare_sampler) {
+        if (L->textures[t].has_sampler) samplers[nt] = t3_wgpu_sampler_nearest(w, kind == T3_SRC_VIEWPORT ? vp_sampler(r) : utx);
+        if (t < 32) ufloat[gi] |= 1u << t;
+      }
       nt++;
     }
-    WGPUBindGroup bg = t3_wgpu_bind_group(w, gl, gi, views, samplers);
+    WGPUBindGroup bg = t3_wgpu_bind_group_ex(w, gl, gi, views, samplers, ufloat[gi]);
     uint32_t offs[8];
     for (int k = 0; k < nd; k++) offs[k] = dyn[k].off;
     t3_wgpu_set_bind_group(w, gi, bg, nd, offs);
@@ -348,10 +366,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
     else voffs[ib_at] = (uint64_t)ibase * istride * 4;
   }
   st.flip_y = r->wg_flip;
+  /* the bind groups first: the textures they bind decide the pipeline's layout (st.ufloat) */
+  if (!wgpu_bind_groups(r, gl, m, o, g, NULL, st.ufloat)) return;
   WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
   if (!p) { gen_note(r, "flip_y: a vertex program without the r187 clip-position epilogue"); return; }
   t3_wgpu_set_pipeline(w, p);
-  if (!wgpu_bind_groups(r, gl, m, o, g, NULL)) return;
   for (int k = 0; k < nvb; k++) t3_wgpu_set_vertex_buffer(w, k, vbs[k], voffs[k]);
   /* draw range x group range, as issue_draw */
   int total = g->index ? g->index->count : g->attributes[T3_ATTR_POSITION]->count;
@@ -480,9 +499,9 @@ static void wgpu_output_pass(t3_renderer *r, WGPUTextureView scene_view, WGPUTex
   st.color = r->wg_ext_out ? r->wg_ext_out_format : r->wg_out_format;
   st.color_write = 1;
   st.strides[0] = 3;
+  wgpu_bind_groups(r, gl, NULL, NULL, NULL, scene_view, st.ufloat);
   WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
   t3_wgpu_set_pipeline(w, p);
-  wgpu_bind_groups(r, gl, NULL, NULL, NULL, scene_view);
   static const float tri[9] = { -1, 3, 0, -1, -1, 0, 3, -1, 0 };   /* QuadMesh's triangle */
   WGPUBuffer vb = t3_wgpu_floats(w, &r->wg_quad, NULL, 0);
   if (!vb) vb = t3_wgpu_floats(w, &r->wg_quad, tri, 9);

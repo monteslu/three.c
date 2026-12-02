@@ -169,7 +169,7 @@ t3_texture *t3_texture_new(int w, int h, const uint8_t *rgba) {
   T3_CHECK_ALLOC(t->pixels);
   if (rgba) memcpy(t->pixels, rgba, (size_t)w * h * 4);
   else memset(t->pixels, 255, (size_t)w * h * 4);
-  t->wrap_s = t->wrap_t = T3_CLAMP_TO_EDGE;
+  t->wrap_s = t->wrap_t = t->wrap_r = T3_CLAMP_TO_EDGE;
   t->mag_filter = T3_LINEAR;
   t->min_filter = T3_LINEAR_MIPMAP_LINEAR;
   t->generate_mipmaps = true;
@@ -237,6 +237,13 @@ t3_texture *t3_data_array_texture_new(int w, int h, int depth, const void *data,
   t->pixels = calloc(1, n ? n : 1);
   T3_CHECK_ALLOC(t->pixels);
   if (data) memcpy(t->pixels, data, n);
+  return t;
+}
+
+t3_texture *t3_data3d_texture_new(int w, int h, int depth, const void *data, t3_texture_format format, t3_texture_type type) {
+  t3_texture *t = t3_data_array_texture_new(w, h, depth > 0 ? depth : 1, data, format, type);
+  t->is_3d = true;
+  t->wrap_r = T3_CLAMP_TO_EDGE;
   return t;
 }
 

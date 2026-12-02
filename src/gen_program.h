@@ -180,7 +180,7 @@ typedef struct t3_gen_gl {
     /* (buf >= 0: in that buffer's mirror, not the group's) */
   /* an extension texture and its flipY flags: one per sample of it in the
    * program (a texture read at several places has several), n_flip of them */
-  struct { const char *name; t3_texture *tex; uint8_t n_flip; int8_t flip_group[T3_GEN_MAX_FLIPS]; uint16_t flip_off[T3_GEN_MAX_FLIPS]; } ext_tex[T3_GEN_MAX_TEXTURES];
+  struct { const char *name; t3_texture *tex; uint8_t n_flip, dim /* t3_bk_tex_dim */; int8_t flip_group[T3_GEN_MAX_FLIPS]; uint16_t flip_off[T3_GEN_MAX_FLIPS]; } ext_tex[T3_GEN_MAX_TEXTURES];
   /* t3_extension_set_uniform / _set_texture's answers by the name's address (a hook
    * passes the same string every draw), checked against the name before use:
    * the uniform's first entry of that name and how many it has (0: none, the

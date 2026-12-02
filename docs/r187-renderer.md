@@ -301,6 +301,26 @@ that fills it:
   texture, which the integer data cannot bind to. Pack 16-bit values into a
   32-bit texture instead. `tools/extensions/layers.mjs` and the
   `e3-extension-textures` scene check both.
+- 3D textures: `t3_data3d_texture_new` (Data3DTexture: a volume of width x
+  height x depth texels, `wrap_r` its wrapR) in RGBA with 8-bit, half or
+  32-bit float texels (or an integer format), sampled by an extension with
+  TSL `texture3D(tex, uvw)`. GLES TEXTURE_3D, WebGPU dimension 3d; pixels
+  rewritten and `version` bumped upload again. An extension texture whose
+  dimension is not the program's (a 2D texture where it samples texture3D,
+  or a volume where it samples a 2D texture) skips the draw with a note.
+- 32-bit float textures (`T3_FLOAT_TYPE`: data textures, data array and 3D
+  textures, render targets read as maps) on WebGPU, as r187's
+  WebGPUBindingUtils binds them: on a device with `float32-filterable` a
+  program's filterable slot takes them as they are; on one without, the slot
+  is bound as `unfilterable-float` with a non-filtering (nearest) sampler
+  (a bind group layout and pipeline layout variant of the program, chosen by
+  the formats a draw binds), so they are read nearest and the draw is not lost
+  to an invalid bind group; they get no mipmaps there (the generator's linear
+  pass cannot read them). `test/test_wgpu_float_filter.c` checks a data
+  texture and a render target on devices with and without the feature
+  (`T3_TEST_WGPU_F32_OLD=1`, the bind before, is its control). An embedder's
+  texture adopted with `t3_texture_from_wgpu` is bound as its program
+  declares.
 - A program may have up to 16 texture bindings over all its groups (WebGPU's
   default per-stage limits for textures and samplers, and GLES 3's units).
   r187 binds a texture that both stages read twice. A program over the

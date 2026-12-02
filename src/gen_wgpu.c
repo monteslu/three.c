@@ -12,7 +12,12 @@
 #define MAX_BG 64
 
 struct pipe { t3_wgpu_state st; WGPURenderPipeline p; };
-struct bg { WGPUTextureView views[T3_GEN_MAX_TEXTURES]; WGPUSampler samplers[T3_GEN_MAX_TEXTURES]; uint32_t gen, epoch; WGPUBindGroup g; };
+struct bg { WGPUTextureView views[T3_GEN_MAX_TEXTURES]; WGPUSampler samplers[T3_GEN_MAX_TEXTURES]; uint32_t gen, epoch, ufloat; WGPUBindGroup g; };
+/* a program's layouts with textures bound unfilterable (t3_wgpu_state.ufloat): a group's layout per mask, and a
+ * pipeline layout per set of masks (mask 0 everywhere is the program's own bgl and layout) */
+#define MAX_UVAR 8
+struct ubgl { uint32_t mask; WGPUBindGroupLayout bgl; };
+struct ulayout { uint32_t mask[T3_GEN_MAX_GROUPS]; WGPUPipelineLayout layout; };
 /* bumped when three.c releases a view it may have named in a cached bind
  * group: a cached bind group keyed by a view pointer must not match a new
  * view that reuses the address (a cart's WebGPU handles are its own heap
@@ -39,6 +44,8 @@ struct gen_wgpu_prog {
   /* per group: its textures (manifest order) and extra buffers */
   int n_tex[T3_GEN_MAX_GROUPS];
   const t3_bk_texture_layout *tex[T3_GEN_MAX_GROUPS][T3_GEN_MAX_TEXTURES];
+  struct ubgl ubgl[T3_GEN_MAX_GROUPS][MAX_UVAR]; int n_ubgl[T3_GEN_MAX_GROUPS];
+  struct ulayout ulayouts[MAX_UVAR]; int n_ulayouts;
 };
 
 struct target { WGPUTexture tex; WGPUTextureView view; int w, h; WGPUTextureFormat fmt; };
@@ -70,6 +77,7 @@ struct sampler_entry { uint32_t key; WGPUSampler s; };
 
 struct t3_wgpu {
   bool reversed, forward_shadows;
+  bool f32_filterable;   /* the device has float32-filterable (t3_wgpu_format_unfilterable) */
   WGPUDevice dev;
   WGPUQueue q;
   WGPUTextureFormat out_format;
@@ -295,7 +303,15 @@ t3_wgpu *t3_wgpu_new(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat out_f
   w->dev = device;
   w->q = queue;
   w->out_format = out_format;
+  w->f32_filterable = wgpuDeviceHasFeature(device, WGPUFeatureName_Float32Filterable);
   return w;
+}
+bool t3_wgpu_float32_filterable(const t3_wgpu *w) { return w->f32_filterable; }
+bool t3_wgpu_format_unfilterable(const t3_wgpu *w, WGPUTextureFormat fmt) {
+  static int old = -1;
+  if (old < 0) { const char *e = getenv("T3_TEST_WGPU_F32_OLD"); old = e && atoi(e) == 1; }
+  if (old || w->f32_filterable) return false;
+  return fmt == WGPUTextureFormat_R32Float || fmt == WGPUTextureFormat_RG32Float || fmt == WGPUTextureFormat_RGBA32Float;
 }
 void t3_wgpu_destroy(t3_wgpu *w) {
   if (!w) return;
@@ -338,6 +354,90 @@ static WGPUTextureViewDimension view_dim(t3_bk_tex_dim d) {
   case T3_BK_DIM_3D: return WGPUTextureViewDimension_3D;
   default: return WGPUTextureViewDimension_2D;
   }
+}
+
+/* a group's bind group layout: the uniform struct (a dynamic offset into the frame stream), its textures +
+ * samplers, its extra buffers (dynamic offsets too). Bit t of ufloat: texture t is bound with an unfilterable
+ * format (t3_wgpu_format_unfilterable), so a slot the program declares filterable says unfilterable-float with a
+ * non-filtering sampler (r187 WebGPUBindingUtils: FloatType without float32-filterable) */
+static WGPUBindGroupLayout group_layout(t3_wgpu *w, const t3_gen_gl *g, int i, uint32_t ufloat) {
+  const struct gen_wgpu_prog *wg = g->wg;
+  const t3_bk_group_layout *L = g->src->groups[i];
+  WGPUBindGroupLayoutEntry e[1 + 2 * T3_GEN_MAX_TEXTURES + T3_GEN_MAX_BUFFERS];
+  int n = 0;
+  memset(e, 0, sizeof e);
+  if (g->bytes[i]) {
+    e[n].binding = L->uniform_binding;
+    e[n].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    e[n].buffer.type = WGPUBufferBindingType_Uniform;
+    e[n].buffer.hasDynamicOffset = 1;
+    e[n].buffer.minBindingSize = g->bytes[i];
+    n++;
+  }
+  for (int t = 0; t < wg->n_tex[i]; t++) {
+    const t3_bk_texture_layout *T = wg->tex[i][t];
+    bool uf = (ufloat >> t & 1) && T->sample == T3_BK_SAMPLE_FLOAT && !T->compare_sampler;
+    e[n].binding = T->binding;
+    e[n].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    e[n].texture.sampleType = uf ? WGPUTextureSampleType_UnfilterableFloat : sample_type(T->sample);
+    e[n].texture.viewDimension = view_dim(T->dim);
+    n++;
+    if (T->has_sampler) {
+      e[n].binding = T->sampler_binding;
+      e[n].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+      e[n].sampler.type = T->compare_sampler ? WGPUSamplerBindingType_Comparison
+                        : uf || T->sample == T3_BK_SAMPLE_UNFILTERABLE_FLOAT ? WGPUSamplerBindingType_NonFiltering
+                        : WGPUSamplerBindingType_Filtering;
+      n++;
+    }
+  }
+  for (int bi = 0; bi < g->n_buffers; bi++) {
+    if ((int)g->buf[bi].point != i) continue;
+    e[n].binding = g->buf[bi].ubo;
+    e[n].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    e[n].buffer.type = L->buffers[g->buf[bi].index].storage ? WGPUBufferBindingType_ReadOnlyStorage : WGPUBufferBindingType_Uniform;
+    e[n].buffer.hasDynamicOffset = 1;
+    e[n].buffer.minBindingSize = g->buf[bi].bytes;
+    n++;
+  }
+  WGPUBindGroupLayoutDescriptor d = { .entryCount = (size_t)n, .entries = e };
+  return wgpuDeviceCreateBindGroupLayout(w->dev, &d);
+}
+/* the mask's bits that change the group's layout (filterable slots only) */
+static uint32_t ufloat_bits(const struct gen_wgpu_prog *wg, int i, uint32_t ufloat) {
+  uint32_t m = 0;
+  for (int t = 0; t < wg->n_tex[i] && t < 32; t++)
+    if ((ufloat >> t & 1) && wg->tex[i][t]->sample == T3_BK_SAMPLE_FLOAT && !wg->tex[i][t]->compare_sampler) m |= 1u << t;
+  return m;
+}
+/* the group's layout for a mask (made on first use; the program's own for none) */
+static WGPUBindGroupLayout group_layout_for(t3_wgpu *w, t3_gen_gl *g, int i, uint32_t ufloat) {
+  struct gen_wgpu_prog *wg = g->wg;
+  uint32_t m = ufloat_bits(wg, i, ufloat);
+  if (!m) return wg->bgl[i];
+  for (int k = 0; k < wg->n_ubgl[i]; k++) if (wg->ubgl[i][k].mask == m) return wg->ubgl[i][k].bgl;
+  WGPUBindGroupLayout b = group_layout(w, g, i, m);
+  if (wg->n_ubgl[i] < MAX_UVAR) wg->ubgl[i][wg->n_ubgl[i]++] = (struct ubgl){ m, b };
+  else { wgpuBindGroupLayoutRelease(wg->ubgl[i][MAX_UVAR - 1].bgl); wg->ubgl[i][MAX_UVAR - 1] = (struct ubgl){ m, b }; }
+  return b;
+}
+/* the pipeline layout for a state's masks */
+static WGPUPipelineLayout pipeline_layout_for(t3_wgpu *w, t3_gen_gl *g, const uint32_t *ufloat) {
+  struct gen_wgpu_prog *wg = g->wg;
+  uint32_t m[T3_GEN_MAX_GROUPS] = { 0 };
+  bool any = false;
+  for (int i = 0; i < g->n_groups; i++) any |= (m[i] = ufloat_bits(wg, i, ufloat[i])) != 0;
+  if (!any) return wg->layout;
+  for (int k = 0; k < wg->n_ulayouts; k++) if (!memcmp(wg->ulayouts[k].mask, m, sizeof m)) return wg->ulayouts[k].layout;
+  WGPUBindGroupLayout bgl[T3_GEN_MAX_GROUPS];
+  for (int i = 0; i < g->n_groups; i++) bgl[i] = group_layout_for(w, g, i, m[i]);
+  WGPUPipelineLayoutDescriptor pd = { .bindGroupLayoutCount = (size_t)g->n_groups, .bindGroupLayouts = bgl };
+  WGPUPipelineLayout l = wgpuDeviceCreatePipelineLayout(w->dev, &pd);
+  int k = wg->n_ulayouts < MAX_UVAR ? wg->n_ulayouts++ : MAX_UVAR - 1;
+  if (k == MAX_UVAR - 1 && wg->ulayouts[k].layout) wgpuPipelineLayoutRelease(wg->ulayouts[k].layout);   /* (a pipeline keeps its own) */
+  memcpy(wg->ulayouts[k].mask, m, sizeof m);
+  wg->ulayouts[k].layout = l;
+  return l;
 }
 
 t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_params params, char *err, size_t errcap) {
@@ -408,37 +508,12 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
    * textures + samplers, its extra buffers (dynamic offsets too) */
   for (int i = 0; i < src->n_groups; i++) {
     const t3_bk_group_layout *L = src->groups[i];
-    WGPUBindGroupLayoutEntry e[1 + 2 * T3_GEN_MAX_TEXTURES + T3_GEN_MAX_BUFFERS];
-    int n = 0;
-    memset(e, 0, sizeof e);
     if (wg->present[i] && L->uniform_bytes) {
       g->bytes[i] = L->uniform_bytes;
       g->mirror[i] = calloc(1, L->uniform_bytes);
       T3_CHECK_ALLOC(g->mirror[i]);
-      e[n].binding = L->uniform_binding;
-      e[n].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-      e[n].buffer.type = WGPUBufferBindingType_Uniform;
-      e[n].buffer.hasDynamicOffset = 1;
-      e[n].buffer.minBindingSize = L->uniform_bytes;
-      n++;
     }
-    for (uint32_t t = 0; t < L->n_textures; t++) {   /* (counted against the limits above) */
-      const t3_bk_texture_layout *T = &L->textures[t];
-      wg->tex[i][wg->n_tex[i]++] = T;
-      e[n].binding = T->binding;
-      e[n].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-      e[n].texture.sampleType = sample_type(T->sample);
-      e[n].texture.viewDimension = view_dim(T->dim);
-      n++;
-      if (T->has_sampler) {
-        e[n].binding = T->sampler_binding;
-        e[n].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-        e[n].sampler.type = T->compare_sampler ? WGPUSamplerBindingType_Comparison
-                          : T->sample == T3_BK_SAMPLE_UNFILTERABLE_FLOAT ? WGPUSamplerBindingType_NonFiltering
-                          : WGPUSamplerBindingType_Filtering;
-        n++;
-      }
-    }
+    for (uint32_t t = 0; t < L->n_textures; t++) wg->tex[i][wg->n_tex[i]++] = &L->textures[t];   /* (counted against the limits above) */
     for (uint32_t k = 0; k < L->n_buffers && g->n_buffers < T3_GEN_MAX_BUFFERS; k++) {
       const t3_bk_buffer_layout *B = &L->buffers[k];
       uint32_t bytes = B->bytes;
@@ -452,15 +527,8 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
       g->buf[bi].index = (uint8_t)k;
       g->buf[bi].point = (GLuint)i;          /* (WebGPU: the group it belongs to) */
       g->buf[bi].ubo = B->binding;           /* (WebGPU: its binding number) */
-      e[n].binding = B->binding;
-      e[n].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-      e[n].buffer.type = B->storage ? WGPUBufferBindingType_ReadOnlyStorage : WGPUBufferBindingType_Uniform;
-      e[n].buffer.hasDynamicOffset = 1;
-      e[n].buffer.minBindingSize = bytes;
-      n++;
     }
-    WGPUBindGroupLayoutDescriptor d = { .entryCount = (size_t)n, .entries = e };
-    wg->bgl[i] = wgpuDeviceCreateBindGroupLayout(w->dev, &d);
+    wg->bgl[i] = group_layout(w, g, i, 0);
   }
   WGPUPipelineLayoutDescriptor pd = { .bindGroupLayoutCount = (size_t)src->n_groups, .bindGroupLayouts = wg->bgl };
   wg->layout = wgpuDeviceCreatePipelineLayout(w->dev, &pd);
@@ -476,11 +544,13 @@ void t3_gen_wgpu_free(t3_gen_gl *g) {
   for (int i = 0; i < T3_GEN_MAX_GROUPS; i++) {
     for (int k = 0; k < wg->n_bgs[i]; k++) release_bind_group(wg->bgs[i][k].g);
     if (wg->bgl[i]) wgpuBindGroupLayoutRelease(wg->bgl[i]);
+    for (int k = 0; k < wg->n_ubgl[i]; k++) wgpuBindGroupLayoutRelease(wg->ubgl[i][k].bgl);
     free(g->mirror[i]);
     free(g->wlast[i]);
   }
   for (int i = 0; i < g->n_buffers; i++) free(g->buf[i].mirror);
   wgpuPipelineLayoutRelease(wg->layout);
+  for (int k = 0; k < wg->n_ulayouts; k++) wgpuPipelineLayoutRelease(wg->ulayouts[k].layout);
   wgpuShaderModuleRelease(wg->vs);
   if (wg->vs_flip) wgpuShaderModuleRelease(wg->vs_flip);
   if (wg->fs_flip) wgpuShaderModuleRelease(wg->fs_flip);
@@ -718,7 +788,7 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
     vs = wg->vs_flip;
   }
   WGPURenderPipelineDescriptor d = {
-    .layout = wg->layout,
+    .layout = pipeline_layout_for(w, g, st->ufloat),
     .vertex = { .module = vs, .entryPoint = SV("main"), .bufferCount = (size_t)nb, .buffers = vb },
     .primitive = { .topology = topo[st->topology & 3], .frontFace = st->flip_y ? WGPUFrontFace_CW : WGPUFrontFace_CCW,
                    .cullMode = st->cull == 1 ? WGPUCullMode_Back : st->cull == 2 ? WGPUCullMode_Front : WGPUCullMode_None },
@@ -739,13 +809,18 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
 
 /* ── bind groups ────────────────────────────────────────────────────── */
 WGPUBindGroup t3_wgpu_bind_group(t3_wgpu *w, t3_gen_gl *g, int group, WGPUTextureView const *views, WGPUSampler const *samplers) {
+  return t3_wgpu_bind_group_ex(w, g, group, views, samplers, 0);
+}
+WGPUBindGroup t3_wgpu_bind_group_ex(t3_wgpu *w, t3_gen_gl *g, int group, WGPUTextureView const *views, WGPUSampler const *samplers,
+                                    uint32_t ufloat) {
   struct gen_wgpu_prog *wg = g->wg;
   int nt = wg->n_tex[group];
+  ufloat = ufloat_bits(wg, group, ufloat);
   for (int i = -1; i < wg->n_bgs[group]; i++) {
     int k = i < 0 ? wg->last_bg[group] : i;
     if (k >= wg->n_bgs[group]) continue;
     struct bg *b = &wg->bgs[group][k];
-    if (b->gen == w->stream_gen && b->epoch == view_epoch && !memcmp(b->views, views, sizeof(WGPUTextureView) * (size_t)nt) &&
+    if (b->gen == w->stream_gen && b->epoch == view_epoch && b->ufloat == ufloat && !memcmp(b->views, views, sizeof(WGPUTextureView) * (size_t)nt) &&
         !memcmp(b->samplers, samplers, sizeof(WGPUSampler) * (size_t)nt)) {
       wg->last_bg[group] = k;
       return b->g;
@@ -764,7 +839,7 @@ WGPUBindGroup t3_wgpu_bind_group(t3_wgpu *w, t3_gen_gl *g, int group, WGPUTextur
   for (int bi = 0; bi < g->n_buffers; bi++)
     if ((int)g->buf[bi].point == group)
       e[n++] = (WGPUBindGroupEntry){ .binding = g->buf[bi].ubo, .buffer = w->stream, .offset = 0, .size = g->buf[bi].bytes };
-  WGPUBindGroupDescriptor d = { .layout = wg->bgl[group], .entryCount = (size_t)n, .entries = e };
+  WGPUBindGroupDescriptor d = { .layout = group_layout_for(w, g, group, ufloat), .entryCount = (size_t)n, .entries = e };
   WGPUBindGroup bg = wgpuDeviceCreateBindGroup(w->dev, &d);
   w->n_bg_made++;
   int slot;
@@ -776,6 +851,7 @@ WGPUBindGroup t3_wgpu_bind_group(t3_wgpu *w, t3_gen_gl *g, int group, WGPUTextur
   memcpy(b->samplers, samplers, sizeof(WGPUSampler) * (size_t)nt);
   b->gen = w->stream_gen;
   b->epoch = view_epoch;
+  b->ufloat = ufloat;
   b->g = bg;
   wg->last_bg[group] = slot;
   return bg;
@@ -1670,7 +1746,7 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   out->n = R->n;
   return true;
 }
-struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers;
+struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers; bool is3d;
              bool borrowed_t, borrowed_v; /* t3_texture_adopt_wgpu: the embedder's texture / view, not released here */ };
 /* GPUTextureFormat of an integer format and type (WebGPUTextureUtils.getFormat), 0 for none */
 static WGPUTextureFormat integer_format(const t3_texture *t) {
@@ -1703,28 +1779,34 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
    * integer texture has none: it cannot be filtered or rendered to here) */
   uint32_t levels = 1;
   if (t->generate_mipmaps && !integer) for (int m = t->width > t->height ? t->width : t->height; m > 1; m >>= 1) levels++;
-  /* a DataArrayTexture's layers, a cube's six faces */
+  /* a DataArrayTexture's layers, a Data3DTexture's slices, a cube's six faces */
+  bool is3d = t->is_3d && !t->is_cube;
   uint32_t layers = t->is_cube ? 6 : t->depth > 0 ? (uint32_t)t->depth : 1;
   /* a cube's mip chain is made on the CPU (a 2 x 2 box, in linear for sRGB):
    * compatibility mode samples a cube only as a whole cube, so the GPU pass
    * that reads one face per level cannot run there; 8-bit cubes only */
   if (t->is_cube && (flt || half)) levels = 1;
-  if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers) {
+  /* a 32-bit float texture the device cannot filter is read nearest (t3_wgpu_format_unfilterable): no mipmaps (the
+   * generator's linear pass could not read it); a volume has none (three.js makes a Data3DTexture without) */
+  if (t3_wgpu_format_unfilterable(w, fmt) || is3d) levels = 1;
+  if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers || x->is3d != is3d) {
     if (!x) { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); t->_wgpu = x; }
     else { wgpuTextureViewRelease(x->v); wgpuTextureRelease(x->t); view_epoch++; }
     /* (compatibility mode: a texture is bound with one view dimension, named at creation) */
     WGPUTextureBindingViewDimension bvd = { .chain = { .sType = WGPUSType_TextureBindingViewDimension },
-                                            .textureBindingViewDimension = t->is_cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2DArray };
+                                            .textureBindingViewDimension = t->is_cube ? WGPUTextureViewDimension_Cube
+                                                                         : is3d ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2DArray };
     WGPUTextureDescriptor d = { .nextInChain = t->is_cube || t->depth > 0 ? &bvd.chain : NULL,
       .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | (levels > 1 && !t->is_cube ? WGPUTextureUsage_RenderAttachment : 0),
-      .dimension = WGPUTextureDimension_2D,
+      .dimension = is3d ? WGPUTextureDimension_3D : WGPUTextureDimension_2D,
       .size = { (uint32_t)t->width, (uint32_t)t->height, layers }, .format = fmt, .mipLevelCount = levels, .sampleCount = 1 };
     x->t = wgpuDeviceCreateTexture(w->dev, &d);
     WGPUTextureViewDescriptor vd = { .format = fmt, .dimension = t->is_cube ? WGPUTextureViewDimension_Cube
+                                                              : is3d ? WGPUTextureViewDimension_3D
                                                               : t->depth > 0 ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D,
-                                     .mipLevelCount = levels, .arrayLayerCount = layers, .aspect = WGPUTextureAspect_All };
+                                     .mipLevelCount = levels, .arrayLayerCount = is3d ? 1 : layers, .aspect = WGPUTextureAspect_All };
     x->v = wgpuTextureCreateView(x->t, &vd);
-    x->w = t->width; x->h = t->height; x->fmt = fmt; x->levels = levels; x->layers = layers;
+    x->w = t->width; x->h = t->height; x->fmt = fmt; x->levels = levels; x->layers = layers; x->is3d = is3d;
   }
   size_t texel = t3_texture_texel_bytes(t->format, t->type), row = (size_t)t->width * texel;
   /* t3 rows run top to bottom; r187 uploads a flipY texture flipped (GL
@@ -1801,6 +1883,11 @@ void t3_wgpu_adopt(t3_texture *t, WGPUTexture tex, WGPUTextureView view, int lev
   x->version = t->version;
   x->w = t->width; x->h = t->height; x->levels = (uint32_t)(levels > 0 ? levels : 1);
 }
+/* (an adopted texture's format is the embedder's business: three.c binds it as its program declares) */
+bool t3_wgpu_texture_unfilterable(const t3_wgpu *w, const t3_texture *t) {
+  const struct tex *x = t ? t->_wgpu : NULL;
+  return x && t3_wgpu_format_unfilterable(w, x->fmt);
+}
 
 /* the WebGPU objects of a three.c object being freed (t3__wgpu_release) */
 void t3_wgpu_release(uint32_t kind, void *thing) {
@@ -1859,7 +1946,8 @@ void t3_wgpu_render_target(t3_wgpu *w, t3_render_target *rt, t3_wgpu_rt *out) {
   WGPUTextureFormat cf = rt_color_format(t), df = rt_depth_format(rt, w->reversed);
   uint32_t levels = 1;
   if (t->mip_levels > 0) levels = (uint32_t)t->mip_levels;
-  else if (t->generate_mipmaps) for (int m = rt->width > rt->height ? rt->width : rt->height; m > 1; m >>= 1) levels++;
+  else if (t->generate_mipmaps && !t3_wgpu_format_unfilterable(w, cf))   /* (the generator's linear pass cannot read it) */
+    for (int m = rt->width > rt->height ? rt->width : rt->height; m > 1; m >>= 1) levels++;
   int samples = rt->samples > 1 ? 4 : 1;   /* WebGPU: 1 or 4 */
   struct tex *tx = t->_wgpu;
   struct rtx *x = rt->_wgpu;
@@ -2056,9 +2144,14 @@ WGPUTextureView t3_wgpu_data_texture(t3_wgpu *w, void **slot, int width, int hei
   wgpuQueueWriteTexture(w->q, &dst, data, (size_t)bpr * (size_t)height, &lay, &ext);
   return x->v;
 }
-WGPUSampler t3_wgpu_sampler(t3_wgpu *w, const t3_texture *t, bool cmp) {
+static WGPUSampler sampler_of(t3_wgpu *w, const t3_texture *t, bool cmp, bool nearest);
+WGPUSampler t3_wgpu_sampler(t3_wgpu *w, const t3_texture *t, bool cmp) { return sampler_of(w, t, cmp, false); }
+WGPUSampler t3_wgpu_sampler_nearest(t3_wgpu *w, const t3_texture *t) { return sampler_of(w, t, false, true); }
+static WGPUSampler sampler_of(t3_wgpu *w, const t3_texture *t, bool cmp, bool nearest) {
   int ws = t ? t->wrap_s : T3_CLAMP_TO_EDGE, wt = t ? t->wrap_t : T3_CLAMP_TO_EDGE;
+  int wr = t && t->wrap_r ? t->wrap_r : T3_CLAMP_TO_EDGE;   /* (a Data3DTexture's wrapR: addressModeW) */
   int mag = t ? t->mag_filter : T3_LINEAR, min = t ? t->min_filter : T3_LINEAR;
+  if (nearest) { mag = T3_NEAREST; min = T3_NEAREST; }
   static const WGPUAddressMode am[3] = { WGPUAddressMode_Repeat, WGPUAddressMode_ClampToEdge, WGPUAddressMode_MirrorRepeat };
   bool mag_lin = mag != T3_NEAREST, min_lin = min == T3_LINEAR || min == T3_LINEAR_MIPMAP_NEAREST || min == T3_LINEAR_MIPMAP_LINEAR;
   bool mip_lin = min == T3_NEAREST_MIPMAP_LINEAR || min == T3_LINEAR_MIPMAP_LINEAR;
@@ -2068,9 +2161,9 @@ WGPUSampler t3_wgpu_sampler(t3_wgpu *w, const t3_texture *t, bool cmp) {
   uint32_t aniso = 1;
   if (t && !cmp && mag_lin && min_lin && mip_lin && t->anisotropy > 1) aniso = t->anisotropy >= 16 ? 16 : (uint32_t)t->anisotropy;
   uint32_t key = (uint32_t)(ws - 1000) | (uint32_t)(wt - 1000) << 2 | (uint32_t)(mag - 1003) << 4 | (uint32_t)(min - 1003) << 7 | (uint32_t)cmp << 10
-               | (aniso - 1) << 11;
+               | (aniso - 1) << 11 | (uint32_t)(wr - 1000) << 15;
   for (int i = 0; i < w->n_samplers; i++) if (w->samplers[i].key == key) return w->samplers[i].s;
-  WGPUSamplerDescriptor d = { .addressModeU = am[(ws - 1000) % 3], .addressModeV = am[(wt - 1000) % 3], .addressModeW = WGPUAddressMode_ClampToEdge,
+  WGPUSamplerDescriptor d = { .addressModeU = am[(ws - 1000) % 3], .addressModeV = am[(wt - 1000) % 3], .addressModeW = am[(wr - 1000) % 3],
     .magFilter = mag_lin ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest, .minFilter = min_lin ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest,
     .mipmapFilter = mip_lin ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest, .lodMinClamp = 0, .lodMaxClamp = 32,
     .compare = cmp ? WGPUCompareFunction_LessEqual : WGPUCompareFunction_Undefined, .maxAnisotropy = (uint16_t)aniso };
