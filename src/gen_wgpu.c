@@ -1403,6 +1403,7 @@ struct irec {
   uint8_t nn, stride, off_color, off_named[T3_WGPU_IREC_NAMED];
   int n, remakes, partial_builds;
   bool off_for_good, made, own;
+  bool beside;                  /* allocated with the attribute's vbuf (freed with it) */
 };
 static uint32_t arena_gens;
 static struct rarena *arena_of(t3_wgpu *w, uint8_t stride) {
@@ -1443,7 +1444,7 @@ static void irec_free(struct irec *R) {
   for (int k = 0; k < MAX_LIVE; k++) if (live[k] && live[k] == R->w) alive = true;
   if (alive) irec_leave(R);
   vb_drop(R->vb);
-  free(R);
+  if (!R->beside) free(R);
 }
 static bool records_off(void) {
   static int off = -1;   /* T3_TEST_WGPU_RECORDS_OWN=1: every record in a buffer of its own (a test's reference) */
@@ -1454,7 +1455,12 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   t3_attribute *ma = im->instance_matrix;
   if (!ma || ma->type != T3_FLOAT32 || ma->item_size != 16 || !ma->array || inter_disabled()) return false;
   struct vbuf *mv = ma->_wgpu;
-  if (!mv) { mv = calloc(1, sizeof *mv); T3_CHECK_ALLOC(mv); ma->_wgpu = mv; }
+  if (!mv) {   /* (the record beside the attribute's vbuf: a draw's check reads one place less) */
+    struct both { struct vbuf v; struct irec r; } *b = calloc(1, sizeof *b);
+    T3_CHECK_ALLOC(b);
+    mv = &b->v; mv->rec = &b->r; b->r.beside = true;
+    ma->_wgpu = mv;
+  }
   struct irec *R = mv->rec;
   if (!R) { R = calloc(1, sizeof *R); T3_CHECK_ALLOC(R); mv->rec = R; }
   if (R->off_for_good) return false;
