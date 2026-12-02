@@ -574,10 +574,19 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
    * matrix columns (nodeAttribute0..3) from one instance-step buffer */
   const t3_gen_program *src = g->src;
   WGPUVertexBufferLayout vb[16];
-  WGPUVertexAttribute va[16];
-  int nb = 0, na = 0, inst_buf = -1, icol_buf = -1;
+  WGPUVertexAttribute va[16], vai[16];   /* (vai: the interleaved buffer's, kept together) */
+  int nb = 0, na = 0, nai = 0, inst_buf = -1, icol_buf = -1, inter_buf = -1;
   for (int a = 0; a < src->n_attributes && nb < 16; a++) {
     const t3_gen_attribute *A = &src->attributes[a];
+    if (st->inter_mask >> a & 1) {
+      if (inter_buf < 0) {
+        inter_buf = nb++;
+        vb[inter_buf] = (WGPUVertexBufferLayout){ .stepMode = WGPUVertexStepMode_Vertex, .arrayStride = 0 /* below */, .attributeCount = 0, .attributes = vai };
+      }
+      vai[nai++] = (WGPUVertexAttribute){ .format = float_format(attr_components(A->type)), .offset = (uint64_t)st->inter_off[a] * 4, .shaderLocation = A->location };
+      vb[inter_buf].attributeCount++;
+      continue;
+    }
     if (!strncmp(A->name, "nodeAttribute", 13)) {
       int col = A->name[13] - '0';
       if (inst_buf < 0) {
@@ -1155,6 +1164,74 @@ static void cube_mips_cpu(t3_wgpu *w, WGPUTexture tex, const uint8_t *faces, int
 }
 
 struct dmap { WGPUTexture t; WGPUTextureView sample, faces[6]; int w, h; bool cube; uint32_t version; };
+/* a geometry's own: its morph texture and its interleaved vertex buffer */
+struct ivb {
+  struct vbuf *vb;   /* (NULL until made) */
+  const t3_attribute *a[T3_ATTR_COUNT]; uint32_t ver[T3_ATTR_COUNT];
+  uint8_t off[T3_ATTR_COUNT], stride;
+  int builds;        /* a geometry whose attributes keep changing is drawn from per-attribute buffers instead */
+  bool off_for_good;
+};
+struct gpriv { void *morph; struct ivb *iv; };
+static struct gpriv *gpriv_of(t3_geometry *g) {
+  if (!g->_wgpu) { g->_wgpu = calloc(1, sizeof(struct gpriv)); T3_CHECK_ALLOC(g->_wgpu); }
+  return g->_wgpu;
+}
+void **t3_wgpu_geometry_morph_slot(t3_geometry *g) { return &gpriv_of(g)->morph; }
+/* the slots interleaved: float32 per-vertex inputs (the instance slots and skinIndex, a uint input, are not) */
+static bool inter_slot(int s) { return s != T3_ATTR_INSTANCE_MATRIX && s != T3_ATTR_INSTANCE_COLOR && s != T3_ATTR_SKIN_INDEX; }
+static bool inter_attr(const t3_attribute *a, int count) {
+  return a && a->type == T3_FLOAT32 && !a->mesh_per_attribute && a->usage != T3_DYNAMIC_DRAW && a->count == count && a->item_size >= 1 &&
+         a->item_size <= 4 && a->array;
+}
+static bool inter_disabled(void) {
+  static int off = -1;   /* T3_TEST_WGPU_SEPARATE=1: every attribute its own buffer (a test's comparison) */
+  if (off < 0) off = getenv("T3_TEST_WGPU_SEPARATE") != NULL;
+  return off;
+}
+WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[T3_ATTR_COUNT], uint8_t *stride) {
+  const t3_attribute *pos = g->attributes[T3_ATTR_POSITION];
+  if (!pos || inter_disabled()) return NULL;
+  struct gpriv *gp = gpriv_of(g);
+  struct ivb *iv = gp->iv;
+  if (iv && iv->off_for_good) return NULL;
+  bool same = iv && iv->vb && iv->vb->current;
+  for (int s = 0; s < T3_ATTR_COUNT && same; s++) {
+    const t3_attribute *a = inter_slot(s) && inter_attr(g->attributes[s], pos->count) ? g->attributes[s] : NULL;
+    same = a == iv->a[s] && (!a || a->version == iv->ver[s]);
+  }
+  if (!same) {
+    if (!iv) { iv = calloc(1, sizeof *iv); T3_CHECK_ALLOC(iv); gp->iv = iv; }
+    if (++iv->builds > 3) { iv->off_for_good = true; vb_drop(iv->vb); iv->vb = NULL; return NULL; }
+    int n = 0, fl = 0;
+    for (int s = 0; s < T3_ATTR_COUNT; s++) {
+      const t3_attribute *a = inter_slot(s) && inter_attr(g->attributes[s], pos->count) ? g->attributes[s] : NULL;
+      iv->a[s] = a; iv->ver[s] = a ? a->version : 0;
+      iv->off[s] = a ? (uint8_t)fl : 255;
+      if (a) { fl += a->item_size; n++; }
+    }
+    iv->stride = (uint8_t)fl;
+    if (n < 2) { iv->off_for_good = true; vb_drop(iv->vb); iv->vb = NULL; return NULL; }
+    size_t verts = (size_t)pos->count, bytes = verts * (size_t)fl * 4;
+    if (!bytes) return NULL;
+    float *data = malloc(bytes);
+    T3_CHECK_ALLOC(data);
+    for (int s = 0; s < T3_ATTR_COUNT; s++) {
+      const t3_attribute *a = iv->a[s];
+      if (!a) continue;
+      const float *src = a->array;
+      int k = a->item_size;
+      for (size_t v = 0; v < verts; v++) memcpy(data + v * fl + iv->off[s], src + v * k, (size_t)k * 4);
+    }
+    if (!iv->vb) { iv->vb = calloc(1, sizeof *iv->vb); T3_CHECK_ALLOC(iv->vb); }
+    struct vbstore *b = vb_select(w, iv->vb, bytes, bytes, WGPUBufferUsage_Vertex);
+    wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
+    free(data);
+  }
+  memcpy(off, iv->off, sizeof iv->off);
+  *stride = iv->stride;
+  return iv->vb->current->b;
+}
 struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers;
              bool borrowed_t, borrowed_v; /* t3_texture_adopt_wgpu: the embedder's texture / view, not released here */ };
 /* GPUTextureFormat of an integer format and type (WebGPUTextureUtils.getFormat), 0 for none */
@@ -1308,7 +1385,10 @@ void t3_wgpu_release(uint32_t kind, void *thing) {
     break;
   case T3_KIND_GEOMETRY: {
     t3_geometry *g = thing;
-    struct dmap *x = g->_wgpu;   /* the morph texture */
+    struct gpriv *gp = g->_wgpu;
+    struct dmap *x = gp ? gp->morph : NULL;   /* the morph texture */
+    if (gp && gp->iv) { vb_drop(gp->iv->vb); free(gp->iv); }
+    free(gp);
     if (x) {
       if (x->sample) wgpuTextureViewRelease(x->sample);
       if (x->t) wgpuTextureRelease(x->t);

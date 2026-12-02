@@ -296,6 +296,18 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   elif [ $st != 0 ] && grep -q "FAIL  frame [0-9]*: the set drawn alone differs from the scene with the rest hidden" \
     build/test/test_render_objects_lit_wgpu_control.log; then echo "ok    test_render_objects_lit_wgpu_control"
   else echo "FAIL  test_render_objects_lit_wgpu_control (the control passed)"; fail=1; fi
+  # a geometry's static float attributes as one interleaved vertex buffer: the same picture byte for byte as a buffer
+  # each (T3_TEST_WGPU_SEPARATE=1), in fewer pass sets; its control (the camera moved) must fail on the picture
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_interleave.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_interleave
+  set +e; T3_TEST_WGPU_SEPARATE=1 ./build/test/test_wgpu_interleave --write build/test/interleave-separate.bin > build/test/test_wgpu_interleave.log 2>&1; st=$?
+  if [ $st = 0 ]; then ./build/test/test_wgpu_interleave --compare build/test/interleave-separate.bin >> build/test/test_wgpu_interleave.log 2>&1; st=$?; fi; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_interleave"; elif [ $st = 77 ]; then echo "skip  test_wgpu_interleave (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_interleave"; grep -v '^Warning' build/test/test_wgpu_interleave.log; fail=1; fi
+  set +e; T3_TEST_CONTROL=1 ./build/test/test_wgpu_interleave --compare build/test/interleave-separate.bin > build/test/test_wgpu_interleave_control.log 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_interleave_control (no WebGPU adapter)"
+  elif [ $st != 0 ] && grep -q "FAIL  the picture differs" build/test/test_wgpu_interleave_control.log; then echo "ok    test_wgpu_interleave_control"
+  else echo "FAIL  test_wgpu_interleave_control (the control passed)"; fail=1; fi
   # texture sampling (mipmaps, anisotropy, sampler fields changed after the upload): GLES and WebGPU draw the same
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_parity.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_parity

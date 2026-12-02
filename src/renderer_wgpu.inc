@@ -82,7 +82,7 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
         break;
       case T3_SRC_MORPH: {
         if (!g || !g->morph_count) return false;
-        void **slot = &((t3_geometry *)g)->_wgpu;
+        void **slot = t3_wgpu_geometry_morph_slot((t3_geometry *)g);
         views[nt] = t3_wgpu_array_current(*slot, g->version);
         if (!views[nt]) {
           int mw, mh;
@@ -206,9 +206,25 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   /* vertex buffers in the manifest's attribute order */
   WGPUBuffer vbs[16]; uint64_t voffs[16];
   int nvb = 0, ns = 0;
+  /* the geometry's interleaved buffer (its static float attributes side by side): one bind for all the program reads
+   * of it, each at its offset (an input with more components than the geometry's items reads its own buffer) */
+  uint8_t ioff[T3_ATTR_COUNT], istride = 0;
+  WGPUBuffer ib = t3_wgpu_geometry_interleaved(w, g, ioff, &istride);
+  bool ib_bound = false;
   for (int a = 0; a < gl->src->n_attributes && a < 16; a++) {
     const t3_gen_attribute *A = &gl->src->attributes[a];
     int slot = gl->attr_slot[a];
+    if (ib && slot >= 0 && slot < T3_ATTR_COUNT && ioff[slot] != 255 && A->type[0] != 'u' &&
+        (A->type[0] == 'v' ? A->type[3] - '0' : 1) == g->attributes[slot]->item_size) {
+      if (!ib_bound) {
+        if (ns < 12) st.strides[ns++] = istride;
+        vbs[nvb] = ib; voffs[nvb++] = 0;
+        ib_bound = true;
+      }
+      st.inter_mask |= (uint16_t)(1u << a);
+      st.inter_off[a] = ioff[slot];
+      continue;
+    }
     if (slot == T3_ATTR_IN_INSTANCE_DONE) continue;
     if (slot == T3_ATTR_IN_INSTANCE) {
       if (batched) { vbs[nvb] = t3_wgpu_floats(w, r->wg_inst_slot ? r->wg_inst_slot : &r->wg_inst, NULL, 0); voffs[nvb++] = (uint64_t)it->batch_offset * INST_FLOATS * 4; }
