@@ -378,6 +378,19 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   if [ $st = 77 ]; then echo "skip  test_wgpu_instance_record_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  matrices and colours changed: the picture differs" build/test/test_wgpu_instance_record_control.log; then echo "ok    test_wgpu_instance_record_control"
   else echo "FAIL  test_wgpu_instance_record_control (the control passed)"; fail=1; fi
+  # static vertex sets and indices in arenas (baseVertex, firstIndex): the own buffers' pictures byte for byte (drawn, an
+  # index rewritten six and twelve times, the vertex arena replaced) in fewer pass sets; the control rewrites the index
+  # without a version bump and must fail
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_arenas.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_arenas
+  set +e; T3_TEST_WGPU_ARENAS_OFF=1 ./build/test/test_wgpu_arenas --write build/test/arenas-own.bin > build/test/test_wgpu_arenas.log 2>&1; st=$?
+  if [ $st = 0 ]; then ./build/test/test_wgpu_arenas --compare build/test/arenas-own.bin >> build/test/test_wgpu_arenas.log 2>&1; st=$?; fi; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_arenas"; elif [ $st = 77 ]; then echo "skip  test_wgpu_arenas (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_arenas"; grep -v '^Warning' build/test/test_wgpu_arenas.log; fail=1; fi
+  set +e; T3_TEST_CONTROL=1 ./build/test/test_wgpu_arenas --compare build/test/arenas-own.bin > build/test/test_wgpu_arenas_control.log 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_arenas_control (no WebGPU adapter)"
+  elif [ $st != 0 ] && grep -q "FAIL  an index rewritten: the picture differs" build/test/test_wgpu_arenas_control.log; then echo "ok    test_wgpu_arenas_control"
+  else echo "FAIL  test_wgpu_arenas_control (the control passed)"; fail=1; fi
   # texture sampling (mipmaps, anisotropy, sampler fields changed after the upload): GLES and WebGPU draw the same
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_parity.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_parity

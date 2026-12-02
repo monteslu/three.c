@@ -216,8 +216,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   /* the geometry's interleaved buffer (its static float attributes side by side): one bind for all the program reads
    * of it, each at its offset (an input with more components than the geometry's items reads its own buffer) */
   uint8_t ioff[T3_ATTR_COUNT], istride = 0;
-  WGPUBuffer ib = t3_wgpu_geometry_interleaved(w, g, ioff, &istride);
+  uint32_t ibase = 0;
+  WGPUBuffer ib = t3_wgpu_geometry_interleaved(w, g, ioff, &istride, &ibase);
   bool ib_bound = false;
+  int ib_at = -1;          /* (its place among the draw's vertex buffers) */
+  bool other_vertex = false;   /* another per-vertex buffer is bound */
   /* an InstancedMesh's instance inputs from its instance record: one bind for all the program reads of it */
   t3_wgpu_irec rec;
   bool use_rec = o->type == T3_INSTANCED_MESH && !batched && t3_wgpu_instance_record(w, (t3_instanced_mesh *)o, g, &rec) &&
@@ -236,6 +239,7 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
         (A->type[0] == 'v' ? A->type[3] - '0' : 1) == g->attributes[slot]->item_size) {
       if (!ib_bound) {
         if (ns < 12) st.strides[ns++] = istride;
+        ib_at = nvb;
         vbs[nvb] = ib; voffs[nvb++] = 0;
         ib_bound = true;
       }
@@ -286,12 +290,21 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
       }
       if (ga->mesh_per_attribute) st.named_instanced |= (uint16_t)(1u << a);
     }
+    if (!ga->mesh_per_attribute) other_vertex = true;
     if (ns < 12) st.strides[ns++] = (uint8_t)ga->item_size;
     vbs[nvb] = A->type[0] == 'u' ? t3_wgpu_attribute_uint(w, ga) : t3_wgpu_attribute(w, ga, false, NULL);
     voffs[nvb++] = 0;
   }
 #undef REC_INPUT
   if (st.irec_mask) st.irec_stride = rec.stride;
+  /* the geometry's interleaved vertices sit in an arena at ibase: the arena bound whole and the draw's vertices counted
+   * from there (baseVertex), unless another per-vertex buffer is bound (it would be read from there too) or the
+   * program reads vertex_index (which counts baseVertex): then bound at the geometry's vertices */
+  uint32_t base_vertex = 0;
+  if (ib_at >= 0 && ibase) {
+    if (!other_vertex && !t3_wgpu_reads_vertex_index(gl)) base_vertex = ibase;
+    else voffs[ib_at] = (uint64_t)ibase * istride * 4;
+  }
   st.flip_y = r->wg_flip;
   WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
   if (!p) { gen_note(r, "flip_y: a vertex program without the r187 clip-position epilogue"); return; }
@@ -312,26 +325,26 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   int instances = batched ? it->batch_count : o->type == T3_INSTANCED_MESH ? ((t3_instanced_mesh *)o)->count : 1;
   if (o->type == T3_BATCHED_MESH && g->index) {
     /* the runs of visible instances (t3__batched_runs), each one draw */
-    uint32_t fmt;
-    WGPUBuffer ib = t3_wgpu_attribute(w, g->index, true, &fmt);
+    uint32_t fmt, first;
+    WGPUBuffer ib = t3_wgpu_index(w, g->index, &fmt, &first);
     t3_wgpu_set_index_buffer(w, ib, fmt);
     const int *runs;
     bool tr = state->transparent && !r->rendering_shadows;
     int nr = t3__batched_runs((t3_batched_mesh *)o, r->rendering_shadows ? &r->shadow_frustum : &r->frustum, tr ? &cam->matrix_world_inverse : NULL, &runs);
     for (int k = 0; k < nr; k++) {
-      wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)runs[k * 2 + 1], 1, (uint32_t)runs[k * 2], 0, 0);
+      wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)runs[k * 2 + 1], 1, first + (uint32_t)runs[k * 2], (int32_t)base_vertex, 0);
       r->info.calls++;
       r->info.triangles += (unsigned)(runs[k * 2 + 1] / 3);
     }
     return;
   }
   if (g->index) {
-    uint32_t fmt;
-    WGPUBuffer ib = t3_wgpu_attribute(w, g->index, true, &fmt);
+    uint32_t fmt, first;
+    WGPUBuffer ib = t3_wgpu_index(w, g->index, &fmt, &first);
     t3_wgpu_set_index_buffer(w, ib, fmt);
-    wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, (uint32_t)start, 0, first_instance);
+    wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, first + (uint32_t)start, (int32_t)base_vertex, first_instance);
   } else {
-    wgpuRenderPassEncoderDraw(pass, (uint32_t)count, (uint32_t)instances, (uint32_t)start, first_instance);
+    wgpuRenderPassEncoderDraw(pass, (uint32_t)count, (uint32_t)instances, (uint32_t)start + base_vertex, first_instance);
   }
   r->info.calls++;
   if (st.topology == 0) r->info.triangles += (unsigned)(count / 3 * instances);

@@ -101,6 +101,10 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
 /* the program's vertex stage reads @builtin( instance_index ), whose value includes a draw's firstInstance (so such a
  * program's batch draws start their instance buffer at the batch instead) */
 bool t3_wgpu_reads_instance_index(const t3_gen_gl *g);
+/* and @builtin( vertex_index ), which counts a draw's baseVertex and firstVertex */
+bool t3_wgpu_reads_vertex_index(const t3_gen_gl *g);
+/* an index attribute in an index arena: the buffer and the attribute's first index in it (see gen_wgpu.c) */
+WGPUBuffer t3_wgpu_index(t3_wgpu *w, t3_attribute *a, uint32_t *index_format, uint32_t *first);
 /* an InstancedMesh's instance inputs as one record (see gen_wgpu.c): the buffer and the record's first instance in
  * it, its floats an instance, the colour's offset (255: none), the per-instance attributes of g with theirs, and the
  * instances it holds; false: none (draw from the attributes' own buffers) */
@@ -166,7 +170,7 @@ void **t3_wgpu_geometry_morph_slot(t3_geometry *g);
  * each vertex's items side by side, so a draw binds one buffer for all of them: NULL when the geometry has fewer
  * than two such attributes or keeps changing them; off[slot] the slot's float offset in a vertex (255: not in it),
  * stride the floats a vertex */
-WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[T3_ATTR_COUNT], uint8_t *stride);
+WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[T3_ATTR_COUNT], uint8_t *stride, uint32_t *base);
 
 /* read a view's texture back (RGBA8), blocking: for checks and the bench */
 bool t3_wgpu_read_rgba8(t3_wgpu *w, void *texture_slot, int width, int height, uint8_t *out);
