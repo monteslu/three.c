@@ -1279,7 +1279,7 @@ const float *t3__world_sphere(t3_object *o, t3_geometry *g) {
  * below needs recomputing unless a parent moved (force). three.js recomposes
  * every object on every updateMatrixWorld; the results are identical. */
 static inline uint32_t fbits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
-static void update_matrix_if_changed(t3_object *o) {
+static inline void update_matrix_if_changed(t3_object *o) {
   float in[10] = { o->position.x, o->position.y, o->position.z, o->quaternion.x, o->quaternion.y, o->quaternion.z,
                    o->quaternion.w, o->scale.x, o->scale.y, o->scale.z };
   /* bitwise, inline: a libc memcmp call per object cost more than the compare */
