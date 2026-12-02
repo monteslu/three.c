@@ -1765,9 +1765,46 @@ static WGPUTextureFormat integer_format(const t3_texture *t) {
   bool sign = t->type == T3_BYTE_TYPE || t->type == T3_SHORT_TYPE || t->type == T3_INT_TYPE;
   return sign ? i[c][z] : u[c][z];
 }
+/* An 8-bit 2D texture three.c uploaded whose pixels an onUpdate dropped, and whose colour space then changed (sRGB
+ * to none or back): its texels are copied on the GPU into a texture of the other format (copy-compatible formats:
+ * the bytes stay, only their decoding changes, as an upload of the same pixels in the new colour space would give),
+ * and its mip chain is made again from them. With its pixels kept such a texture keeps its format until a new
+ * version, as three.js does. */
+static void tex_recolor(t3_wgpu *w, t3_texture *t, struct tex *x, WGPUTextureFormat fmt) {
+  WGPUTextureDescriptor d = { .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | WGPUTextureUsage_CopySrc | (x->levels > 1 ? WGPUTextureUsage_RenderAttachment : 0),
+    .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)x->w, (uint32_t)x->h, 1 }, .format = fmt, .mipLevelCount = x->levels, .sampleCount = 1 };
+  WGPUTexture nt = wgpuDeviceCreateTexture(w->dev, &d);
+  WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(w->dev, NULL);
+  WGPUTexelCopyTextureInfo src = { .texture = x->t, .mipLevel = 0, .aspect = WGPUTextureAspect_All };
+  WGPUTexelCopyTextureInfo dst = { .texture = nt, .mipLevel = 0, .aspect = WGPUTextureAspect_All };
+  WGPUExtent3D ext = { (uint32_t)x->w, (uint32_t)x->h, 1 };
+  wgpuCommandEncoderCopyTextureToTexture(enc, &src, &dst, &ext);
+  WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, NULL);
+  wgpuQueueSubmit(w->q, 1, &cb);
+  wgpuCommandBufferRelease(cb);
+  wgpuCommandEncoderRelease(enc);
+  if (x->levels > 1) generate_mipmaps_layers(w, nt, fmt, x->levels, 1, false);
+  wgpuTextureViewRelease(x->v);
+  wgpuTextureRelease(x->t);
+  view_epoch++;
+  WGPUTextureViewDescriptor vd = { .format = fmt, .dimension = WGPUTextureViewDimension_2D, .mipLevelCount = x->levels, .arrayLayerCount = 1,
+                                   .aspect = WGPUTextureAspect_All };
+  x->t = nt;
+  x->v = wgpuTextureCreateView(nt, &vd);
+  x->fmt = fmt;
+  (void)t;
+}
 WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
   struct tex *x = t->_wgpu;
-  if (x && x->version == t->version) return x->v;
+  if (x && x->version == t->version) {
+    /* (an uploaded texture's pixels dropped by its onUpdate: a colour space change is followed on the GPU) */
+    bool rgba8 = x->fmt == WGPUTextureFormat_RGBA8Unorm || x->fmt == WGPUTextureFormat_RGBA8UnormSrgb;
+    if (rgba8 && !t->pixels && !t->is_cube && t->depth == 0 && x->layers == 1 && !x->borrowed_t) {
+      WGPUTextureFormat want = t->color_space == T3_SRGB_COLOR_SPACE ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm;
+      if (want != x->fmt) tex_recolor(w, t, x, want);
+    }
+    return x->v;
+  }
   if (!t->pixels) return x ? x->v : NULL;
   bool srgb = t->color_space == T3_SRGB_COLOR_SPACE;
   bool half = t->type == T3_HALF_FLOAT_TYPE, flt = t->type == T3_FLOAT_TYPE;
@@ -1789,6 +1826,7 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
   /* a 32-bit float texture the device cannot filter is read nearest (t3_wgpu_format_unfilterable): no mipmaps (the
    * generator's linear pass could not read it); a volume has none (three.js makes a Data3DTexture without) */
   if (t3_wgpu_format_unfilterable(w, fmt) || is3d) levels = 1;
+  bool rgba8_2d = (fmt == WGPUTextureFormat_RGBA8Unorm || fmt == WGPUTextureFormat_RGBA8UnormSrgb) && !t->is_cube && t->depth == 0 && !is3d;
   if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers || x->is3d != is3d) {
     if (!x) { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); t->_wgpu = x; }
     else { wgpuTextureViewRelease(x->v); wgpuTextureRelease(x->t); view_epoch++; }
@@ -1797,7 +1835,8 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
                                             .textureBindingViewDimension = t->is_cube ? WGPUTextureViewDimension_Cube
                                                                          : is3d ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2DArray };
     WGPUTextureDescriptor d = { .nextInChain = t->is_cube || t->depth > 0 ? &bvd.chain : NULL,
-      .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | (levels > 1 && !t->is_cube ? WGPUTextureUsage_RenderAttachment : 0),
+      .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | (levels > 1 && !t->is_cube ? WGPUTextureUsage_RenderAttachment : 0)
+               | (rgba8_2d ? WGPUTextureUsage_CopySrc : 0),   /* (the source of a colour space change: tex_recolor) */
       .dimension = is3d ? WGPUTextureDimension_3D : WGPUTextureDimension_2D,
       .size = { (uint32_t)t->width, (uint32_t)t->height, layers }, .format = fmt, .mipLevelCount = levels, .sampleCount = 1 };
     x->t = wgpuDeviceCreateTexture(w->dev, &d);
@@ -1824,10 +1863,13 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
   WGPUTexelCopyBufferLayout lay = { .offset = 0, .bytesPerRow = (uint32_t)row, .rowsPerImage = (uint32_t)t->height };
   WGPUExtent3D ext = { (uint32_t)t->width, (uint32_t)t->height, layers };   /* (a cube's six faces follow one another) */
   wgpuQueueWriteTexture(w->q, &dst, src, row * (size_t)t->height * layers, &lay, &ext);
-  free(rows);
+  /* (a cube's mip chain is made from the rows just written, so they are freed after it) */
   if (levels > 1 && t->is_cube) cube_mips_cpu(w, x->t, src, t->width, t->height, levels, srgb);
   else if (levels > 1) generate_mipmaps_layers(w, x->t, fmt, levels, layers, t->depth > 0);
+  free(rows);
   x->version = t->version;
+  /* texture.onUpdate: the queue took its copy of the texels at the write, so pixels may go now */
+  if (t->on_update) t->on_update(t);
   return x->v;
 }
 /* ── render targets ─────────────────────────────────────────────────── */

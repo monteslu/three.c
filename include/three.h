@@ -199,6 +199,18 @@ typedef struct t3_texture {
    * the third coordinate's (T3_CLAMP_TO_EDGE) */
   bool is_3d;
   t3_wrapping wrap_r;
+  /* texture.onUpdate: called with the texture right after a renderer (GL or
+   * WebGPU) uploaded its pixels, mip chain included; NULL for none. It may
+   * drop pixels the GPU now holds (free them and set pixels NULL, as
+   * three.js apps close an ImageBitmap there): the uploaded texture is drawn
+   * as it is until new pixels and a version bump come, and wrap, filter and
+   * anisotropy changes still apply. So does a colour space change of an
+   * RGBA8 2D texture (sRGB or none), done on the GPU: the texels go to the
+   * other format as they are and the mip chain is made again (with pixels
+   * kept, a colour space change waits for a version bump, as in three.js).
+   * A texture whose pixels are kept, a DataTexture an app writes into, must
+   * not drop them. t3_renderer_init_texture uploads at once. */
+  void (*on_update)(struct t3_texture *texture);
 } t3_texture;
 
 /* Takes a copy of w*h RGBA8 pixels. three.js Texture defaults: flipY,
@@ -1341,6 +1353,11 @@ void t3_renderer_render_prepass(t3_renderer *r, t3_scene *scene, t3_camera *came
 /* renderer.compile( scene, camera ): builds the programs the scene's
  * materials need, without drawing */
 void t3_renderer_compile(t3_renderer *r, t3_scene *scene, t3_camera *camera);
+/* renderer.initTexture( texture ): uploads the texture's pixels now (a new
+ * version's), mip chain included, rather than at the first draw that samples
+ * it, and runs its on_update. GLES: on texture unit 0, with the renderer's GL
+ * context current. Nothing for a texture without pixels. */
+void t3_renderer_init_texture(t3_renderer *r, t3_texture *t);
 /* getters for what the setters above set (renderer.getClearColor,
  * .autoClear, .toneMapping, .toneMappingExposure, .outputColorSpace) */
 t3_color t3_renderer_get_clear_color(const t3_renderer *r, float *alpha);
