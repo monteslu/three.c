@@ -1260,17 +1260,37 @@ static struct rarena *arena_by_gen(t3_wgpu *w, uint32_t gen) {
   for (int i = 0; gen && i < w->n_arenas; i++) if (w->arenas[i].gen == gen) return &w->arenas[i];
   return NULL;
 }
-/* room for n units (rounded so the room is whole 4-byte words): its first unit */
+/* room for n units (rounded so the room is whole 4-byte words): its first unit. A full arena moves to a buffer twice
+ * the size, its contents copied there on the GPU (submitted at once, so before any draw that reads the new buffer),
+ * and what is in it keeps its place: nothing is made again from its source (which may hold values written since
+ * without a version bump). Only an arena mostly of abandoned room (four times its live data, past a million units)
+ * starts over, everything in it made again on its next draw. */
 static uint32_t arena_take(t3_wgpu *w, struct rarena *A, uint32_t n) {
   while (((size_t)n * A->unit) & 3) n++;
   if (!A->vb || A->top + n > A->cap) {
+    WGPUBufferUsage use = (A->index ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) | WGPUBufferUsage_CopySrc;
+    bool restart = !A->vb || (A->top > 4 * (A->live + n) && A->cap >= (1u << 20));
+    uint32_t keep = restart ? 0 : A->top;
     uint32_t cap = 4096;
-    while (cap < 2 * (A->live + n)) cap *= 2;
+    while (cap < 2 * ((restart ? A->live : A->top) + n)) cap *= 2;
     if (!A->vb) { A->vb = calloc(1, sizeof *A->vb); T3_CHECK_ALLOC(A->vb); }
-    /* (the old buffer goes when the draws recorded with it are submitted) */
+    WGPUBuffer old = A->vb->current ? A->vb->current->b : NULL;
+    if (old && keep) wgpuBufferAddRef(old);   /* (vb_select may release it: it is copied from first) */
     size_t bytes = (size_t)cap * A->unit;
-    vb_select(w, A->vb, bytes, bytes, A->index ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex);
-    A->cap = (uint32_t)(A->vb->current->size / A->unit); A->top = 0; A->live = 0; A->gen = ++arena_gens;
+    vb_select(w, A->vb, bytes, bytes, use);
+    if (old && keep) {
+      WGPUCommandEncoderDescriptor ed = { 0 };
+      WGPUCommandEncoder enc = wgpuDeviceCreateCommandEncoder(w->dev, &ed);
+      wgpuCommandEncoderCopyBufferToBuffer(enc, old, 0, A->vb->current->b, 0, (uint64_t)keep * A->unit);
+      WGPUCommandBufferDescriptor cd = { 0 };
+      WGPUCommandBuffer cb = wgpuCommandEncoderFinish(enc, &cd);
+      wgpuQueueSubmit(w->q, 1, &cb);
+      wgpuCommandBufferRelease(cb);
+      wgpuCommandEncoderRelease(enc);
+      wgpuBufferRelease(old);
+    }
+    A->cap = (uint32_t)(A->vb->current->size / A->unit);
+    if (restart) { A->top = 0; A->live = 0; A->gen = ++arena_gens; }
   }
   A->top += n; A->live += n;
   return A->top - n;

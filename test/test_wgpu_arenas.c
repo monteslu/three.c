@@ -7,8 +7,9 @@
  *     --write run) byte for byte, in fewer pass sets;
  *   - one sphere's index rewritten (half its triangles dropped, version bumped): the same;
  *   - that index rewritten six times (still in the arena), then a dozen (it moves to a buffer of its own): the same;
- *   - a sphere of 16641 vertices added (more than the vertex arena holds: it is replaced, everything made again): the
- *     same.
+ *   - one sphere's normals written without a version bump, then a sphere of 263169 vertices added (more than the vertex
+ *     arena holds: it grows, its contents copied on the GPU, so the unbumped normals stay unseen as in their own
+ *     buffer): the same.
  * No WebGPU error.
  *   ./test_wgpu_arenas --write <file>     (with T3_TEST_WGPU_ARENAS_OFF=1)
  *   ./test_wgpu_arenas --compare <file>
@@ -142,8 +143,13 @@ int main(int argc, char **argv) {
     t3_renderer_shadow_needs_update(r);
     draw(r, px[t < 6 ? 2 : 3]);
   }
-  /* a sphere of 16641 vertices added (the vertex arena replaced) */
-  t3_geometry *bigg = t3_sphere_geometry_new(0.6f, 128, 128);
+  /* a sphere's normals written without a version bump (its buffer keeps the old ones), then a sphere of 263169
+   * vertices added: the vertex arena grows, its contents copied, so the unbumped normals stay unseen */
+  {
+    t3_attribute *nrm = geos[5]->attributes[T3_ATTR_NORMAL];
+    for (int k = 0; k < nrm->count * 3; k++) ((float *)nrm->array)[k] = k % 3 == 1 ? 1.0f : 0.0f;
+  }
+  t3_geometry *bigg = t3_sphere_geometry_new(0.6f, 512, 512);
   t3_mesh *big = t3_mesh_new(bigg, mats[1]);
   t3_object_set_position(big, 0, 2.5f, 2.5f);
   t3_object_add(&scene->base, big);
@@ -159,7 +165,7 @@ int main(int argc, char **argv) {
     unsigned want = 0;
     if (!f || fread(&want, sizeof want, 1, f) != 1 || fread(ref, sizeof ref, 1, f) != 1) { fprintf(stderr, "cannot read %s\n", argv[2]); return 1; }
     fclose(f);
-    static const char *step[5] = { "drawn", "an index rewritten", "an index rewritten six times", "an index rewritten a dozen times", "the vertex arena replaced" };
+    static const char *step[5] = { "drawn", "an index rewritten", "an index rewritten six times", "an index rewritten a dozen times", "the vertex arena grown" };
     printf("arenas: %u pass sets in a frame (own buffers: %u)\n", made, want);
     if (!(made < want)) { printf("FAIL  no fewer pass sets than with own buffers\n"); fails++; }
     for (int k = 0; k < 5; k++) {
