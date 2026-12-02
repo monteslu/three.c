@@ -7,7 +7,8 @@
  *  - a depth pass (t3_renderer_render_depth) draws the visible casters in its
  *    camera's frustum (batched over the culling arrays): not one whose parent
  *    is hidden, not one outside, one moved into view the next pass;
- *  - the same for meshes deep in a list of 600 instanced meshes (tested in chunks);
+ *  - the same for meshes deep in a list of 600 instanced meshes (tested in chunks), and for one moved while hidden
+ *    (its sphere is checked once it is shown);
  *  - a depth pass updates the skeleton of every skinned mesh in the scene.
  * The control (T3_TEST_CONTROL=1) expects the culled mesh to stay culled after
  * its instance moved back into view and must fail. GLES (EGL surfaceless). */
@@ -129,6 +130,20 @@ int main(void) {
   check(draws(r, s, cam) == 2, "the one in the second chunk moved out again: culled");
   many[599]->count = 1;
   check(draws(r, s, cam) == 1, "the last one's count dropped back: culled");
+  /* one moved into view while hidden (its sphere is not checked while hidden), then shown: drawn; moved out while
+   * hidden, then shown: culled */
+  many[100]->mesh.base.visible = false;
+  check(draws(r, s, cam) == 1, "a hidden one: not drawn");
+  place(many[100], 0, 1, 1, 0); many[100]->instance_matrix->version++;
+  check(draws(r, s, cam) == 1, "moved into view while hidden: still not drawn");
+  many[100]->mesh.base.visible = true;
+  check(draws(r, s, cam) == 2, "shown again after moving into view while hidden: drawn");
+  many[100]->mesh.base.visible = false;
+  draws(r, s, cam);
+  place(many[100], 0, 800, 0, 0); many[100]->instance_matrix->version++;
+  draws(r, s, cam);
+  many[100]->mesh.base.visible = true;
+  check(draws(r, s, cam) == 1, "shown again after moving out of view while hidden: culled");
   t3_object_remove(&s->base, grove);
   for (int i = 0; i < 600; i++) t3_release(many[i]);
   t3_release(grove);

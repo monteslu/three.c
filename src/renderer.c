@@ -2131,10 +2131,10 @@ static void flat_add(scene_flat *f, t3_object *o) {
  * t3_instanced_mesh_set_bounding_sphere makes it stale), keeps its sphere (a world change was handled before this, a
  * bounds change refreshed every sphere, and an entry whose geometry was swapped is tested the scalar way) */
 static void flat_instances(scene_flat *f) {
-  /* first every entry's test alone, with no branch on what it finds: each reads three places of its mesh (the mesh's
-   * walk fields, its instance fields, its instance attribute) that are rarely in cache, and a loop that branches on
-   * each answer before reading the next entry waits for those reads one entry at a time; this one lets the reads of
-   * many entries overlap. Then the few changed ones. */
+  /* first every shown entry's test alone, with no branch on what it finds: each reads three places of its mesh (the
+   * mesh's walk fields, its instance fields, its instance attribute) that are rarely in cache, and a loop that
+   * branches on each answer before reading the next entry waits for those reads one entry at a time; this one lets
+   * the reads of many entries overlap. Then the few changed ones. */
   enum { CHUNK = 256 };
   uint8_t chg[CHUNK];
   for (int q0 = 0; q0 < f->ninst; q0 += CHUNK) {
@@ -2143,6 +2143,9 @@ static void flat_instances(scene_flat *f) {
     for (int j = 0; j < n; j++) {
       int q = q0 + j;
       const t3_instanced_mesh *im = (const t3_instanced_mesh *)f->obj[f->inst[q]];
+      /* a hidden mesh is neither drawn nor cast, and no pass reads its sphere: checked once it is shown again (the
+       * walk reads visible live, before any test) */
+      if (!im->mesh.base.visible) { chg[j] = 0; continue; }
       const t3_attribute *a = f->iattr[q];
       uint32_t ver = a ? a->version : ~f->iver[q];   /* (no attribute: changed, as the scalar test said) */
       unsigned c = (unsigned)(im->instance_matrix != a) | (unsigned)(ver != f->iver[q]) | (unsigned)(im->count != f->icount[q]) |
