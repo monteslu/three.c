@@ -195,9 +195,10 @@ else
   echo "FAIL  test_shapes (three.js r187 not fetched into build/three-r187)"; fail=1
 fi
 # TSL cameraPosition in an extension program (r187's render-group uniform): the capture finds it in any state; the
-# control expects another camera position and must fail
+# control expects another camera position and must fail. Basic, Lambert and Lambert with a light map (a lit program
+# that carries baked light, which a surface reading the camera's place sits on)
 mkdir -p build/test/campostab
-printf 'basic+xcampos\n' > build/test/campostab/states.txt
+printf 'basic+xcampos\nlambert+xcampos\nlambert+lmap+xcampos\n' > build/test/campostab/states.txt
 if node tools/gen-project-table.mjs --name campostab --out build/test/campostab --states build/test/campostab/states.txt \
      --cache build/test/campostab/cache --extend test/extensions/campos.mjs >/dev/null 2>&1; then
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_camera_position.c build/test/campostab/campostab_gl.c \

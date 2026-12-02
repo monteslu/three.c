@@ -1,7 +1,8 @@
 /* TSL cameraPosition (r187's render-group uniform: the camera's world position) in an extension program, on GLES and
- * WebGPU. test/extensions/campos.mjs (table campostab: basic+xcampos) colours a plane filling the view by
- * cameraPosition * 0.1; the camera sits at (5, 2, 8) looking at the plane, so the picture is rgb (0.5, 0.2, 0.8) in
- * linear, (188, 124, 231) once encoded to sRGB. Before 0.187.27 the capture stopped ("render.cameraPosition ... have no
+ * WebGPU. test/extensions/campos.mjs (table campostab: basic+xcampos, lambert+xcampos, lambert+lmap+xcampos) colours
+ * a plane filling the view by cameraPosition * 0.1 (Basic's colour; Lambert's emissive, in a scene with no light,
+ * plain and with a black light map); the camera sits at (5, 2, 8) looking at the plane, so the picture is rgb (0.5,
+ * 0.2, 0.8) in linear, (188, 124, 231) once encoded to sRGB, on all three. Before 0.187.27 the capture stopped ("render.cameraPosition ... have no
  * property") unless the state had transmission. The control (T3_TEST_CONTROL=1) expects the camera at (8, 2, 5) and
  * must fail.
  * GLES:   cc ... test/test_camera_position.c build/test/campostab/campostab_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm
@@ -93,27 +94,37 @@ int main(void) {
   if (st == 77) { puts("test_camera_position (" BACKEND "): no WebGPU adapter, skipped"); return 77; }
   if (st) return st;
   bool control = getenv("T3_TEST_CONTROL") != NULL;
-  t3_renderer *r = renderer();
-  t3_renderer_set_extension(r, "campos", fill, NULL);
-  t3_renderer_set_clear_color(r, 0x000000, 1);
-  t3_camera *cam = t3_perspective_camera_new(30, 1, 0.1f, 100);
-  t3_object_set_position(cam, 5, 2, 8);
-  t3_object_look_at(cam, 5, 2, 0);
-  t3_scene *scene = t3_scene_new();
-  t3_material *m = t3_mesh_basic_material_new(0xffffff);
-  if (!t3_material_set_extension(m, "campos")) return fprintf(stderr, "no extension campos\n"), 2;
-  t3_mesh *p = t3_mesh_new(t3_plane_geometry_new(40, 40, 1, 1), m);
-  t3_object_set_position(p, 5, 2, 0);
-  t3_object_add(&scene->base, p);
-  static uint8_t px[W * H * 4];
-  t3_renderer_render(r, scene, cam);
-  read_frame(r, px);
-  if (t3_renderer_info(r)->skipped) fprintf(stderr, "renderer skipped: %s\n", t3_renderer_last_error(r) ? t3_renderer_last_error(r) : "");
-  const uint8_t *c = &px[(H / 2 * W + W / 2) * 4];
-  /* linear (0.5, 0.2, 0.8) as sRGB bytes; the control: (0.8, 0.2, 0.5) */
-  int want[3] = { 188, 124, 231 };
-  if (control) { want[0] = 231; want[2] = 188; }
-  bool ok = abs(c[0] - want[0]) < 6 && abs(c[1] - want[1]) < 6 && abs(c[2] - want[2]) < 6;
-  printf("%s test_camera_position (" BACKEND "): centre %d %d %d, want %d %d %d\n", ok ? "ok  " : "FAIL", c[0], c[1], c[2], want[0], want[1], want[2]);
-  return ok ? 0 : 1;
+  bool all_ok = true;
+  /* Basic (the colour), Lambert and Lambert with a light map (the emissive: a lit program, unlit here) */
+  static const char *kinds[3] = { "basic", "lambert", "lambert+lmap" };
+  static const uint8_t black[4] = { 0, 0, 0, 255 };
+  for (int k = 0; k < 3; k++) {
+    t3_renderer *r = renderer();
+    t3_renderer_set_extension(r, "campos", fill, NULL);
+    t3_renderer_set_clear_color(r, 0x000000, 1);
+    t3_camera *cam = t3_perspective_camera_new(30, 1, 0.1f, 100);
+    t3_object_set_position(cam, 5, 2, 8);
+    t3_object_look_at(cam, 5, 2, 0);
+    t3_scene *scene = t3_scene_new();
+    t3_material *m = k == 0 ? t3_mesh_basic_material_new(0xffffff) : t3_mesh_lambert_material_new(0xffffff);
+    if (k > 0) m->emissive = (t3_color){ 1, 1, 1 };
+    if (k == 2) m->light_map = t3_data_texture_new(1, 1, black);
+    if (!t3_material_set_extension(m, "campos")) return fprintf(stderr, "no extension campos\n"), 2;
+    t3_mesh *p = t3_mesh_new(t3_plane_geometry_new(40, 40, 1, 1), m);
+    t3_object_set_position(p, 5, 2, 0);
+    t3_object_add(&scene->base, p);
+    static uint8_t px[W * H * 4];
+    t3_renderer_render(r, scene, cam);
+    read_frame(r, px);
+    if (t3_renderer_info(r)->skipped) fprintf(stderr, "renderer skipped: %s\n", t3_renderer_last_error(r) ? t3_renderer_last_error(r) : "");
+    const uint8_t *c = &px[(H / 2 * W + W / 2) * 4];
+    /* linear (0.5, 0.2, 0.8) as sRGB bytes; the control: (0.8, 0.2, 0.5) */
+    int want[3] = { 188, 124, 231 };
+    if (control) { want[0] = 231; want[2] = 188; }
+    bool ok = abs(c[0] - want[0]) < 6 && abs(c[1] - want[1]) < 6 && abs(c[2] - want[2]) < 6;
+    printf("%s test_camera_position (" BACKEND ", %s): centre %d %d %d, want %d %d %d\n", ok ? "ok  " : "FAIL", kinds[k], c[0], c[1], c[2],
+           want[0], want[1], want[2]);
+    all_ok &= ok;
+  }
+  return all_ok ? 0 : 1;
 }
