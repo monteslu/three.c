@@ -191,8 +191,14 @@ typedef struct t3_texture {
   bool gpu_made;
   void *_wgpu;              /* renderer-private: the WebGPU texture */
   /* DataArrayTexture: image.depth, its layer count (pixels hold the layers
-   * one after another); 0 for any other texture */
+   * one after another); a Data3DTexture (is_3d): its depth in texels (pixels
+   * hold the slices one after another); 0 for any other texture */
   int depth;
+  /* Data3DTexture (isData3DTexture): a volume of width x height x depth
+   * texels, sampled with r187's texture3D(tex, uvw); wrap_r is its wrapR,
+   * the third coordinate's (T3_CLAMP_TO_EDGE) */
+  bool is_3d;
+  t3_wrapping wrap_r;
 } t3_texture;
 
 /* Takes a copy of w*h RGBA8 pixels. three.js Texture defaults: flipY,
@@ -215,6 +221,21 @@ t3_texture *t3_data_texture_new_format(int w, int h, const void *data, t3_textur
  * three.js's default); sampled per layer by r187's texture(...).depth(layer).
  * Nearest filtered, no mipmaps, no flipY, as three.js makes it. */
 t3_texture *t3_data_array_texture_new(int w, int h, int depth, const void *data, t3_texture_format format, t3_texture_type type);
+/* Data3DTexture(data, w, h, depth): a volume of depth slices of w*h texels,
+ * one after another (slice 0 first, each row 0 first), in a format and type
+ * (T3_RGBA_FORMAT with T3_UNSIGNED_BYTE_TYPE, T3_HALF_FLOAT_TYPE or
+ * T3_FLOAT_TYPE; an integer format as for t3_data_texture_new_format);
+ * sampled by r187's texture3D(tex, uvw), uvw from 0 to 1 across the volume
+ * (u along w, v along h, w along depth). Nearest filtered, clamped on all
+ * three axes (wrap_s, wrap_t, wrap_r), no mipmaps, no flipY, as three.js
+ * makes it: set the filters to T3_LINEAR for a smooth volume. Write pixels
+ * and bump version to change it. GLES TEXTURE_3D / WebGPU dimension 3d. A
+ * T3_FLOAT_TYPE texture (any kind) filters linearly only where the device
+ * can filter 32-bit floats: on WebGPU a device with float32-filterable, else
+ * three.c reads it nearest (r187's unfilterable-float binding); on GLES the
+ * driver's OES_texture_float_linear. Use T3_HALF_FLOAT_TYPE for a smooth
+ * float volume everywhere. */
+t3_texture *t3_data3d_texture_new(int w, int h, int depth, const void *data, t3_texture_format format, t3_texture_type type);
 /* the bytes of one texel of a texture's format and type */
 size_t t3_texture_texel_bytes(t3_texture_format format, t3_texture_type type);
 /* DepthTexture(w, h, type): format DepthFormat (DepthStencilFormat for

@@ -111,7 +111,7 @@ typedef struct {
   /* the level-0 storage bind_texture last specified (0: none): a new version of
    * the same size and format is uploaded into it (texSubImage2D, as r187
    * WebGLTextures re-uploads into texStorage2D), not specified again */
-  int up_w, up_h;
+  int up_w, up_h, up_d;   /* (up_d: a Data3DTexture's depth) */
   GLenum up_ifmt, up_fmt, up_type;
 } texture_gl;
 static uint32_t sampler_key(const t3_texture *t);
@@ -1438,7 +1438,39 @@ static void bind_array_texture(t3_texture *t, int unit) {
   }
 }
 
+/* a Data3DTexture (uploadTexture's isData3DTexture branch): its slices with
+ * one glTexImage3D on the unit's 3D target, wrapR on the third axis. (Not
+ * cached either, as the array binding.) */
+static void bind_3d_texture(t3_texture *t, int unit) {
+  texture_gl *tg = texture_gl_of(t);
+  bool upload = tg->version != t->version && t->pixels;
+  tu_activate(unit);
+  glBindTexture(0x806F /* GL_TEXTURE_3D */, tg->tex);
+  if (upload) {
+    int align = t->unpack_alignment ? t->unpack_alignment : 4;
+    glPixelStorei(GL_UNPACK_ALIGNMENT, align);
+    GLenum ifmt = gl_internal_format(t), fmt = gl_format(t), type = gl_type(t->type);
+    if (tg->up_w == t->width && tg->up_h == t->height && tg->up_d == t->depth && tg->up_ifmt == ifmt && tg->up_fmt == fmt && tg->up_type == type)
+      glTexSubImage3D(0x806F, 0, 0, 0, 0, t->width, t->height, t->depth, fmt, type, t->pixels);
+    else {
+      glTexImage3D(0x806F, 0, ifmt, t->width, t->height, t->depth, 0, fmt, type, t->pixels);
+      tg->up_w = t->width, tg->up_h = t->height, tg->up_d = t->depth, tg->up_ifmt = ifmt, tg->up_fmt = fmt, tg->up_type = type;
+    }
+    if (align != 4) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+    tg->sampler = 0;
+  }
+  uint32_t key = sampler_key(t) ^ (uint32_t)(t->wrap_r - 1000) << 30;
+  if (tg->sampler != key) {   /* (at the upload, and when wrap or filters change after it) */
+    texture_params(0x806F, t);
+    glTexParameteri(0x806F, 0x8072 /* GL_TEXTURE_WRAP_R */, gl_wrap(t->wrap_r ? t->wrap_r : T3_CLAMP_TO_EDGE));
+    tg->sampler = key;
+  }
+  if (upload && needs_mipmaps(t)) glGenerateMipmap(0x806F);
+  tg->version = t->version;
+}
+
 static void bind_texture(t3_texture *t, int unit) {
+  if (t->is_3d) { bind_3d_texture(t, unit); return; }
   if (t->depth > 0) { bind_array_texture(t, unit); return; }
   texture_gl *tg = texture_gl_of(t);
   /* a render target's (or depth) texture has no texels to upload: the GPU

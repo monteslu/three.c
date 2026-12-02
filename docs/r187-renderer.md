@@ -301,7 +301,14 @@ that fills it:
   texture, which the integer data cannot bind to. Pack 16-bit values into a
   32-bit texture instead. `tools/extensions/layers.mjs` and the
   `e3-extension-textures` scene check both.
-- 32-bit float textures (`T3_FLOAT_TYPE`: data textures, data array
+- 3D textures: `t3_data3d_texture_new` (Data3DTexture: a volume of width x
+  height x depth texels, `wrap_r` its wrapR) in RGBA with 8-bit, half or
+  32-bit float texels (or an integer format), sampled by an extension with
+  TSL `texture3D(tex, uvw)`. GLES TEXTURE_3D, WebGPU dimension 3d; pixels
+  rewritten and `version` bumped upload again. An extension texture whose
+  dimension is not the program's (a 2D texture where it samples texture3D,
+  or a volume where it samples a 2D texture) skips the draw with a note.
+- 32-bit float textures (`T3_FLOAT_TYPE`: data textures, data array and 3D
   textures, render targets read as maps) on WebGPU, as r187's
   WebGPUBindingUtils binds them: on a device with `float32-filterable` a
   program's filterable slot takes them as they are; on one without, the slot

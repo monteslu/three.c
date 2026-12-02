@@ -1746,7 +1746,7 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   out->n = R->n;
   return true;
 }
-struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers;
+struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers; bool is3d;
              bool borrowed_t, borrowed_v; /* t3_texture_adopt_wgpu: the embedder's texture / view, not released here */ };
 /* GPUTextureFormat of an integer format and type (WebGPUTextureUtils.getFormat), 0 for none */
 static WGPUTextureFormat integer_format(const t3_texture *t) {
@@ -1779,31 +1779,34 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
    * integer texture has none: it cannot be filtered or rendered to here) */
   uint32_t levels = 1;
   if (t->generate_mipmaps && !integer) for (int m = t->width > t->height ? t->width : t->height; m > 1; m >>= 1) levels++;
-  /* a DataArrayTexture's layers, a cube's six faces */
+  /* a DataArrayTexture's layers, a Data3DTexture's slices, a cube's six faces */
+  bool is3d = t->is_3d && !t->is_cube;
   uint32_t layers = t->is_cube ? 6 : t->depth > 0 ? (uint32_t)t->depth : 1;
   /* a cube's mip chain is made on the CPU (a 2 x 2 box, in linear for sRGB):
    * compatibility mode samples a cube only as a whole cube, so the GPU pass
    * that reads one face per level cannot run there; 8-bit cubes only */
   if (t->is_cube && (flt || half)) levels = 1;
   /* a 32-bit float texture the device cannot filter is read nearest (t3_wgpu_format_unfilterable): no mipmaps (the
-   * generator's linear pass could not read it) */
-  if (t3_wgpu_format_unfilterable(w, fmt)) levels = 1;
-  if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers) {
+   * generator's linear pass could not read it); a volume has none (three.js makes a Data3DTexture without) */
+  if (t3_wgpu_format_unfilterable(w, fmt) || is3d) levels = 1;
+  if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers || x->is3d != is3d) {
     if (!x) { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); t->_wgpu = x; }
     else { wgpuTextureViewRelease(x->v); wgpuTextureRelease(x->t); view_epoch++; }
     /* (compatibility mode: a texture is bound with one view dimension, named at creation) */
     WGPUTextureBindingViewDimension bvd = { .chain = { .sType = WGPUSType_TextureBindingViewDimension },
-                                            .textureBindingViewDimension = t->is_cube ? WGPUTextureViewDimension_Cube : WGPUTextureViewDimension_2DArray };
+                                            .textureBindingViewDimension = t->is_cube ? WGPUTextureViewDimension_Cube
+                                                                         : is3d ? WGPUTextureViewDimension_3D : WGPUTextureViewDimension_2DArray };
     WGPUTextureDescriptor d = { .nextInChain = t->is_cube || t->depth > 0 ? &bvd.chain : NULL,
       .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst | (levels > 1 && !t->is_cube ? WGPUTextureUsage_RenderAttachment : 0),
-      .dimension = WGPUTextureDimension_2D,
+      .dimension = is3d ? WGPUTextureDimension_3D : WGPUTextureDimension_2D,
       .size = { (uint32_t)t->width, (uint32_t)t->height, layers }, .format = fmt, .mipLevelCount = levels, .sampleCount = 1 };
     x->t = wgpuDeviceCreateTexture(w->dev, &d);
     WGPUTextureViewDescriptor vd = { .format = fmt, .dimension = t->is_cube ? WGPUTextureViewDimension_Cube
+                                                              : is3d ? WGPUTextureViewDimension_3D
                                                               : t->depth > 0 ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D,
-                                     .mipLevelCount = levels, .arrayLayerCount = layers, .aspect = WGPUTextureAspect_All };
+                                     .mipLevelCount = levels, .arrayLayerCount = is3d ? 1 : layers, .aspect = WGPUTextureAspect_All };
     x->v = wgpuTextureCreateView(x->t, &vd);
-    x->w = t->width; x->h = t->height; x->fmt = fmt; x->levels = levels; x->layers = layers;
+    x->w = t->width; x->h = t->height; x->fmt = fmt; x->levels = levels; x->layers = layers; x->is3d = is3d;
   }
   size_t texel = t3_texture_texel_bytes(t->format, t->type), row = (size_t)t->width * texel;
   /* t3 rows run top to bottom; r187 uploads a flipY texture flipped (GL
@@ -2146,6 +2149,7 @@ WGPUSampler t3_wgpu_sampler(t3_wgpu *w, const t3_texture *t, bool cmp) { return 
 WGPUSampler t3_wgpu_sampler_nearest(t3_wgpu *w, const t3_texture *t) { return sampler_of(w, t, false, true); }
 static WGPUSampler sampler_of(t3_wgpu *w, const t3_texture *t, bool cmp, bool nearest) {
   int ws = t ? t->wrap_s : T3_CLAMP_TO_EDGE, wt = t ? t->wrap_t : T3_CLAMP_TO_EDGE;
+  int wr = t && t->wrap_r ? t->wrap_r : T3_CLAMP_TO_EDGE;   /* (a Data3DTexture's wrapR: addressModeW) */
   int mag = t ? t->mag_filter : T3_LINEAR, min = t ? t->min_filter : T3_LINEAR;
   if (nearest) { mag = T3_NEAREST; min = T3_NEAREST; }
   static const WGPUAddressMode am[3] = { WGPUAddressMode_Repeat, WGPUAddressMode_ClampToEdge, WGPUAddressMode_MirrorRepeat };
@@ -2157,9 +2161,9 @@ static WGPUSampler sampler_of(t3_wgpu *w, const t3_texture *t, bool cmp, bool ne
   uint32_t aniso = 1;
   if (t && !cmp && mag_lin && min_lin && mip_lin && t->anisotropy > 1) aniso = t->anisotropy >= 16 ? 16 : (uint32_t)t->anisotropy;
   uint32_t key = (uint32_t)(ws - 1000) | (uint32_t)(wt - 1000) << 2 | (uint32_t)(mag - 1003) << 4 | (uint32_t)(min - 1003) << 7 | (uint32_t)cmp << 10
-               | (aniso - 1) << 11;
+               | (aniso - 1) << 11 | (uint32_t)(wr - 1000) << 15;
   for (int i = 0; i < w->n_samplers; i++) if (w->samplers[i].key == key) return w->samplers[i].s;
-  WGPUSamplerDescriptor d = { .addressModeU = am[(ws - 1000) % 3], .addressModeV = am[(wt - 1000) % 3], .addressModeW = WGPUAddressMode_ClampToEdge,
+  WGPUSamplerDescriptor d = { .addressModeU = am[(ws - 1000) % 3], .addressModeV = am[(wt - 1000) % 3], .addressModeW = am[(wr - 1000) % 3],
     .magFilter = mag_lin ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest, .minFilter = min_lin ? WGPUFilterMode_Linear : WGPUFilterMode_Nearest,
     .mipmapFilter = mip_lin ? WGPUMipmapFilterMode_Linear : WGPUMipmapFilterMode_Nearest, .lodMinClamp = 0, .lodMaxClamp = 32,
     .compare = cmp ? WGPUCompareFunction_LessEqual : WGPUCompareFunction_Undefined, .maxAnisotropy = (uint16_t)aniso };
