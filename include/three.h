@@ -1473,6 +1473,15 @@ bool t3_extension_set_uniform(t3_extension_ctx *c, const char *name, const float
  * linear unless the texture is nearest filtered; on GLES the GL texture's own
  * compare mode applies); false when the program has no such texture */
 bool t3_extension_set_texture(t3_extension_ctx *c, const char *name, t3_texture *t);
+/* The same by a slot resolved once: t3_extension_slot(name) gives a number for the name (above 0, the same for every
+ * call with that name, for every renderer and program; 0 when name is NULL, empty or longer than 63 characters), and
+ * the _slot calls set what the name would, with no name lookup on the draw (a program finds its entries for a slot
+ * the first time it is asked, and keeps them). A hook that sets dozens of values a draw resolves its names at setup.
+ * Their answers, and the miss hook's calls, are the name calls'. */
+int t3_extension_slot(const char *name);
+bool t3_extension_set_uniform_slot(t3_extension_ctx *c, int slot, const float *v, int n);
+bool t3_extension_set_texture_slot(t3_extension_ctx *c, int slot, t3_texture *t);
+#define T3_EXTENSION_SLOTS 1
 /* Called when a hook sets a uniform or texture the draw's program does not have (t3_extension_set_uniform or
  * t3_extension_set_texture about to return false for want of the name): state is the program's state, name the
  * uniform's or texture's name, texture which of the two. A program table generated before an extension gained a

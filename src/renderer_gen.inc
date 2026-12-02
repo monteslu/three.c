@@ -926,6 +926,105 @@ bool t3_extension_set_texture(t3_extension_ctx *c, const char *name, t3_texture 
   if (c->r->ext_miss_hook) c->r->ext_miss_hook(c->r->ext_miss_user, gl->src->state, name, true);
   return false;
 }
+/* the slots' names (t3_extension_slot): slot k is ext_slot_names[k - 1], found by name through an open-addressed
+ * table of slot numbers */
+static char (*ext_slot_names)[64];
+static int ext_slot_n, ext_slot_cap;
+static int *ext_slot_table;
+static unsigned ext_slot_bits;
+static unsigned ext_name_hash(const char *s) {
+  uint32_t h = 2166136261u;
+  while (*s) h = (h ^ (uint8_t)*s++) * 16777619u;
+  return h;
+}
+int t3_extension_slot(const char *name) {
+  if (!name || !name[0] || strlen(name) > 63) return 0;
+  unsigned h = ext_name_hash(name);
+  if (ext_slot_table) {
+    unsigned mask = (1u << ext_slot_bits) - 1;
+    for (unsigned i = h & mask; ext_slot_table[i]; i = (i + 1) & mask)
+      if (!strcmp(ext_slot_names[ext_slot_table[i] - 1], name)) return ext_slot_table[i];
+  }
+  if (ext_slot_n == ext_slot_cap) {
+    int cap = ext_slot_cap ? ext_slot_cap * 2 : 64;
+    char (*grown)[64] = realloc(ext_slot_names, (size_t)cap * sizeof *grown);
+    if (!grown) return 0;
+    ext_slot_names = grown, ext_slot_cap = cap;
+  }
+  if (!ext_slot_table || (unsigned)(ext_slot_n + 1) * 2 > (1u << ext_slot_bits)) {
+    unsigned bits = ext_slot_bits ? ext_slot_bits + 1 : 8, mask = (1u << bits) - 1;
+    int *t = calloc((size_t)1 << bits, sizeof *t);
+    if (!t) return 0;
+    for (int k = 1; k <= ext_slot_n; k++) {
+      unsigned i = ext_name_hash(ext_slot_names[k - 1]) & mask;
+      while (t[i]) i = (i + 1) & mask;
+      t[i] = k;
+    }
+    free(ext_slot_table);
+    ext_slot_table = t, ext_slot_bits = bits;
+  }
+  strcpy(ext_slot_names[ext_slot_n++], name);
+  unsigned mask = (1u << ext_slot_bits) - 1, i = h & mask;
+  while (ext_slot_table[i]) i = (i + 1) & mask;
+  ext_slot_table[i] = ext_slot_n;
+  return ext_slot_n;
+}
+/* the program's entries for a slot, found on its first use (NULL: not a slot, or out of memory) */
+static const struct t3_ext_slot_ent *ext_slot_ent(t3_gen_gl *gl, int slot) {
+  if (slot <= 0 || slot > ext_slot_n) return NULL;
+  if (slot >= gl->ext_sl_cap) {
+    int cap = gl->ext_sl_cap ? gl->ext_sl_cap : 64;
+    while (cap <= slot) cap *= 2;
+    struct t3_ext_slot_ent *grown = realloc(gl->ext_sl, (size_t)cap * sizeof *grown);
+    if (!grown) return NULL;
+    memset(grown + gl->ext_sl_cap, 0, (size_t)(cap - gl->ext_sl_cap) * sizeof *grown);
+    gl->ext_sl = grown, gl->ext_sl_cap = cap;
+  }
+  struct t3_ext_slot_ent *e = &gl->ext_sl[slot];
+  if (!e->done) {
+    const char *name = ext_slot_names[slot - 1];
+    int found = 0, first = -1;
+    for (int i = 0; i < gl->n_ext; i++)
+      if (ext_entry_is(gl, i, name) && ext_entry_live(gl, i) && !found++) first = i;
+    e->idx = (int8_t)first;
+    e->n = (int8_t)(found > 1 ? 2 : found);
+    e->tex = -1;
+    for (int i = 0; i < gl->n_ext_tex; i++)
+      if (!strcmp(gl->ext_tex[i].name, name)) { e->tex = (int8_t)i; break; }
+    e->done = true;
+  }
+  return e;
+}
+bool t3_extension_set_uniform_slot(t3_extension_ctx *c, int slot, const float *v, int n) {
+  t3_gen_gl *gl = c->gl;
+  const struct t3_ext_slot_ent *e = ext_slot_ent(gl, slot);
+  if (!e) return false;
+  if (!e->n) {
+    if (c->r->ext_miss_hook) c->r->ext_miss_hook(c->r->ext_miss_user, gl->src->state, ext_slot_names[slot - 1], false);
+    return false;
+  }
+  bool ok = true;
+  ext_uniform_put(gl, e->idx, v, n, &ok);
+  if (e->n == 1 || !ok) return ok;
+  const char *name = ext_slot_names[slot - 1];   /* (copies of the name, "#n": each set as the name call sets them) */
+  for (int i = e->idx + 1; i < gl->n_ext; i++) {
+    if (!ext_entry_is(gl, i, name) || !ext_entry_live(gl, i)) continue;
+    ext_uniform_put(gl, i, v, n, &ok);
+    if (!ok) return false;
+  }
+  return true;
+}
+bool t3_extension_set_texture_slot(t3_extension_ctx *c, int slot, t3_texture *t) {
+  t3_gen_gl *gl = c->gl;
+  const struct t3_ext_slot_ent *e = ext_slot_ent(gl, slot);
+  if (!e) return false;
+  if (e->tex < 0) {
+    if (c->r->ext_miss_hook) c->r->ext_miss_hook(c->r->ext_miss_user, gl->src->state, ext_slot_names[slot - 1], true);
+    return false;
+  }
+  gl->ext_tex[e->tex].tex = t;
+  return true;
+}
 /* the renderer's entry for extension id (made on demand); NULL when out of memory */
 static struct ext_hook *ext_hook_of(t3_renderer *r, uint16_t id) {
   if (id >= r->ext_hook_cap) {

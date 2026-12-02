@@ -188,6 +188,10 @@ typedef struct t3_gen_gl {
    * names on one program); the texture's entry (idx -1: none) */
   struct { const char *name; int8_t idx, n; } ext_ck[128];
   struct { const char *name; int16_t idx; } ext_tck[16];
+  /* t3_extension_set_uniform_slot / _set_texture_slot: each slot asked of this program (t3_extension_slot), resolved on
+   * its first use: the uniform's first entry and how many (as ext_ck), the texture's entry (-1: none); malloc'd, grown */
+  struct t3_ext_slot_ent { int8_t idx, n, tex; bool done; } *ext_sl;
+  int ext_sl_cap;
 } t3_gen_gl;
 
 /* NULL with err set when the driver rejects the program or a name is unknown */

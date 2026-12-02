@@ -558,6 +558,7 @@ void t3_gen_wgpu_free(t3_gen_gl *g) {
   free(wg->ftext);
   wgpuShaderModuleRelease(wg->fs);
   free(g->ops);
+  free(g->ext_sl);
   free(wg);
   free(g);
 }
