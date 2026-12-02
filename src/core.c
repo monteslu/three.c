@@ -1205,6 +1205,9 @@ static bool mat4_is_identity(const t3_mat4 *m) {
  * matrices through as their world matrices: identity * M is M bit for bit,
  * so skipping the multiply changes nothing but the cost. */
 uint32_t t3__world_epoch = 1, t3__bounds_epoch = 1, t3__graph_epoch = 1;
+uint32_t t3__flat_gen = 1;
+int32_t t3__flat_moved_i[T3__FLAT_MOVED_MAX];
+int t3__flat_moved_n;
 /* bumped for every world matrix recomputed, cameras included: an embedder
  * keeping copies of world matrices knows from it whether any changed */
 uint32_t t3__world_recomputes = 0;
@@ -1308,6 +1311,7 @@ static void world_sphere_now(t3_object *o) {
  * cached world sphere, a camera's inverse */
 static void world_changed(t3_object *o) {
   o->_world_version++;
+  t3__flat_moved(o);
   t3__world_recomputes++;
   world_sphere_now(o);
   if (o->child_count || (o->type != T3_PERSPECTIVE_CAMERA && o->type != T3_ORTHOGRAPHIC_CAMERA)) t3__world_epoch++;
@@ -1364,6 +1368,7 @@ static void update_world(t3_object *o, bool force, bool parent_identity) {
     else t3_mat4_multiply(&o->matrix_world, &o->parent->matrix_world, &o->matrix);
 #endif
     o->_world_version++;
+    t3__flat_moved(o);
     t3__world_recomputes++;
     world_sphere_now(o);
     /* a camera with nothing attached moves no mesh: caches of world-space
@@ -1459,6 +1464,7 @@ void t3_object_update_world_matrix(void *p, bool update_parents, bool update_chi
   if (differs) {
     o->matrix_world = w;
     o->_world_version++;
+    t3__flat_moved(o);
     t3__world_recomputes++;
     if (o->child_count || (o->type != T3_PERSPECTIVE_CAMERA && o->type != T3_ORTHOGRAPHIC_CAMERA)) t3__world_epoch++;
     camera_world_changed(o);

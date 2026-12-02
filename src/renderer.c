@@ -2075,6 +2075,8 @@ static void flat_add(scene_flat *f, t3_object *o) {
   }
   int i = f->n++;
   f->obj[i] = o;
+  o->_flat_gen = t3__flat_gen;
+  o->_flat_i = i;
   if (o->type == T3_SKINNED_MESH) {
     if (f->nskin == f->skincap) {
       f->skincap = f->skincap ? f->skincap * 2 : 16;
@@ -2170,20 +2172,32 @@ static void flat_instances(scene_flat *f) {
   }
 }
 
+static bool flat_moved_off(void) {
+  static int off = -1;   /* T3_TEST_FLAT_SCAN=1: every entry checked when anything moved (a test's reference) */
+  if (off < 0) off = getenv("T3_TEST_FLAT_SCAN") != NULL;
+  return off;
+}
 static scene_flat *flatten_scene(t3_object *root) {
   scene_flat *f = &g_flat;
   bool same_world = f->world_epoch == t3__world_epoch && f->bounds_epoch == t3__bounds_epoch;
   if (f->root == root && same_world && f->obj && f->spheres_valid) {
+    t3__flat_moved_n = 0;   /* (what moved moved nothing culled: cameras) */
     flat_instances(f);
     return f;
   }
   if (f->root == root && f->graph_epoch == t3__graph_epoch && f->obj) {
     /* things moved or bounds changed: refresh the spheres of the entries whose
-     * world matrix changed since they were copied (every entry when bounds did) */
+     * world matrix changed since they were copied (every entry when bounds did). The entries that moved are noted
+     * as their world matrices are recomputed (t3__flat_moved): those alone, unless the notes overflowed */
     bool all = f->bounds_epoch != t3__bounds_epoch || !f->spheres_valid;
+    bool listed = !all && t3__flat_moved_n <= T3__FLAT_MOVED_MAX && !flat_moved_off();
+    int nm = listed ? t3__flat_moved_n : f->n;
+    t3__flat_moved_n = 0;
     f->world_epoch = t3__world_epoch;
     f->bounds_epoch = t3__bounds_epoch;
-    for (int i = 0; i < f->n; i++) {
+    for (int j = 0; j < nm; j++) {
+      int i = listed ? t3__flat_moved_i[j] : j;
+      if (i < 0 || i >= f->n) continue;
       int k = f->sph[i];
       if (k < 0) continue;
       t3_object *o = f->obj[i];
@@ -2200,6 +2214,8 @@ static scene_flat *flatten_scene(t3_object *root) {
     return f;
   }
   f->n = f->ns = f->ninst = f->nskin = 0;
+  t3__flat_gen++;   /* (entries numbered by an earlier list are not this one's) */
+  t3__flat_moved_n = 0;
   flat_add(f, root);
   f->root = root;
   f->graph_epoch = t3__graph_epoch;

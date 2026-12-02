@@ -589,6 +589,7 @@ struct t3_object {
    * under the same parent world */
   uint32_t _world_version, _parent_wv;
   uint32_t _ws_world;       /* internal: the _world_version the cached world sphere (_ws) was taken at */
+  uint32_t _flat_gen; int _flat_i;   /* internal: the renderer's flattened scene entry (src/internal.h t3__flat_moved) */
   /* a subclass's updateMatrixWorld override: runs first, then the default */
   void (*on_update_matrix_world)(t3_object *);
   /* internal: position, quaternion, scale as last composed into matrix by

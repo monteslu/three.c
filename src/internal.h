@@ -45,6 +45,19 @@ void t3__fatal(const char *what);
 extern uint32_t t3__world_epoch, t3__bounds_epoch;
 /* bumped when the scene graph's shape changes (an add or a remove) */
 extern uint32_t t3__graph_epoch;
+/* The renderer's flattened scene (renderer.c) numbers its entries: an object in it carries the list's generation
+ * (_flat_gen) and its entry (_flat_i), and a world matrix recomputed notes the entry here (t3__flat_moved), so the
+ * next render refreshes the culling spheres of the entries that moved instead of checking every entry. Past
+ * T3__FLAT_MOVED_MAX notes the list overflows and every entry is checked. */
+#define T3__FLAT_MOVED_MAX 8192
+extern uint32_t t3__flat_gen;
+extern int32_t t3__flat_moved_i[T3__FLAT_MOVED_MAX];
+extern int t3__flat_moved_n;
+static inline void t3__flat_moved(const struct t3_object *o) {
+  if (o->_flat_gen != t3__flat_gen) return;
+  if (t3__flat_moved_n < T3__FLAT_MOVED_MAX) t3__flat_moved_i[t3__flat_moved_n] = o->_flat_i;
+  t3__flat_moved_n++;   /* (past the max: overflowed) */
+}
 /* A mesh's world-space bounding sphere (cx, cy, cz, r): the geometry's
  * sphere through matrix_world, as Mesh.raycast and Frustum.intersectsObject
  * compute it; cached until the world matrix or the geometry's bounds change. */

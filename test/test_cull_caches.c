@@ -9,6 +9,8 @@
  *    is hidden, not one outside, one moved into view the next pass;
  *  - the same for meshes deep in a list of 600 instanced meshes (tested in chunks), and for one moved while hidden
  *    (its sphere is checked once it is shown);
+ *  - meshes moved into and out of view by their position and by t3_object_set_matrix_world are culled again (the
+ *    renderer refreshes the spheres of the entries noted as moved), and so are moves past what the notes hold;
  *  - a depth pass updates the skeleton of every skinned mesh in the scene.
  * The control (T3_TEST_CONTROL=1) expects the culled mesh to stay culled after
  * its instance moved back into view and must fail. GLES (EGL surfaceless). */
@@ -147,6 +149,40 @@ int main(void) {
   t3_object_remove(&s->base, grove);
   for (int i = 0; i < 600; i++) t3_release(many[i]);
   t3_release(grove);
+
+  /* moves noted as world matrices are recomputed: a still mesh among many moved into view by its position (the
+   * render's world update), another by t3_object_set_matrix_world, back out again; and more moves in one frame than
+   * the notes hold (every entry checked) */
+  {
+    unsigned before = draws(r, s, cam);
+    t3_object *a = field->children[150], *b = field->children[151];
+    t3_object_set_position(a, 0, -2, 0);
+    check(draws(r, s, cam) == before + 1, "a still mesh moved into view by its position: drawn");
+    t3_object_set_position(a, 1150, 0, 0);
+    check(draws(r, s, cam) == before, "moved out again: culled");
+    t3_mat4 wm;
+    t3_mat4_identity(&wm);
+    wm.e[12] = 2; wm.e[13] = -2;
+    t3_object_set_matrix_world(b, &wm);
+    check(draws(r, s, cam) == before + 1, "another moved into view by its world matrix: drawn");
+    wm.e[12] = 1151; wm.e[13] = 0;
+    t3_object_set_matrix_world(b, &wm);
+    check(draws(r, s, cam) == before, "moved out again: culled");
+    t3_object *crowd = t3_group_new();
+    t3_object_add(&s->base, crowd);
+    for (int i = 0; i < 9000; i++) {
+      t3_mesh *c = t3_mesh_new(g, m);
+      t3_object_set_position(c, 2000 + (i % 100), 0, (float)(i / 100));
+      t3_object_add(crowd, c);
+      t3_release(c);
+    }
+    check(draws(r, s, cam) == before, "9000 more meshes out of view: none drawn");
+    for (int i = 0; i < 9000; i++) crowd->children[i]->position.y += 1;
+    crowd->children[8999]->position = t3_v3(0, 2, 0);
+    check(draws(r, s, cam) == before + 1, "9000 moved in one frame (more than the notes hold), one into view: drawn");
+    t3_object_remove(&s->base, crowd);
+    t3_release(crowd);
+  }
 
   /* depth passes: casters, culled by the pass camera's frustum */
   im->mesh.base.cast_shadow = true;
