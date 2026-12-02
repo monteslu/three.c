@@ -218,6 +218,13 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   uint8_t ioff[T3_ATTR_COUNT], istride = 0;
   WGPUBuffer ib = t3_wgpu_geometry_interleaved(w, g, ioff, &istride);
   bool ib_bound = false;
+  /* an InstancedMesh's instance inputs from its instance record: one bind for all the program reads of it */
+  t3_wgpu_irec rec;
+  bool use_rec = o->type == T3_INSTANCED_MESH && !batched && t3_wgpu_instance_record(w, (t3_instanced_mesh *)o, g, &rec) &&
+                 ((t3_instanced_mesh *)o)->count <= rec.n;
+  bool rec_bound = false;
+#define REC_INPUT(a, off) do { if (!rec_bound) { vbs[nvb] = rec.buf; voffs[nvb++] = 0; rec_bound = true; } \
+                               st.irec_mask |= (uint16_t)(1u << (a)); st.inter_off[a] = (uint8_t)(off); } while (0)
   for (int a = 0; a < gl->src->n_attributes && a < 16; a++) {
     const t3_gen_attribute *A = &gl->src->attributes[a];
     int slot = gl->attr_slot[a];
@@ -232,6 +239,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
       st.inter_off[a] = ioff[slot];
       continue;
     }
+    if (use_rec && (slot == T3_ATTR_IN_INSTANCE || slot == T3_ATTR_IN_INSTANCE_DONE) && !strncmp(A->name, "nodeAttribute", 13)) {
+      REC_INPUT(a, (A->name[13] - '0') * 4);   /* (the matrix columns, nodeAttribute0..3) */
+      continue;
+    }
+    if (use_rec && slot == T3_ATTR_IN_INSTANCE_COLOR && rec.off_color != 255) { REC_INPUT(a, rec.off_color); continue; }
     if (slot == T3_ATTR_IN_INSTANCE_DONE) continue;
     if (slot == T3_ATTR_IN_INSTANCE) {
       if (batched) {
@@ -263,12 +275,19 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
       /* an InstancedBufferAttribute steps per instance: only on an InstancedMesh, one item an instance (WebGPU has no
        * divisor), and never in a batch of meshes */
       if (ga->type != T3_FLOAT32 || (ga->mesh_per_attribute && (o->type != T3_INSTANCED_MESH || ga->mesh_per_attribute != 1 || batched))) return;
+      if (ga->mesh_per_attribute && use_rec) {
+        int k = 0;
+        while (k < rec.nn && rec.named[k] != ga) k++;
+        if (k < rec.nn && (A->type[0] == 'v' ? A->type[3] - '0' : 1) == ga->item_size) { REC_INPUT(a, rec.off_named[k]); continue; }
+      }
       if (ga->mesh_per_attribute) st.named_instanced |= (uint16_t)(1u << a);
     }
     if (ns < 12) st.strides[ns++] = (uint8_t)ga->item_size;
     vbs[nvb] = A->type[0] == 'u' ? t3_wgpu_attribute_uint(w, ga) : t3_wgpu_attribute(w, ga, false, NULL);
     voffs[nvb++] = 0;
   }
+#undef REC_INPUT
+  if (st.irec_mask) st.irec_stride = rec.stride;
   st.flip_y = r->wg_flip;
   WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
   if (!p) { gen_note(r, "flip_y: a vertex program without the r187 clip-position epilogue"); return; }

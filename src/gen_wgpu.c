@@ -57,7 +57,10 @@ struct vbstore {
   struct vbstore *pool_next, *hash_next;
 };
 /* (serial: the attribute's number for the interleaved buffers' table, never reused, 0 until it needs one) */
-struct vbuf { struct vbstore *current, *pool; uint32_t version; bool uint; uint32_t serial; };
+struct irec;
+struct vbuf { struct vbstore *current, *pool; uint32_t version; bool uint; uint32_t serial;
+              struct irec *rec; /* an instance matrix attribute's: its mesh's instance record buffer (t3_wgpu_instance_record) */ };
+static void irec_free(struct irec *R);
 struct sampler_entry { uint32_t key; WGPUSampler s; };
 
 struct t3_wgpu {
@@ -265,6 +268,7 @@ static struct vbstore *vb_select(t3_wgpu *w, struct vbuf *v, size_t bytes, size_
 }
 static void vb_drop(struct vbuf *v) {
   if (!v) return;
+  if (v->rec) irec_free(v->rec);
   for (struct vbstore *b = v->pool, *next; b; b = next) {
     next = b->pool_next;
     b->orphan = true;
@@ -606,10 +610,20 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
    * matrix columns (nodeAttribute0..3) from one instance-step buffer */
   const t3_gen_program *src = g->src;
   WGPUVertexBufferLayout vb[16];
-  WGPUVertexAttribute va[16], vai[16];   /* (vai: the interleaved buffer's, kept together) */
-  int nb = 0, na = 0, nai = 0, inst_buf = -1, icol_buf = -1, inter_buf = -1;
+  WGPUVertexAttribute va[16], vai[16], var[16];   /* (vai: the interleaved buffer's, var: the instance record's, kept together) */
+  int nb = 0, na = 0, nai = 0, nar = 0, inst_buf = -1, icol_buf = -1, inter_buf = -1, rec_buf = -1;
   for (int a = 0; a < src->n_attributes && nb < 16; a++) {
     const t3_gen_attribute *A = &src->attributes[a];
+    if (st->irec_mask >> a & 1) {   /* from the instance record (t3_wgpu_instance_record), at its offset */
+      if (rec_buf < 0) {
+        rec_buf = nb++;
+        vb[rec_buf] = (WGPUVertexBufferLayout){ .stepMode = WGPUVertexStepMode_Instance, .arrayStride = (uint64_t)st->irec_stride * 4,
+                                                .attributeCount = 0, .attributes = var };
+      }
+      var[nar++] = (WGPUVertexAttribute){ .format = float_format(attr_components(A->type)), .offset = (uint64_t)st->inter_off[a] * 4, .shaderLocation = A->location };
+      vb[rec_buf].attributeCount++;
+      continue;
+    }
     if (st->inter_mask >> a & 1) {
       if (inter_buf < 0) {
         inter_buf = nb++;
@@ -651,7 +665,7 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
    * item size, which the program's type may exceed (vec4 uv1 from a vec2):
    * the stride comes in through the state */
   for (int b = 0, k = 0; b < nb; b++) {
-    if (b == inst_buf || b == icol_buf) continue;
+    if (b == inst_buf || b == icol_buf || b == rec_buf) continue;
     vb[b].arrayStride = (uint64_t)st->strides[k++] * 4;
   }
   WGPUBlendState blend = wgpu_blend_state(st);
@@ -1360,6 +1374,85 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
   memcpy(off, S->off, sizeof S->off);
   *stride = S->stride;
   return S->vb->current->b;
+}
+/* An InstancedMesh's instance inputs (its matrices, its colours and its geometry's per-instance attributes) side by
+ * side in one buffer, each instance's values together: a draw binds it once for every instance input the program
+ * reads, where a buffer each made two to four setVertexBuffer calls a draw. Kept with the mesh's instance matrix
+ * attribute, made again when an input changes (a version, the geometry's attribute list, the colour attribute); a
+ * mesh whose inputs keep changing in part (update ranges) draws from its attributes' own buffers instead. */
+struct irec {
+  struct vbuf *vb;
+  const t3_geometry *g; uint32_t gver;
+  const t3_attribute *color;
+  uint32_t mver, cver, nver[T3_WGPU_IREC_NAMED];
+  const t3_attribute *named[T3_WGPU_IREC_NAMED];
+  uint8_t nn, stride, off_color, off_named[T3_WGPU_IREC_NAMED];
+  int n, partial_builds;
+  bool off_for_good, made;
+};
+static void irec_free(struct irec *R) { vb_drop(R->vb); free(R); }
+bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometry *g, t3_wgpu_irec *out) {
+  t3_attribute *ma = im->instance_matrix;
+  if (!ma || ma->type != T3_FLOAT32 || ma->item_size != 16 || !ma->array || inter_disabled()) return false;
+  struct vbuf *mv = ma->_wgpu;
+  if (!mv) { mv = calloc(1, sizeof *mv); T3_CHECK_ALLOC(mv); ma->_wgpu = mv; }
+  struct irec *R = mv->rec;
+  if (!R) { R = calloc(1, sizeof *R); T3_CHECK_ALLOC(R); mv->rec = R; }
+  if (R->off_for_good) return false;
+  const t3_attribute *ca = im->instance_color;
+  bool current = R->made && R->vb && R->vb->current && R->g == g && R->gver == g->version && R->color == ca && R->mver == ma->version &&
+                 (!ca || R->cver == ca->version);
+  for (int k = 0; k < R->nn && current; k++) current = R->named[k]->version == R->nver[k];
+  if (!current) {
+    /* the inputs: the matrices, the colours (an instance colour attribute of rgb float32), the geometry's float32
+     * per-instance attributes of one to four floats (at most T3_WGPU_IREC_NAMED) */
+    bool partial = (ma->version != R->mver && ma->update_count > 0) || (ca && ca->version != R->cver && ca->update_count > 0);
+    int n = ma->count, fl = 16;
+    R->g = g; R->gver = g->version; R->color = ca; R->nn = 0;
+    if (ca) {
+      if (ca->type != T3_FLOAT32 || ca->item_size != 3 || !ca->array) { R->off_for_good = true; return false; }
+      R->off_color = (uint8_t)fl; fl += 3;
+      if (ca->count < n) n = ca->count;
+    } else R->off_color = 255;
+    for (int i = 0; i < g->named_count; i++) {
+      const t3_attribute *a = g->named[i].attribute;
+      if (!a || a->mesh_per_attribute != 1 || a->type != T3_FLOAT32 || a->item_size < 1 || a->item_size > 4 || !a->array) continue;
+      if (R->nn == T3_WGPU_IREC_NAMED) break;
+      int k = R->nn++;
+      partial |= a->version != R->nver[k] && a->update_count > 0;
+      R->named[k] = a; R->off_named[k] = (uint8_t)fl; fl += a->item_size;
+      if (a->count < n) n = a->count;
+    }
+    if (partial && ++R->partial_builds > 3) { R->off_for_good = true; vb_drop(R->vb); R->vb = NULL; return false; }
+    R->stride = (uint8_t)fl;
+    R->n = n;
+    R->mver = ma->version; R->cver = ca ? ca->version : 0;
+    for (int k = 0; k < R->nn; k++) R->nver[k] = R->named[k]->version;
+    size_t bytes = (size_t)(n > 0 ? n : 1) * (size_t)fl * 4;
+    float *data = calloc(1, bytes);
+    T3_CHECK_ALLOC(data);
+    for (int i = 0; i < n; i++) {
+      float *d = data + (size_t)i * fl;
+      memcpy(d, (const float *)ma->array + (size_t)i * 16, 64);
+      if (ca) memcpy(d + R->off_color, (const float *)ca->array + (size_t)i * 3, 12);
+      for (int k = 0; k < R->nn; k++) {
+        int it = R->named[k]->item_size;
+        memcpy(d + R->off_named[k], (const float *)R->named[k]->array + (size_t)i * it, (size_t)it * 4);
+      }
+    }
+    if (!R->vb) { R->vb = calloc(1, sizeof *R->vb); T3_CHECK_ALLOC(R->vb); }
+    struct vbstore *b = vb_select(w, R->vb, bytes, bytes, WGPUBufferUsage_Vertex);
+    wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
+    free(data);
+    R->made = true;
+  }
+  out->buf = R->vb->current->b;
+  out->stride = R->stride;
+  out->off_color = R->off_color;
+  out->nn = R->nn;
+  for (int k = 0; k < R->nn; k++) { out->named[k] = R->named[k]; out->off_named[k] = R->off_named[k]; }
+  out->n = R->n;
+  return true;
 }
 struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers;
              bool borrowed_t, borrowed_v; /* t3_texture_adopt_wgpu: the embedder's texture / view, not released here */ };

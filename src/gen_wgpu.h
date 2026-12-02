@@ -48,6 +48,10 @@ typedef struct {
    * draw writes (its program's outputs beyond the colour; the rest have a write mask of none) */
   uint8_t mrt_n, mrt_write;
   WGPUTextureFormat mrt_fmt[3];
+  /* bit a: the program's attribute a (an instance input) reads the InstancedMesh's instance record
+   * (t3_wgpu_instance_record), at float offset inter_off[a]; irec_stride: the record's floats an instance */
+  uint16_t irec_mask;
+  uint8_t irec_stride;
   WGPUTextureFormat color, depth;
 } t3_wgpu_state;
 
@@ -97,6 +101,17 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
 /* the program's vertex stage reads @builtin( instance_index ), whose value includes a draw's firstInstance (so such a
  * program's batch draws start their instance buffer at the batch instead) */
 bool t3_wgpu_reads_instance_index(const t3_gen_gl *g);
+/* an InstancedMesh's instance inputs in one buffer (see gen_wgpu.c): the buffer, its floats an instance, the colour's
+ * offset (255: none), the per-instance attributes of g with theirs, and the instances it holds; false: none (draw
+ * from the attributes' own buffers) */
+#define T3_WGPU_IREC_NAMED 8
+typedef struct {
+  WGPUBuffer buf;
+  uint8_t stride, off_color, nn, off_named[T3_WGPU_IREC_NAMED];
+  const t3_attribute *named[T3_WGPU_IREC_NAMED];
+  int n;
+} t3_wgpu_irec;
+bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometry *g, t3_wgpu_irec *out);
 /* a group's bind group for this draw: its uniform struct and buffers come
  * from the stream (dynamic offsets), its textures and samplers given in
  * manifest order */
