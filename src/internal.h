@@ -59,6 +59,9 @@ extern uint32_t t3__graph_epoch;
  * T3__FLAT_MOVED_MAX notes the list overflows and every entry is checked. */
 #define T3__FLAT_MOVED_MAX 8192
 extern uint32_t t3__flat_gen;
+/* bumped by t3_renderer_begin_frame (0: the embedder marks no frames, and what is checked once a frame is checked at
+ * every render) */
+extern uint32_t t3__frame_mark;
 extern int32_t t3__flat_moved_i[T3__FLAT_MOVED_MAX];
 extern int t3__flat_moved_n;
 static inline void t3__flat_moved(const struct t3_object *o) {

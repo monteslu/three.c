@@ -1273,6 +1273,7 @@ static bool mat4_is_identity(const t3_mat4 *m) {
  * so skipping the multiply changes nothing but the cost. */
 uint32_t t3__world_epoch = 1, t3__bounds_epoch = 1, t3__graph_epoch = 1;
 uint32_t t3__flat_gen = 1;
+uint32_t t3__frame_mark;
 int32_t t3__flat_moved_i[T3__FLAT_MOVED_MAX];
 int t3__flat_moved_n;
 /* bumped for every world matrix recomputed, cameras included: an embedder

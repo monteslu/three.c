@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.34 (2026-12-03)
+
+### Added
+- **Instanced culling spheres checked once a frame**: `t3_renderer_begin_frame(r)` (`T3_BEGIN_FRAME`) marks the start of an embedder's frame of several renders (shadow maps, probes, the scene). An InstancedMesh's culling sphere then follows a change of its instances (`instance_matrix->version`, `count`) from the frame's first render and is kept by its later renders, where every render checked every instanced mesh; a mesh hidden at the frame's first render and shown since is checked at the render that finds it shown. r187 computes an InstancedMesh's bounding sphere only when asked (`computeBoundingSphere`), so this still follows more than it does. Without calls to it every render checks, as before; `T3_TEST_INST_PER_PASS=1` checks at every render even so. test/test_inst_frame.c (GLES; the control must fail), which also times a frame of six renders over 3,000 instanced meshes: 0.410 ms with every render checking, 0.325 ms checked once (llvmpipe, this machine's CPU).
+
 ## v0.187.33 (2026-12-03)
 
 ### Added

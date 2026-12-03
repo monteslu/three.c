@@ -520,6 +520,11 @@ For an embedder that composes three.c's drawing with its own:
   `render_depth_to` draws, but the scene is walked for its casters once, by
   the first view, and the others draw from the casters it found, each culled
   by its own frustum.
+- `t3_renderer_begin_frame(r)` (0.187.34) marks the start of an embedder's
+  frame of several renders: an InstancedMesh's culling sphere is then checked
+  against its instances once a frame (at the frame's first render, and for a
+  mesh hidden then, at the render that finds it shown) instead of at every
+  render. r187 recomputes it only on `computeBoundingSphere`.
 
 Several pieces follow r187's own code:
 

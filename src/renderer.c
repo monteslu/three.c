@@ -2169,6 +2169,9 @@ typedef struct {
   /* each instanced entry's instance attribute, its version and count when its sphere was last taken: an
    * unchanged one is skipped without touching its sphere (read from arrays, so the checks of many meshes overlap) */
   const t3_attribute **iattr; uint32_t *iver; int *icount;
+  /* once a frame (t3_renderer_begin_frame): the frame those were checked in (inst_frame, t3__frame_mark; 0 = not this
+   * list's), and the entries hidden then (idef, ndef: checked at a later render of the frame that finds them shown) */
+  uint32_t inst_frame; int *idef, ndef, defcap;
   int *skin, nskin, skincap; /* the entries that are skinned meshes (depth passes update their skeletons) */
   uint8_t *svis; /* a shadow pass's frustum test, as vis */
   bool spheres_valid; /* the arrays match the current world */
@@ -2255,7 +2258,49 @@ static void flat_add(scene_flat *f, t3_object *o) {
  * version) and count are as they were, and whose cached world sphere is current (a sphere set or cleared with
  * t3_instanced_mesh_set_bounding_sphere makes it stale), keeps its sphere (a world change was handled before this, a
  * bounds change refreshed every sphere, and an entry whose geometry was swapped is tested the scalar way) */
+/* instanced entry q's sphere again when its instances changed (the check flat_instances makes) */
+static void inst_refresh(scene_flat *f, int q) {
+  int i = f->inst[q], k = f->sph[i];
+  t3_instanced_mesh *im = (t3_instanced_mesh *)f->obj[i];
+  t3_object *o = &im->mesh.base;
+  t3_geometry *g = im->mesh.geometry;
+  f->iattr[q] = im->instance_matrix;
+  f->iver[q] = im->instance_matrix ? im->instance_matrix->version : 0;
+  f->icount[q] = im->count;
+  if (g != f->geo[i] || !g || !g->attributes[T3_ATTR_POSITION]) return; /* tested the scalar way */
+  const float *ws = t3__world_sphere(o, g);
+  f->cx[k] = ws[0]; f->cy[k] = ws[1]; f->cz[k] = ws[2]; f->rad[k] = ws[3];
+}
+static bool inst_changed(const scene_flat *f, int q) {
+  const t3_instanced_mesh *im = (const t3_instanced_mesh *)f->obj[f->inst[q]];
+  const t3_attribute *a = f->iattr[q];
+  uint32_t ver = a ? a->version : ~f->iver[q];
+  return im->instance_matrix != a || ver != f->iver[q] || im->count != f->icount[q] || im->mesh.base._ws_world != im->mesh.base._world_version;
+}
+static bool inst_per_pass(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_INST_PER_PASS") != NULL;
+  return v;
+}
+void t3_renderer_begin_frame(t3_renderer *r) {
+  (void)r;
+  if (++t3__frame_mark == 0) t3__frame_mark = 1;
+}
 static void flat_instances(scene_flat *f) {
+  /* once a frame when the embedder marks frames: later renders of the frame keep the spheres, and check only the
+   * entries that were hidden at the frame's check and are shown now */
+  bool once = t3__frame_mark && !inst_per_pass();
+  if (once && f->inst_frame == t3__frame_mark) {
+    for (int d = 0; d < f->ndef;) {
+      int q = f->idef[d];
+      if (!f->obj[f->inst[q]]->visible) { d++; continue; }
+      if (inst_changed(f, q)) inst_refresh(f, q);
+      f->idef[d] = f->idef[--f->ndef];
+    }
+    return;
+  }
+  f->inst_frame = once ? t3__frame_mark : 0;
+  f->ndef = 0;
   /* first every shown entry's test alone, with no branch on what it finds: each reads three places of its mesh (the
    * mesh's walk fields, its instance fields, its instance attribute) that are rarely in cache, and a loop that
    * branches on each answer before reading the next entry waits for those reads one entry at a time; this one lets
@@ -2270,7 +2315,18 @@ static void flat_instances(scene_flat *f) {
       const t3_instanced_mesh *im = (const t3_instanced_mesh *)f->obj[f->inst[q]];
       /* a hidden mesh is neither drawn nor cast, and no pass reads its sphere: checked once it is shown again (the
        * walk reads visible live, before any test) */
-      if (!im->mesh.base.visible) { chg[j] = 0; continue; }
+      if (!im->mesh.base.visible) {
+        chg[j] = 0;
+        if (once) {
+          if (f->ndef == f->defcap) {
+            f->defcap = f->defcap ? f->defcap * 2 : 64;
+            f->idef = realloc(f->idef, (size_t)f->defcap * sizeof *f->idef);
+            T3_CHECK_ALLOC(f->idef);
+          }
+          f->idef[f->ndef++] = q;
+        }
+        continue;
+      }
       const t3_attribute *a = f->iattr[q];
       uint32_t ver = a ? a->version : ~f->iver[q];   /* (no attribute: changed, as the scalar test said) */
       unsigned c = (unsigned)(im->instance_matrix != a) | (unsigned)(ver != f->iver[q]) | (unsigned)(im->count != f->icount[q]) |
@@ -2279,19 +2335,8 @@ static void flat_instances(scene_flat *f) {
       any |= c;
     }
     if (!any) continue;
-    for (int j = 0; j < n; j++) {
-      if (!chg[j]) continue;
-      int q = q0 + j, i = f->inst[q], k = f->sph[i];
-      t3_instanced_mesh *im = (t3_instanced_mesh *)f->obj[i];
-      t3_object *o = &im->mesh.base;
-      t3_geometry *g = im->mesh.geometry;
-      f->iattr[q] = im->instance_matrix;
-      f->iver[q] = im->instance_matrix ? im->instance_matrix->version : 0;
-      f->icount[q] = im->count;
-      if (g != f->geo[i] || !g || !g->attributes[T3_ATTR_POSITION]) continue; /* tested the scalar way */
-      const float *ws = t3__world_sphere(o, g);
-      f->cx[k] = ws[0]; f->cy[k] = ws[1]; f->cz[k] = ws[2]; f->rad[k] = ws[3];
-    }
+    for (int j = 0; j < n; j++)
+      if (chg[j]) inst_refresh(f, q0 + j);
   }
 }
 
@@ -2337,6 +2382,7 @@ static scene_flat *flatten_scene(t3_object *root) {
     return f;
   }
   f->n = f->ns = f->ninst = f->nskin = 0;
+  f->inst_frame = 0, f->ndef = 0; /* (a new list: its next render checks the instanced entries) */
   t3__flat_gen++;   /* (entries numbered by an earlier list are not this one's) */
   t3__flat_moved_n = 0;
   flat_add(f, root);
