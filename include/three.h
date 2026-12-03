@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.34"
+#define T3_VERSION "0.187.35"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1330,8 +1330,8 @@ t3_render_target *t3_renderer_get_render_target(const t3_renderer *r);
 void t3_renderer_render(t3_renderer *r, t3_scene *scene, t3_camera *camera);
 /* A new frame begins (an embedder's frame of several renders: shadow maps, probes, the scene, ...). What the renderer
  * checks once a frame is then checked at the frame's first render, not at every render: an InstancedMesh's culling
- * sphere follows a change of its instances (instance_matrix->version, count) from the next frame, or from the next
- * render for a mesh hidden at the frame's first render and shown since (r187 computes an InstancedMesh's bounding
+ * sphere follows a change of its instances (instance_matrix->version, count) from the next frame; a mesh hidden at
+ * the frame's first render and shown since is tested the scalar way (its sphere taken then) (r187 computes an InstancedMesh's bounding
  * sphere only when asked: computeBoundingSphere). Without calls to it, every render checks, as before.
  * T3_TEST_INST_PER_PASS=1 (read once) checks at every render even so. */
 #define T3_BEGIN_FRAME 1

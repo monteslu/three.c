@@ -2170,8 +2170,9 @@ typedef struct {
    * unchanged one is skipped without touching its sphere (read from arrays, so the checks of many meshes overlap) */
   const t3_attribute **iattr; uint32_t *iver; int *icount;
   /* once a frame (t3_renderer_begin_frame): the frame those were checked in (inst_frame, t3__frame_mark; 0 = not this
-   * list's), and the entries hidden then (idef, ndef: checked at a later render of the frame that finds them shown) */
-  uint32_t inst_frame; int *idef, ndef, defcap;
+   * list's); iscal[i] marks entry i an instanced mesh hidden then, which a later render of the frame that finds it shown
+   * tests the scalar way (its sphere taken then, from its instances as they are) */
+  uint32_t inst_frame; uint8_t *iscal;
   int *skin, nskin, skincap; /* the entries that are skinned meshes (depth passes update their skeletons) */
   uint8_t *svis; /* a shadow pass's frustum test, as vis */
   bool spheres_valid; /* the arrays match the current world */
@@ -2197,7 +2198,8 @@ static void flat_add(scene_flat *f, t3_object *o) {
     f->end = realloc(f->end, (size_t)f->cap * sizeof *f->end);
     f->sph = realloc(f->sph, (size_t)f->cap * sizeof *f->sph);
     f->geo = realloc(f->geo, (size_t)f->cap * sizeof *f->geo);
-    T3_CHECK_ALLOC(f->obj); T3_CHECK_ALLOC(f->end); T3_CHECK_ALLOC(f->sph); T3_CHECK_ALLOC(f->geo);
+    f->iscal = realloc(f->iscal, (size_t)f->cap);
+    T3_CHECK_ALLOC(f->obj); T3_CHECK_ALLOC(f->end); T3_CHECK_ALLOC(f->sph); T3_CHECK_ALLOC(f->geo); T3_CHECK_ALLOC(f->iscal);
   }
   int i = f->n++;
   f->obj[i] = o;
@@ -2213,6 +2215,7 @@ static void flat_add(scene_flat *f, t3_object *o) {
   }
   f->sph[i] = -1;
   f->geo[i] = NULL;
+  f->iscal[i] = 0;
   if (sphere_kind(o)) {
     if (f->ns + 4 > f->scap) {
       f->scap = f->scap ? f->scap * 2 : 256;
@@ -2287,20 +2290,11 @@ void t3_renderer_begin_frame(t3_renderer *r) {
   if (++t3__frame_mark == 0) t3__frame_mark = 1;
 }
 static void flat_instances(scene_flat *f) {
-  /* once a frame when the embedder marks frames: later renders of the frame keep the spheres, and check only the
-   * entries that were hidden at the frame's check and are shown now */
+  /* once a frame when the embedder marks frames: later renders of the frame keep the spheres (an entry hidden at the
+   * frame's check is tested the scalar way by a render that finds it shown: iscal) */
   bool once = t3__frame_mark && !inst_per_pass();
-  if (once && f->inst_frame == t3__frame_mark) {
-    for (int d = 0; d < f->ndef;) {
-      int q = f->idef[d];
-      if (!f->obj[f->inst[q]]->visible) { d++; continue; }
-      if (inst_changed(f, q)) inst_refresh(f, q);
-      f->idef[d] = f->idef[--f->ndef];
-    }
-    return;
-  }
+  if (once && f->inst_frame == t3__frame_mark) return;
   f->inst_frame = once ? t3__frame_mark : 0;
-  f->ndef = 0;
   /* first every shown entry's test alone, with no branch on what it finds: each reads three places of its mesh (the
    * mesh's walk fields, its instance fields, its instance attribute) that are rarely in cache, and a loop that
    * branches on each answer before reading the next entry waits for those reads one entry at a time; this one lets
@@ -2315,18 +2309,8 @@ static void flat_instances(scene_flat *f) {
       const t3_instanced_mesh *im = (const t3_instanced_mesh *)f->obj[f->inst[q]];
       /* a hidden mesh is neither drawn nor cast, and no pass reads its sphere: checked once it is shown again (the
        * walk reads visible live, before any test) */
-      if (!im->mesh.base.visible) {
-        chg[j] = 0;
-        if (once) {
-          if (f->ndef == f->defcap) {
-            f->defcap = f->defcap ? f->defcap * 2 : 64;
-            f->idef = realloc(f->idef, (size_t)f->defcap * sizeof *f->idef);
-            T3_CHECK_ALLOC(f->idef);
-          }
-          f->idef[f->ndef++] = q;
-        }
-        continue;
-      }
+      f->iscal[f->inst[q]] = (uint8_t)(once && !im->mesh.base.visible);
+      if (!im->mesh.base.visible) { chg[j] = 0; continue; }
       const t3_attribute *a = f->iattr[q];
       uint32_t ver = a ? a->version : ~f->iver[q];   /* (no attribute: changed, as the scalar test said) */
       unsigned c = (unsigned)(im->instance_matrix != a) | (unsigned)(ver != f->iver[q]) | (unsigned)(im->count != f->icount[q]) |
@@ -2382,7 +2366,7 @@ static scene_flat *flatten_scene(t3_object *root) {
     return f;
   }
   f->n = f->ns = f->ninst = f->nskin = 0;
-  f->inst_frame = 0, f->ndef = 0; /* (a new list: its next render checks the instanced entries) */
+  f->inst_frame = 0; /* (a new list: its next render checks the instanced entries) */
   t3__flat_gen++;   /* (entries numbered by an earlier list are not this one's) */
   t3__flat_moved_n = 0;
   flat_add(f, root);
@@ -2481,7 +2465,7 @@ static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layer
      * are still projected, as three.js's projectObject */
     if (!(o->layers & camera_layers)) { i++; continue; }
     int k = f->sph[i];
-    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] ? f->vis[k] : -1;
+    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->vis[k] : -1;
     project_one(r, o, in_frustum);
     i++;
   }

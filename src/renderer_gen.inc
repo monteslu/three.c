@@ -1696,7 +1696,7 @@ static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera
     for (int q = 0; q < r->cast_list_n; q++) {
       int i = r->cast_list[q], k = f->sph[i];
       t3_object *o = f->obj[i];
-      gen_collect_caster(r, o, sc, batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] ? f->svis[k] : -1);
+      gen_collect_caster(r, o, sc, batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->svis[k] : -1);
     }
     return;
   }
@@ -1709,7 +1709,7 @@ static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera
     t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
     int k = f->sph[i];
-    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] ? f->svis[k] : -1;
+    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->svis[k] : -1;
     if (rec && o->cast_shadow && (!stale || in_frustum != 0) && (o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH || o->type == T3_BATCHED_MESH)) {
       if (r->cast_list_n == r->cast_list_cap) {
         r->cast_list_cap = r->cast_list_cap ? r->cast_list_cap * 2 : 1024;

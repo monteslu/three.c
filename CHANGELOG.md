@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.35 (2026-12-03)
+
+### Changed
+- **An instanced mesh hidden at a frame's first render is tested the scalar way** by a later render of the frame that finds it shown (its sphere taken then from its instances), where 0.187.34 kept a list of the hidden ones and checked it at every later render: in a city whose game hides most of its instanced meshes, that list cost about what the once-a-frame check saved (the browser profile of a Slop New York port route: `flat_instances` 0.55 ms a frame before 0.187.34, 0.75 with it). The flags are a byte per entry the walks read beside the culling result. test/test_inst_frame.c unchanged (its hidden-then-shown case passes the new way; its control must still fail).
+
 ## v0.187.34 (2026-12-03)
 
 ### Added
