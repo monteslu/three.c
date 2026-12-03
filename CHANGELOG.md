@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.31 (2026-12-03)
+
+### Fixed
+- **WebGPU: a texture whose pixels were dropped after its upload kept its old colour space** when the change came with a new version (the `needsUpdate` three.js code sets after changing `colorSpace`): with nothing to upload the new version was not taken, and the texture stayed in its old format for good. It now follows the change on the GPU, as it did without a new version and as GLES does. `test/test_texture_on_update.c` changes sRGB to none and back with a new version each time, on GLES and WebGPU (core and compatibility).
+
 ## v0.187.30 (2026-12-03)
 
 ### Added
