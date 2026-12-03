@@ -25,6 +25,13 @@ struct ulayout { uint32_t mask[T3_GEN_MAX_GROUPS]; WGPUPipelineLayout layout; };
  * same address). Every path that releases such a view bumps it, the ones
  * that remake a texture at a new size included. */
 static uint32_t view_epoch;
+/* A render's answers kept for its other draws: memo_epoch moves at every frame begun (an embedder may change anything
+ * between renders, nothing changes during one), buf_moves whenever a vertex buffer three.c made may have moved (an
+ * arena grown or started over, a vertex set or instance record made again): what a draw found earlier in the render
+ * holds while both are the same (t3_wgpu_geometry_interleaved, t3_wgpu_instance_record) */
+static uint32_t memo_epoch = 1, buf_moves;
+uint32_t t3_wgpu_memo_epoch(void) { return memo_epoch; }
+uint32_t t3_wgpu_buf_moves(void) { return buf_moves; }
 
 struct gen_wgpu_prog {
   WGPUShaderModule vs, fs;
@@ -884,6 +891,7 @@ void t3_wgpu_set_defer(t3_wgpu *w, bool on) { if (!on) t3_wgpu_flush(w); w->defe
 void t3_wgpu_set_encoder_hook(t3_wgpu *w, void (*fn)(void *user, uintptr_t enc, bool end), void *user) { w->enc_hook = fn, w->enc_hook_user = user; }
 void t3_wgpu_set_encoder(t3_wgpu *w, WGPUCommandEncoder enc) { t3_wgpu_flush(w); w->ext = enc; }
 void t3_wgpu_begin_frame(t3_wgpu *w, size_t estimate) {
+  memo_epoch++;
   /* a render that ran out of stream drew with another draw's data: the
    * buffer grows by what it lacked (the estimate does not see every draw:
    * shadow casters are walked during the render), and stays grown */
@@ -1254,6 +1262,7 @@ static WGPUBuffer attribute_buf(t3_wgpu *w, t3_attribute *a, bool index, uint32_
     return b->b;
   }
   if (!v) { v = calloc(1, sizeof *v); T3_CHECK_ALLOC(v); a->_wgpu = v; }
+  if (b && v->version == a->version) buf_moves++;   /* (a buffer moved with its contents unchanged: a draw kept with it plans again) */
   b = vb_select(w, v, padded, padded, index ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex);
   void *tmp = NULL;
   const void *data = a->array;
@@ -1350,6 +1359,7 @@ static struct rarena *arena_by_gen(t3_wgpu *w, uint32_t gen) {
 static uint32_t arena_take(t3_wgpu *w, struct rarena *A, uint32_t n) {
   while (((size_t)n * A->unit) & 3) n++;
   if (!A->vb || A->top + n > A->cap) {
+    buf_moves++;
     WGPUBufferUsage use = (A->index ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) | WGPUBufferUsage_CopySrc;
     bool restart = !A->vb || (A->top > 4 * (A->live + n) && A->cap >= (1u << 20));
     uint32_t keep = restart ? 0 : A->top;
@@ -1403,6 +1413,7 @@ WGPUBuffer t3_wgpu_index(t3_wgpu *w, t3_attribute *a, uint32_t *index_format, ui
   *index_format = u16 ? WGPUIndexFormat_Uint16 : WGPUIndexFormat_Uint32;
   struct rarena *A = v->iw == w ? arena_by_gen(w, v->igen) : NULL;
   if (!(v->imade && A && v->iver == a->version)) {
+    if (v->imade && v->iw != w) buf_moves++;   /* (made again for another renderer: a draw kept with the old place plans again) */
     bool changed = v->imade && v->iw == w;
     if (v->igen) arena_leave(v->iw, v->igen, v->in);
     v->igen = 0;
@@ -1451,6 +1462,13 @@ struct gpriv {
   const t3_attribute *a[IS]; uint32_t gver;
   int builds;        /* a geometry whose attributes keep changing is drawn from per-attribute buffers instead */
   bool off_for_good;
+  /* what the geometry held when its set was last found current: its version, its slots' and named attributes and
+   * their versions (the same again: the set's candidates are the same, and only the set's own check runs) */
+  bool seen;
+  uint32_t seen_gver; int seen_nn;
+  const t3_attribute *seen_a[IS]; uint32_t seen_v[IS];
+  /* this render's answer (memo_epoch, buf_moves, the renderer) */
+  uint32_t m_epoch, m_moves; t3_wgpu *m_w; WGPUBuffer m_buf;
 };
 static struct gpriv *gpriv_of(t3_geometry *g) {
   if (!g->_wgpu) { g->_wgpu = calloc(1, sizeof(struct gpriv)); T3_CHECK_ALLOC(g->_wgpu); }
@@ -1466,6 +1484,11 @@ static bool inter_attr(const t3_attribute *a, int count) {
 static bool inter_disabled(void) {
   static int off = -1;   /* T3_TEST_WGPU_SEPARATE=1: every attribute its own buffer (a test's comparison) */
   if (off < 0) off = getenv("T3_TEST_WGPU_SEPARATE") != NULL;
+  return off;
+}
+static bool inter_memo_off(void) {
+  static int off = -1;   /* T3_TEST_WGPU_MEMO_OFF=1: every draw checks its geometry and instance record in full (a test's reference) */
+  if (off < 0) off = getenv("T3_TEST_WGPU_MEMO_OFF") != NULL;
   return off;
 }
 static uint32_t attr_serial(t3_attribute *a) {
@@ -1533,11 +1556,31 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
   if (!pos || inter_disabled()) return NULL;
   struct gpriv *gp = gpriv_of(g);
   if (gp->off_for_good) return NULL;
+  if (gp->set && gp->m_w == w && gp->m_epoch == memo_epoch && gp->m_moves == buf_moves && !inter_memo_off()) {
+    /* (found earlier in this render, nothing moved since) */
+    struct iset *S = gp->set;
+    memcpy(off, S->off, sizeof S->off);
+    memcpy(named, gp->a + T3_ATTR_COUNT, sizeof(gp->a[0]) * (IS - T3_ATTR_COUNT));
+    *stride = S->stride;
+    *base = S->own ? 0 : S->base;
+    return gp->m_buf;
+  }
+  /* the geometry as it was when its set was last current (its version, the same attribute objects at the same
+   * versions): its candidates are the same; otherwise they are found again */
+  bool seen = gp->seen && gp->set && gp->seen_gver == g->version && g->named_count == gp->seen_nn && !inter_memo_off();
+  for (int s = 0; s < T3_ATTR_COUNT && seen; s++)
+    seen = g->attributes[s] == gp->seen_a[s] && (!g->attributes[s] || g->attributes[s]->version == gp->seen_v[s]);
+  for (int i = 0; i < g->named_count && seen; i++)
+    seen = g->named[i].attribute == gp->seen_a[T3_ATTR_COUNT + i] &&
+           (!g->named[i].attribute || g->named[i].attribute->version == gp->seen_v[T3_ATTR_COUNT + i]);
   /* the geometry's attributes as when it found its set (it holds them, so the same addresses are the same objects;
    * a slot changed, or an attribute by name set, moves its version) */
   const t3_attribute *cand[IS];
-  inter_candidates(g, pos->count, cand);
-  bool same = gp->set && gp->gver == g->version && !memcmp(cand, gp->a, sizeof cand);
+  bool same = seen;
+  if (!seen) {
+    inter_candidates(g, pos->count, cand);
+    same = gp->set && gp->gver == g->version && !memcmp(cand, gp->a, sizeof cand);
+  }
   if (!same) {
     uint32_t key[IS];
     for (int s = 0; s < IS; s++) {
@@ -1558,6 +1601,7 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
   bool current = S->made && (S->own ? S->vb && S->vb->current && S->w == w : A != NULL);
   for (int s = 0; s < IS && current; s++) current = !gp->a[s] || gp->a[s]->version == S->ver[s];
   if (!current) {
+    if (S->made && S->w != w) buf_moves++;
     bool changed = S->made && S->w == w;   /* (not its first making, nor an arena replaced: its attributes changed) */
     if (changed && ++gp->builds > 3) { gp->off_for_good = true; return NULL; }
     if (changed && ++S->remakes > ARENA_REMAKES) S->own = true;
@@ -1604,7 +1648,19 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
   memcpy(named, gp->a + T3_ATTR_COUNT, sizeof(gp->a[0]) * (IS - T3_ATTR_COUNT));
   *stride = S->stride;
   *base = S->own ? 0 : S->base;
-  return S->own ? S->vb->current->b : A->vb->current->b;
+  WGPUBuffer buf = S->own ? S->vb->current->b : A->vb->current->b;
+  /* (what the geometry holds now, and this render's answer) */
+  gp->seen = g->named_count <= IS - T3_ATTR_COUNT;
+  gp->seen_gver = g->version;
+  gp->seen_nn = g->named_count;
+  for (int s = 0; s < T3_ATTR_COUNT; s++) { gp->seen_a[s] = g->attributes[s]; gp->seen_v[s] = g->attributes[s] ? g->attributes[s]->version : 0; }
+  for (int i = 0; i < g->named_count && i < IS - T3_ATTR_COUNT; i++) {
+    const t3_attribute *a = g->named[i].attribute;
+    gp->seen_a[T3_ATTR_COUNT + i] = a;
+    gp->seen_v[T3_ATTR_COUNT + i] = a ? a->version : 0;
+  }
+  gp->m_w = w; gp->m_epoch = memo_epoch; gp->m_moves = buf_moves; gp->m_buf = buf;
+  return buf;
 }
 /* An InstancedMesh's instance inputs (its matrices, its colours and its geometry's per-instance attributes) side by
  * side, each instance's values together, as one instance record: a draw binds it once for every instance input the
@@ -1627,6 +1683,7 @@ struct irec {
   uint8_t nn, stride, off_color, off_named[T3_WGPU_IREC_NAMED];
   int n, remakes;
   float *mirror;                /* what the record holds (n x stride) */
+  uint32_t m_epoch, m_moves; t3_wgpu *m_w; WGPUBuffer m_buf;   /* this render's answer (memo_epoch, buf_moves, the renderer) */
   bool off_for_good, made, own;
   bool beside;                  /* allocated with the attribute's vbuf (freed with it) */
 };
@@ -1671,6 +1728,10 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   struct irec *R = mv->rec;
   if (!R) { R = calloc(1, sizeof *R); T3_CHECK_ALLOC(R); mv->rec = R; }
   if (R->off_for_good) return false;
+  if (R->made && R->m_w == w && R->m_epoch == memo_epoch && R->m_moves == buf_moves && R->g == g && !inter_memo_off()) {
+    out->buf = R->m_buf;   /* (found earlier in this render, nothing moved since) */
+    goto answer;
+  }
   const t3_attribute *ca = im->instance_color;
   struct rarena *A = R->own ? NULL : R->w == w ? arena_by_gen(w, R->gen) : NULL;
   bool current = R->made && (R->own ? R->vb && R->vb->current && R->w == w : A != NULL) && R->g == g && R->gver == g->version &&
@@ -1682,6 +1743,7 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     bool same_inputs = R->made && R->g == g && R->gver == g->version && R->color == ca && R->mver == ma->version &&
                        (!ca || R->cver == ca->version);
     for (int k = 0; k < R->nn && same_inputs; k++) same_inputs = R->named[k]->version == R->nver[k];
+    if (R->made && (same_inputs || R->w != w)) buf_moves++;
     bool changed = R->made && R->w == w && !same_inputs;   /* (not its first making, nor an arena replaced: its inputs changed) */
     /* the record before (its columns are kept for inputs whose version did not move) */
     float *m0 = R->made ? R->mirror : NULL;
@@ -1744,6 +1806,8 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     if (!R->own) A = arena_by_gen(w, R->gen);
   }
   out->buf = R->own ? R->vb->current->b : A->vb->current->b;
+  R->m_w = w; R->m_epoch = memo_epoch; R->m_moves = buf_moves; R->m_buf = out->buf;
+answer:
   out->base = R->own ? 0 : R->base;
   out->stride = R->stride;
   out->off_color = R->off_color;

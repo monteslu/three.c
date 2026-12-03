@@ -209,19 +209,252 @@ static void wgpu_viewport_copy(t3_renderer *r, int which) {
   t3_wgpu_begin_pass(w, &P);
 }
 
-static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camera *cam, t3_gen_gl *gl, const t3_material *state) {
-  if (gl->src->features & T3_GEN_TRANSM) wgpu_viewport_copy(r, state->side == T3_BACK_SIDE);
-  t3_object *o = it->object;
+/* ── render objects ─────────────────────────────────────────────────────
+ * As r187's RenderObject: what one (object, material, group, pass) draws with is kept from draw to draw, its program
+ * and its plan (pipeline, vertex buffers and offsets, index buffer), and a draw whose inputs are what they were reuses
+ * them instead of choosing the program, building the pipeline state and planning the buffers again. The inputs are
+ * held as a signature: the renderer's program inputs (lights, fog, environment, shadows; taken once a render stamp),
+ * the pass (formats, samples, flip, MRT, reversed depth), the material (all it holds and its textures' settings, taken
+ * once a frame; its side apart, which a render's backside pass changes), the object (receives shadow, instance
+ * attributes and their versions) and the geometry (its version, every attribute and its version, the index). A plan
+ * also holds only while no vertex buffer three.c made has moved (t3_wgpu_buf_moves). Skinned, morphed and batched
+ * draws plan every draw. */
+#define RO_VB 8
+struct wgpu_plan {
+  WGPURenderPipeline pipe;
+  WGPUBuffer vbs[RO_VB]; uint64_t voffs[RO_VB];
+  uint32_t base_vertex, first_instance, ifmt, ifirst;
+  WGPUBuffer ib;
+  int nvb, rec_n;    /* (rec_n: the instances the instance record holds, -1 none: a count above it plans again) */
+  uint32_t ufloat[T3_GEN_MAX_GROUPS];   /* (the textures the bind groups bound unfilterable: other ones plan again) */
+  uint8_t topology;
+};
+struct wgpu_ro {
+  const t3_object *o; const t3_material *m; const t3_group *grp;
+  uint32_t oid, mid, frame;   /* (frame: r->ro_frame of its last draw) */
+  uint8_t pass;
+  uint64_t ctx;                 /* (key) the renderer's program inputs and the pass's targets: a render with other lights, or a
+                                 * depth prepass, keeps render objects of its own */
+  bool planned;
+  uint64_t sig;                 /* the program's inputs (gl was chosen with them) */
+  uint64_t dsig, dsig_now;      /* the plan's inputs: the program's and every buffer's version (when planned, and now) */
+  t3_gen_gl *gl;
+  uint32_t moves;
+  struct wgpu_plan plan;
+};
+static bool ro_test_off(void) {
+  static int off = -1;   /* T3_TEST_RO_OFF=1: no render objects (every draw chooses and plans in full; a test's reference) */
+  if (off < 0) off = getenv("T3_TEST_RO_OFF") != NULL;
+  return off;
+}
+static int ro_test_verify(void) {
+  /* T3_TEST_RO_VERIFY=1: a draw that reuses its render object also chooses and plans in full and aborts on any
+   * difference (a check of the signature); =2: the signature leaves the material out and nothing is checked (a test's
+   * control, which a material changed between frames must catch) */
+  static int v = -1;
+  if (v < 0) { const char *e = getenv("T3_TEST_RO_VERIFY"); v = e ? atoi(e) : 0; }
+  return v;
+}
+static inline uint64_t ro_mix(uint64_t h, uint64_t v) { h = (h ^ v) * 0x9E3779B97F4A7C15ull; return h ^ (h >> 32); }
+static uint64_t ro_bytes(uint64_t h, const void *p, size_t n) {
+  const uint8_t *b = p;
+  size_t i = 0;
+  for (; i + 8 <= n; i += 8) { uint64_t v; memcpy(&v, b + i, 8); h = ro_mix(h, v); }
+  uint64_t t = 0;
+  memcpy(&t, b + i, n - i);
+  return ro_mix(h, t ^ (uint64_t)n << 56);
+}
+/* the material's signature: what chooses its program and its pipeline state (gen_state_key, gen_caster_program_b,
+ * wgpu_plan_draw) but its side, which a render's backside pass changes, and the settings of its textures the program
+ * depends on; taken once a frame. (Each value hashed on its own with its place and the hashes summed: no chain of
+ * multiplies; T3_TEST_RO_VERIFY=1 checks the choice it keeps.) */
+static uint64_t ro_texture(uint64_t h, uint64_t k, const t3_texture *t) {
+  h += ro_mix((uintptr_t)t, k * 0xD6E8FEB86659FD93ull);
+  if (t) {
+    h += ro_mix((uint64_t)(uint32_t)t->wrap_s | (uint64_t)(uint32_t)t->wrap_t << 16 | (uint64_t)(uint32_t)t->mag_filter << 32 | (uint64_t)(uint32_t)t->min_filter << 48,
+                (k + 1) * 0xD6E8FEB86659FD93ull);
+    h += ro_mix((uint64_t)(uint32_t)t->channel | (uint64_t)(uint32_t)t->format << 8 | (uint64_t)(uint32_t)t->mapping << 24 | (uint64_t)t->is_cube << 40 |
+                (uint64_t)(uint32_t)t->type << 48, (k + 2) * 0xD6E8FEB86659FD93ull);
+  }
+  return h;
+}
+static uint64_t ro_material_sig(t3_material *m) {
+  uint32_t epoch = t3_wgpu_memo_epoch();
+  if (m->_sig_epoch == epoch) return m->_sig;
+  uint64_t h = 0x51ED270B27D3A5C1ull, k = 0;
+#define MS(x) (h += ro_mix((uint64_t)(x), ++k * 0x9FB21C651E98DF25ull))
+#define MF(x) do { float f_ = (x); uint32_t u_; memcpy(&u_, &f_, 4); MS(u_); } while (0)
+  MS((uint64_t)m->type | (uint64_t)m->extension << 16 | (uint64_t)(uint32_t)m->combine << 32 | (uint64_t)(uint32_t)m->shadow_side << 40);
+  MS((uint64_t)m->transparent | (uint64_t)m->depth_test << 1 | (uint64_t)m->depth_write << 2 | (uint64_t)m->vertex_colors << 3 |
+     (uint64_t)m->flat_shading << 4 | (uint64_t)m->wireframe << 5 | (uint64_t)m->fog << 6 | (uint64_t)m->alpha_to_coverage << 7 |
+     (uint64_t)m->premultiplied_alpha << 8 | (uint64_t)m->color_write << 9 | (uint64_t)m->dithering << 10 | (uint64_t)m->size_attenuation << 11 |
+     (uint64_t)m->tone_mapped << 12 | (uint64_t)(uint32_t)m->depth_func << 16 | (uint64_t)(uint32_t)m->blending << 24);
+  MS((uint64_t)(uint32_t)m->blend_src | (uint64_t)(uint32_t)m->blend_dst << 16 | (uint64_t)(uint32_t)m->blend_equation << 32);
+  MS((uint64_t)(uint32_t)m->blend_src_alpha | (uint64_t)(uint32_t)m->blend_dst_alpha << 16 | (uint64_t)(uint32_t)m->blend_equation_alpha << 32);
+  MF(m->alpha_test); MF(m->clearcoat); MF(m->sheen); MF(m->diffuse_roughness); MF(m->iridescence); MF(m->anisotropy); MF(m->transmission);
+  const t3_texture *tx[] = { m->map, m->normal_map, m->ao_map, m->emissive_map, m->roughness_map, m->metalness_map, m->alpha_map,
+                             m->env_map, m->light_map, m->gradient_map, m->clearcoat_normal_map };
+  for (size_t i = 0; i < sizeof tx / sizeof tx[0]; i++) { h = ro_texture(h, k + 1, tx[i]); k += 3; }
+#undef MS
+#undef MF
+  m->_sig_epoch = epoch;
+  m->_sig = h;
+  return h;
+}
+/* the renderer's program inputs (once a render stamp: the lights are set up before a render's first draw) */
+static uint64_t ro_context(t3_renderer *r) {
+  if (r->ro_ctx_stamp == r->stamp && r->ro_ctx) return r->ro_ctx;
+  uint64_t h = 0x2545F4914F6CDD1Dull;
+  const t3_texture *e = r->environment;
+  h = ro_mix(h, (uintptr_t)e);
+  if (e) h = ro_bytes(h, e, sizeof *e);
+  h = ro_mix(h, (uintptr_t)r->fog);
+  if (r->fog) h = ro_mix(h, (uint64_t)r->fog->type);
+  h = ro_mix(h, (uint64_t)r->shadow_map_enabled | (uint64_t)r->forward_shadows << 1 | (uint64_t)r->cover_on << 2 | (uint64_t)r->auto_instancing << 3);
+  h = ro_mix(h, (uintptr_t)r->cover_ext); h = ro_mix(h, (uintptr_t)r->cover_hook); h = ro_mix(h, (uintptr_t)r->cover_user);
+  const int num[4] = { r->ls.num_dir, r->ls.num_point, r->ls.num_spot, r->ls.num_hemi };
+  t3_light *const *arr[4] = { r->ls.dir, r->ls.point, r->ls.spot, r->ls.hemi };
+  for (int t = 0; t < 4; t++) {
+    h = ro_mix(h, (uint64_t)num[t]);
+    for (int i = 0; i < num[t]; i++) {
+      const t3_light *l = arr[t][i];
+      h = ro_mix(h, (uintptr_t)l);
+      h = ro_mix(h, (uint64_t)l->base.cast_shadow | (uint64_t)(l->shadow != NULL) << 1);
+      h = ro_mix(h, (uintptr_t)l->ies_map);
+    }
+  }
+  h = ro_mix(h, (uint64_t)r->ls.num_dir_shadows << 32 | (uint64_t)r->ls.num_spot_shadows << 16 | (uint64_t)r->ls.num_point_shadows);
+  r->ro_ctx = h | 1;
+  r->ro_ctx_stamp = r->stamp;
+  return r->ro_ctx;
+}
+/* the draw's signatures (see above): the program's, returned, 0 when the draw is not kept (skinned, morphed, batched,
+ * another kind); and the plan's in *plan, the program's with the versions of every buffer the draw reads (instances
+ * moved every frame choose no program again) */
+static uint64_t ro_signature(t3_renderer *r, const render_item *it, uint8_t pass, uint64_t *plan, uint64_t *ctx) {
+  const t3_object *o = it->object;
+  const t3_geometry *g = it->geometry;
+  if (it->batch_count > 0 || (o->type != T3_MESH && o->type != T3_INSTANCED_MESH) || g->morph_count || !g->attributes[T3_ATTR_POSITION]) return 0;
+  /* (each value hashed on its own with its place, the hashes summed: no chain of multiplies a value long) */
+  uint64_t c = ro_context(r), h = 0x3C6EF372FE94F82Bull, v = 0x7F4A7C159E3779B9ull, k = 0;
+#define RO_H(acc, x) (acc += ro_mix((uint64_t)(x), ++k * 0xD6E8FEB86659FD93ull))
+  RO_H(c, (uint64_t)(uint32_t)r->wg_pass_format << 32 | (uint32_t)r->wg_depth_format);
+  RO_H(c, (uint64_t)r->wg_samples | (uint64_t)r->wg_flip << 8 | (uint64_t)r->rendering_shadows << 9 | (uint64_t)r->depth_prepass << 10 |
+          (uint64_t)r->reversed_depth << 11 | (uint64_t)r->gen_direct << 12 | (uint64_t)r->wg_mrt_blended << 13 |
+          (uint64_t)r->wg_mrt_n << 16 | (uint64_t)pass << 24 | (uint64_t)t3_gen_tables_serial() << 32);
+  for (int i = 0; i < r->wg_mrt_n; i++) RO_H(c, r->wg_mrt_fmt[i]);
+  RO_H(c, (uintptr_t)r->wgpu);
+  *ctx = ro_mix(c, 0xA0761D6478BD642Full);
+  if (ro_test_verify() != 2) RO_H(h, ro_material_sig(it->material));
+  RO_H(h, (uint64_t)it->material->side | (uint64_t)o->receive_shadow << 8 | (uint64_t)o->type << 16);
+  if (o->type == T3_INSTANCED_MESH) {
+    const t3_instanced_mesh *im = (const t3_instanced_mesh *)o;
+    RO_H(h, (uintptr_t)im->instance_matrix);
+    if (im->instance_matrix) RO_H(v, im->instance_matrix->version);
+    RO_H(h, (uintptr_t)im->instance_color);
+    if (im->instance_color) RO_H(v, im->instance_color->version);
+  }
+  RO_H(h, (uintptr_t)g);
+  RO_H(h, (uint64_t)g->id << 32 | g->version);
+  for (int s = 0; s < T3_ATTR_COUNT; s++) {
+    const t3_attribute *a = g->attributes[s];
+    if (!a) { k++; continue; }
+    RO_H(h, (uintptr_t)a ^ (uint64_t)a->item_size << 59);
+    RO_H(v, a->version);
+  }
+  RO_H(h, (uint64_t)g->named_count);
+  for (int i = 0; i < g->named_count; i++) {
+    const t3_attribute *a = g->named[i].attribute;
+    if (!a) { k++; continue; }
+    RO_H(h, (uintptr_t)a ^ (uint64_t)a->item_size << 59);
+    RO_H(v, a->version);
+  }
+  RO_H(h, (uintptr_t)g->index);
+  if (g->index) RO_H(v, g->index->version);
+#undef RO_H
+  h = ro_mix(h, 0x94D049BB133111EBull) | 1;
+  *plan = ro_mix(h, v);
+  return h;
+}
+static uint64_t ro_slot_hash(const t3_object *o, const t3_material *m, const t3_group *grp, uint8_t pass, uint64_t ctx) {
+  uint64_t h = ro_mix(ro_mix(ro_mix((uintptr_t)o, (uintptr_t)m), (uintptr_t)grp), pass ^ ctx);
+  return h ^ (h >> 29);
+}
+/* the table of render objects made again (cap pairs): the dense entries, those drawn in the last 120 renders kept when
+ * sweep is set (their objects may be gone otherwise: an entry only compares the object's address and id) */
+static bool ro_rehash(t3_renderer *r, uint32_t cap, bool sweep) {
+  uint32_t n = 0;
+  for (uint32_t i = 0; i < r->ro_n; i++)
+    if (!sweep || r->ro_frame - r->ro[i].frame < 120) r->ro[n++] = r->ro[i];
+  r->ro_n = n;
+  while (cap < 2 * (n + 1)) cap *= 2;
+  uint32_t *t = calloc((size_t)cap * 2, sizeof *t);
+  if (!t) return false;
+  for (uint32_t i = 0; i < n; i++) {
+    const struct wgpu_ro *e = &r->ro[i];
+    uint32_t h = (uint32_t)ro_slot_hash(e->o, e->m, e->grp, e->pass, e->ctx), k = h & (cap - 1);
+    while (t[k * 2 + 1]) k = (k + 1) & (cap - 1);
+    t[k * 2] = h; t[k * 2 + 1] = i + 1;
+  }
+  free(r->ro_slots);
+  r->ro_slots = t, r->ro_cap = cap;
+  return true;
+}
+/* the item's render object (made on its first draw), NULL when none can be kept; valid until the next one is asked */
+static struct wgpu_ro *ro_of(t3_renderer *r, const render_item *it, uint8_t pass, uint64_t ctx) {
+  if (ro_test_off()) return NULL;
+  if (!r->ro_frame) r->ro_frame = 1;
+  if (r->ro_frame - r->ro_swept > 600) { r->ro_swept = r->ro_frame; if (r->ro_slots && !ro_rehash(r, 256, true)) return NULL; }
+  if (!r->ro_slots || (r->ro_n + 1) * 2 > r->ro_cap) {
+    if (!ro_rehash(r, r->ro_cap ? r->ro_cap : 256, true)) return NULL;
+    if ((r->ro_n + 1) * 2 > r->ro_cap && !ro_rehash(r, r->ro_cap * 2, false)) return NULL;
+  }
+  const t3_object *o = it->object;
   const t3_material *m = it->material;
+  /* (the object remembers where its last render object of the pass was: tried first, by its key) */
+  uint32_t hint = o->_ro_hint[pass & 1];
+  if (hint && hint <= r->ro_n) {
+    struct wgpu_ro *e = &r->ro[hint - 1];
+    if (e->o == o && e->m == m && e->grp == it->group && e->pass == pass && e->ctx == ctx && e->oid == o->id && e->mid == m->id) {
+      e->frame = r->ro_frame;
+      return e;
+    }
+  }
+  uint32_t h = (uint32_t)ro_slot_hash(o, m, it->group, pass, ctx), mask = r->ro_cap - 1, k = h & mask;
+  for (;; k = (k + 1) & mask) {
+    uint32_t i = r->ro_slots[k * 2 + 1];
+    if (!i) break;
+    if (r->ro_slots[k * 2] != h) continue;
+    struct wgpu_ro *e = &r->ro[i - 1];
+    if (e->o == o && e->m == m && e->grp == it->group && e->pass == pass && e->ctx == ctx) {
+      if (e->oid != o->id || e->mid != m->id) { e->oid = o->id; e->mid = m->id; e->sig = e->dsig = 0; e->planned = false; }   /* (another object at the address) */
+      e->frame = r->ro_frame;
+      ((t3_object *)o)->_ro_hint[pass & 1] = i;
+      return e;
+    }
+  }
+  if (r->ro_n == r->ro_ecap) {
+    uint32_t cap = r->ro_ecap ? r->ro_ecap * 2 : 256;
+    struct wgpu_ro *grown = realloc(r->ro, (size_t)cap * sizeof *grown);
+    if (!grown) return NULL;
+    r->ro = grown, r->ro_ecap = cap;
+  }
+  struct wgpu_ro *e = &r->ro[r->ro_n++];
+  r->ro_slots[k * 2] = h; r->ro_slots[k * 2 + 1] = r->ro_n;
+  memset(e, 0, sizeof *e);
+  e->o = o; e->m = m; e->grp = it->group; e->pass = pass; e->ctx = ctx; e->oid = o->id; e->mid = m->id;
+  e->frame = r->ro_frame;
+  ((t3_object *)o)->_ro_hint[pass & 1] = r->ro_n;
+  return e;
+}
+
+/* the draw's plan: its pipeline, vertex buffers and index; false when the draw cannot be made (skipped) */
+static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl, const t3_material *state, const uint32_t *ufloat,
+                           struct wgpu_plan *P, WGPUBuffer *vbs, uint64_t *voffs) {
+  t3_object *o = it->object;
   t3_geometry *g = it->geometry;
   bool batched = it->batch_count > 0;
-  if (gl->render_stamp != r->stamp) { gen_fill_frame(r, gl, cam); gl->render_stamp = r->stamp; }
-  gen_set_aux(r, m);
-  gen_fill_draw(r, gl, m, o, batched);
-  r->ext_cam = cam;
-  if (!gen_fill_ext(r, gl, m, o)) { r->info.skipped++; return; }
   t3_wgpu *w = r->wgpu;
-  WGPURenderPassEncoder pass = t3_wgpu_pass_encoder(w);
   /* the pipeline state */
   t3_wgpu_state st;
   memset(&st, 0, sizeof st);
@@ -251,7 +484,6 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   st.a2c = state->alpha_to_coverage && st.samples > 1;   /* (r187 WebGPUPipelineUtils: alphaToCoverage && sampleCount > 1) */
   if (!st.depth) st.depth_test = st.depth_write = 0;
   /* vertex buffers in the manifest's attribute order */
-  WGPUBuffer vbs[16]; uint64_t voffs[16];
   int nvb = 0, ns = 0;
   uint32_t first_instance = 0;
   /* the geometry's interleaved buffer (its static float attributes side by side): one bind for all the program reads
@@ -267,6 +499,7 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   t3_wgpu_irec rec;
   bool use_rec = o->type == T3_INSTANCED_MESH && !batched && t3_wgpu_instance_record(w, (t3_instanced_mesh *)o, g, &rec) &&
                  ((t3_instanced_mesh *)o)->count <= rec.n;
+  P->rec_n = use_rec ? rec.n : -1;
   bool rec_bound = false;
   /* (the record's arena bound whole and the draw started at the record, unless the program reads instance_index, which
    * counts firstInstance: then bound at the record) */
@@ -310,11 +543,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
         else { voffs[nvb++] = 0; first_instance = mode == 2 ? 0 : (uint32_t)it->batch_offset; }
       }
       else if (o->type == T3_INSTANCED_MESH) { vbs[nvb] = t3_wgpu_attribute(w, ((t3_instanced_mesh *)o)->instance_matrix, false, NULL); voffs[nvb++] = 0; }
-      else return;
+      else return false;
       continue;
     }
     if (slot == T3_ATTR_IN_INSTANCE_COLOR) {
-      if (o->type != T3_INSTANCED_MESH || !((t3_instanced_mesh *)o)->instance_color) return;
+      if (o->type != T3_INSTANCED_MESH || !((t3_instanced_mesh *)o)->instance_color) return false;
       vbs[nvb] = t3_wgpu_attribute(w, ((t3_instanced_mesh *)o)->instance_color, false, NULL);
       voffs[nvb++] = 0;
       continue;
@@ -325,11 +558,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
 #define NAMED_SKIP() do { \
       gen_note(r, "a program reads a geometry attribute by name the geometry does not have (or not per vertex / per instance as drawn)"); \
       r->info.skipped++; \
-      return; \
+      return false; \
     } while (0)
     if (!ga) {   /* r187 would warn and draw garbage; three.c skips */
       if (slot == T3_ATTR_IN_NAMED) NAMED_SKIP();
-      return;
+      return false;
     }
     if (slot == T3_ATTR_IN_NAMED) {
       /* an InstancedBufferAttribute steps per instance: only on an InstancedMesh, one item an instance (WebGPU has no
@@ -376,12 +609,90 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
     else voffs[ib_at] = (uint64_t)ibase * istride * 4;
   }
   st.flip_y = r->wg_flip;
-  /* the bind groups first: the textures they bind decide the pipeline's layout (st.ufloat) */
-  if (!wgpu_bind_groups(r, gl, m, o, g, NULL, st.ufloat)) return;
+  /* (the bind groups, set first, decide the pipeline's layout: the float textures bound unfilterable) */
+  memcpy(st.ufloat, ufloat, sizeof st.ufloat);
+  memcpy(P->ufloat, ufloat, sizeof P->ufloat);
   WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
-  if (!p) { gen_note(r, "flip_y: a vertex program without the r187 clip-position epilogue"); return; }
-  t3_wgpu_set_pipeline(w, p);
-  for (int k = 0; k < nvb; k++) t3_wgpu_set_vertex_buffer(w, k, vbs[k], voffs[k]);
+  if (!p) { gen_note(r, "flip_y: a vertex program without the r187 clip-position epilogue"); return false; }
+  P->pipe = p;
+  P->nvb = nvb;
+  P->base_vertex = base_vertex;
+  P->first_instance = first_instance;
+  P->topology = st.topology;
+  P->ib = NULL; P->ifmt = P->ifirst = 0;
+  if (g->index) P->ib = t3_wgpu_index(w, g->index, &P->ifmt, &P->ifirst);
+  return true;
+}
+
+/* the render object's plan holds: made, no buffer moved since, an instance count the instance record still covers */
+static bool ro_reusable(const struct wgpu_ro *ro, const t3_object *o) {
+  return ro->planned && ro->dsig == ro->dsig_now && ro->moves == t3_wgpu_buf_moves() &&
+         (o->type != T3_INSTANCED_MESH || ro->plan.rec_n < 0 || ((const t3_instanced_mesh *)o)->count <= ro->plan.rec_n);
+}
+/* caster_of: a shadow caster's state, the material under r187's shadow overrides: overrideMaterial.side =
+ * material.shadowSide ?? shadowSide[material.side], opaque, depth tested and written */
+static void caster_of(t3_material *state, const t3_material *src) {
+  static const t3_side flip[3] = { T3_BACK_SIDE, T3_FRONT_SIDE, T3_DOUBLE_SIDE };
+  *state = *src;
+  state->side = src->shadow_side >= 0 ? (t3_side)src->shadow_side : flip[src->side];
+  state->transparent = false;
+  state->blending = T3_NO_BLENDING;
+  state->depth_test = state->depth_write = true;
+  state->color_write = true;
+}
+/* one draw with program gl; state: the material whose render state (side, depth, blending) applies, or NULL for a
+ * shadow caster's (caster_of the item's material, copied only when the draw plans) */
+static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camera *cam, t3_gen_gl *gl, const t3_material *state,
+                           struct wgpu_ro *ro) {
+  t3_material cstate;
+  bool caster = !state;
+  if (caster) state = it->material;   /* (its side, for a transmission copy: no caster program has one) */
+  if (gl->src->features & T3_GEN_TRANSM) wgpu_viewport_copy(r, state->side == T3_BACK_SIDE);
+  t3_object *o = it->object;
+  const t3_material *m = it->material;
+  t3_geometry *g = it->geometry;
+  bool batched = it->batch_count > 0;
+  if (gl->render_stamp != r->stamp) { gen_fill_frame(r, gl, cam); gl->render_stamp = r->stamp; }
+  gen_set_aux(r, m);
+  gen_fill_draw(r, gl, m, o, batched);
+  r->ext_cam = cam;
+  if (!gen_fill_ext(r, gl, m, o)) { r->info.skipped++; return; }
+  t3_wgpu *w = r->wgpu;
+  WGPURenderPassEncoder pass = t3_wgpu_pass_encoder(w);
+  /* the bind groups first: the textures they bind decide the pipeline's layout (the plan's ufloat) */
+  uint32_t ufloat[T3_GEN_MAX_GROUPS] = { 0 };
+  if (!wgpu_bind_groups(r, gl, m, o, g, NULL, ufloat)) return;
+  /* the plan: the render object's when its inputs are what they were and no buffer moved, else made (and kept) */
+  struct wgpu_plan local, *P = &local;
+  WGPUBuffer lvbs[16]; uint64_t lvoffs[16];
+  const WGPUBuffer *vbs = lvbs;
+  const uint64_t *voffs = lvoffs;
+  if (ro && ro_reusable(ro, o) && !memcmp(ufloat, ro->plan.ufloat, sizeof ufloat)) {
+    P = &ro->plan;
+    vbs = P->vbs; voffs = P->voffs;
+    if (ro_test_verify() == 1) {
+      if (caster) caster_of(&cstate, it->material);
+      if (!wgpu_plan_draw(r, it, gl, caster ? &cstate : state, ufloat, &local, lvbs, lvoffs)) { fprintf(stderr, "three.c render object check: %s: the plan kept, the draw now skipped\n", gl->src->state); abort(); }
+      bool same = local.pipe == P->pipe && local.nvb == P->nvb && local.base_vertex == P->base_vertex && local.first_instance == P->first_instance &&
+                  local.ib == P->ib && local.ifmt == P->ifmt && local.ifirst == P->ifirst;
+      for (int k = 0; same && k < P->nvb; k++) same = lvbs[k] == P->vbs[k] && lvoffs[k] == P->voffs[k];
+      if (!same) { fprintf(stderr, "three.c render object check: %s: the kept plan differs from the plan made now\n", gl->src->state); abort(); }
+    }
+  } else {
+    if (caster) caster_of(&cstate, it->material);
+    if (!wgpu_plan_draw(r, it, gl, caster ? &cstate : state, ufloat, &local, lvbs, lvoffs)) { if (ro) ro->planned = false; return; }
+    if (ro && local.nvb <= RO_VB) {
+      ro->plan = local;
+      memcpy(ro->plan.vbs, lvbs, sizeof(WGPUBuffer) * (size_t)local.nvb);
+      memcpy(ro->plan.voffs, lvoffs, sizeof(uint64_t) * (size_t)local.nvb);
+      ro->moves = t3_wgpu_buf_moves();
+      ro->dsig = ro->dsig_now;
+      ro->planned = true;
+    } else if (ro) ro->planned = false;
+  }
+  t3_wgpu_set_pipeline(w, P->pipe);
+  for (int k = 0; k < P->nvb; k++) t3_wgpu_set_vertex_buffer(w, k, vbs[k], voffs[k]);
+  uint32_t base_vertex = P->base_vertex, first_instance = P->first_instance;
   /* draw range x group range, as issue_draw */
   int total = g->index ? g->index->count : g->attributes[T3_ATTR_POSITION]->count;
   int start = g->draw_start, end = g->draw_count < 0 ? total : g->draw_start + g->draw_count;
@@ -396,33 +707,62 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   int instances = batched ? it->batch_count : o->type == T3_INSTANCED_MESH ? ((t3_instanced_mesh *)o)->count : 1;
   if (o->type == T3_BATCHED_MESH && g->index) {
     /* the runs of visible instances (t3__batched_runs), each one draw */
-    uint32_t fmt, first;
-    WGPUBuffer ib = t3_wgpu_index(w, g->index, &fmt, &first);
-    t3_wgpu_set_index_buffer(w, ib, fmt);
+    t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
     const int *runs;
     bool tr = state->transparent && !r->rendering_shadows;
     int nr = t3__batched_runs((t3_batched_mesh *)o, r->rendering_shadows ? &r->shadow_frustum : &r->frustum, tr ? &cam->matrix_world_inverse : NULL, &runs);
     for (int k = 0; k < nr; k++) {
-      wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)runs[k * 2 + 1], 1, first + (uint32_t)runs[k * 2], (int32_t)base_vertex, 0);
+      wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)runs[k * 2 + 1], 1, P->ifirst + (uint32_t)runs[k * 2], (int32_t)base_vertex, 0);
       r->info.calls++;
       r->info.triangles += (unsigned)(runs[k * 2 + 1] / 3);
     }
     return;
   }
   if (g->index) {
-    uint32_t fmt, first;
-    WGPUBuffer ib = t3_wgpu_index(w, g->index, &fmt, &first);
-    t3_wgpu_set_index_buffer(w, ib, fmt);
-    wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, first + (uint32_t)start, (int32_t)base_vertex, first_instance);
+    t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
+    wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, P->ifirst + (uint32_t)start, (int32_t)base_vertex, first_instance);
   } else {
     wgpuRenderPassEncoderDraw(pass, (uint32_t)count, (uint32_t)instances, (uint32_t)start + base_vertex, first_instance);
   }
   r->info.calls++;
-  if (st.topology == 0) r->info.triangles += (unsigned)(count / 3 * instances);
+  if (P->topology == 0) r->info.triangles += (unsigned)(count / 3 * instances);
+}
+/* the program a draw takes: its render object's while its signature holds, else chosen (and kept) */
+static t3_gen_gl *ro_program(t3_renderer *r, const render_item *it, struct wgpu_ro *ro, uint8_t pass, uint64_t sig) {
+  t3_gen_gl *gl = ro && ro->sig == sig ? ro->gl : NULL;
+  if (gl && ro_test_verify() == 1) {
+    t3_gen_gl *now = pass ? gen_caster_program_b(r, it->object, it->geometry, it->material, false) : gen_pick(r, it->material, it->object, it->geometry, false);
+    if (now != gl) { fprintf(stderr, "three.c render object check: the kept program %s differs from the one chosen now (%s)\n", gl->src->state, now ? now->src->state : "none"); abort(); }
+  }
+  if (gl) return gl;
+  gl = pass ? gen_caster_program_b(r, it->object, it->geometry, it->material, it->batch_count > 0)
+            : gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+  if (ro) {
+    if (ro->sig != sig || ro->gl != gl) ro->planned = false;
+    ro->sig = gl ? sig : 0;   /* (no program: chosen again next time, noted and counted again as now) */
+    ro->gl = gl;
+  }
+  return gl;
+}
+/* a shadow caster's draw (count > 0: an auto-instanced group, its matrices at offset in the pass's instance stream), with
+ * the material's state under r187's shadow overrides: overrideMaterial.side = material.shadowSide ??
+ * shadowSide[material.side], opaque, depth tested and written; the state is copied only when the draw plans */
+static void wgpu_cast_one(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_material *src, const t3_group *grp,
+                          const t3_camera *sc, int count, int offset) {
+  render_item it = { o, g, (t3_material *)src, grp, 0, 0, count, offset };
+  it.gen_off = -1;
+  uint64_t dsig = 0, ctx = 0, sig = ro_test_off() ? 0 : ro_signature(r, &it, 1, &dsig, &ctx);
+  struct wgpu_ro *ro = sig ? ro_of(r, &it, 1, ctx) : NULL;
+  if (ro) ro->dsig_now = dsig;
+  t3_gen_gl *gl = ro_program(r, &it, ro, 1, sig);
+  if (gl) wgpu_draw_prog(r, &it, sc, gl, NULL, ro);
 }
 static void wgpu_draw_item(t3_renderer *r, const render_item *it, const t3_camera *cam) {
-  t3_gen_gl *gl = gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
-  if (gl) wgpu_draw_prog(r, it, cam, gl, it->material);
+  uint64_t dsig = 0, ctx = 0, sig = ro_test_off() ? 0 : ro_signature(r, it, 0, &dsig, &ctx);
+  struct wgpu_ro *ro = sig ? ro_of(r, it, 0, ctx) : NULL;
+  if (ro) ro->dsig_now = dsig;
+  t3_gen_gl *gl = ro_program(r, it, ro, 0, sig);
+  if (gl) wgpu_draw_prog(r, it, cam, gl, it->material, ro);
 }
 
 /* r187's shadow pass on WebGPU (ShadowNode / PointShadowNode with the
@@ -583,6 +923,7 @@ static void wgpu_destination(t3_renderer *r, wgpu_dest *d) {
 
 static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   t3_wgpu *w = r->wgpu;
+  if (!++r->ro_frame) r->ro_frame = 1;   /* (render objects: the renders drawn) */
   int items = r->opaque.n + r->transparent.n + 4;
   /* each shadow pass (a light, or a point light's face) draws its casters
    * too, from the same stream */

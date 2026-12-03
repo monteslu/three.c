@@ -287,6 +287,11 @@ struct t3_renderer {
   void *wg_cast_inst;
   void **wg_inst_slot;   /* the instance stream batched draws read: &wg_inst, or &wg_cast_inst while casters draw */
   void *wg_dfg, *wg_inst, *wg_quad, *wg_color, *wg_depth, *wg_out;
+  /* WebGPU render objects (renderer_wgpu.inc): an open-addressed table of what each (object, material, group, pass)
+   * drew with, ro_frame the renders drawn, ro_ctx the renderer's program inputs (taken at ro_ctx_stamp) */
+  struct wgpu_ro *ro; uint32_t ro_n, ro_ecap;   /* (the render objects, dense) */
+  uint32_t *ro_slots, ro_cap;                    /* (the table: pairs of a hash tag and an index + 1, ro_cap pairs) */
+  uint32_t ro_frame, ro_swept, ro_ctx_stamp; uint64_t ro_ctx;
   int wg_out_format;
   bool exact_output;   /* t3_renderer_set_exact_output: always r187's output pass */
   int wg_pass_format, wg_depth_format, wg_samples;
@@ -483,6 +488,8 @@ void t3_renderer_destroy(t3_renderer *r) {
   t3_wgpu_floats_free(&r->wg_inst);
   t3_wgpu_floats_free(&r->wg_cast_inst);
   t3_wgpu_floats_free(&r->wg_quad);
+  free(r->ro);
+  free(r->ro_slots);
   t3_wgpu_destroy(r->wgpu);
 #else
   for (int i = 0; i < r->gen_n; i++) t3_gen_gl_free(r->gen[i].gl);

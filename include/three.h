@@ -561,6 +561,10 @@ typedef struct t3_material {
   /* material.name (not owned; GLTFLoader sets the glTF material's name, owned
    * by the t3_gltf; Material.clone keeps it) */
   const char *name;
+  /* internal: the renderer's signature of the material (all it holds and its textures' settings), taken once a frame
+   * (_sig_epoch) for its render objects */
+  uint32_t _sig_epoch;
+  uint64_t _sig;
 } t3_material;
 enum { T3_MULTIPLY_OPERATION = 0, T3_MIX_OPERATION = 1, T3_ADD_OPERATION = 2 };
 
@@ -623,6 +627,7 @@ struct t3_object {
   uint32_t _world_version, _parent_wv;
   uint32_t _ws_world;       /* internal: the _world_version the cached world sphere (_ws) was taken at */
   uint32_t _flat_gen; int _flat_i;   /* internal: the renderer's flattened scene entry (src/internal.h t3__flat_moved) */
+  uint32_t _ro_hint[2];     /* internal: where its last WebGPU render objects were (renderer_wgpu.inc ro_of), checked before use */
   /* a subclass's updateMatrixWorld override: runs first, then the default */
   void (*on_update_matrix_world)(t3_object *);
   /* internal: position, quaternion, scale as last composed into matrix by

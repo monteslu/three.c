@@ -143,7 +143,7 @@ static void pm_pass(t3_renderer *r, struct pm187 *p, t3_render_target *rt, int f
     t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth, .load_color = false, .load_depth = false,
                        .clear = { cc.r, cc.g, cc.b, r->clear_alpha }, .vw = s, .vh = s };
     t3_wgpu_begin_pass(wg, &P);
-    wgpu_draw_prog(r, &it, cam, gl, mat);
+    wgpu_draw_prog(r, &it, cam, gl, mat, NULL);
     t3_wgpu_end_pass(wg);
     t3_wgpu_end_frame(wg);
     r->target = saved;
@@ -268,7 +268,7 @@ static void pm_apply(t3_renderer *r, struct pm187 *p, t3_render_target *rt, t3_r
         for (int f = 0; f < 6; f++) {
           wgpuRenderPassEncoderSetViewport(t3_wgpu_pass_encoder(wg), (float)(f * s), (float)y, (float)s, (float)s, 0, 1);
           r->stamp++; /* a stamp of its own a draw: before the renderer's first render every stamp is 0 */
-          wgpu_draw_prog(r, &it, p->faces[f], gl, mat);
+          wgpu_draw_prog(r, &it, p->faces[f], gl, mat, NULL);
         }
       }
       t3_wgpu_end_pass(wg);
@@ -509,7 +509,7 @@ static void gen_background(t3_renderer *r, t3_scene *scene, const t3_camera *cam
   it.material = mesh->materials[0];
   it.gen_off = -1;
 #ifdef T3_WGPU
-  if (r->wgpu) { wgpu_draw_prog(r, &it, cam, gl, it.material); r->aux.bg = NULL; return; }
+  if (r->wgpu) { wgpu_draw_prog(r, &it, cam, gl, it.material, NULL); r->aux.bg = NULL; return; }
 #endif
   gen_draw_gl(r, &it, cam, gl, it.material);
   r->aux.bg = NULL;

@@ -461,6 +461,7 @@ t3_material *t3_material_clone(const t3_material *src) {
   memcpy((char *)m + 2 * sizeof(int), (const char *)src + 2 * sizeof(int), sizeof *m - 2 * sizeof(int));
   m->id = id;
   m->version = 1;
+  m->_sig_epoch = 0;
   t3_retain(m->map); t3_retain(m->normal_map); t3_retain(m->ao_map); t3_retain(m->emissive_map);
   t3_retain(m->roughness_map); t3_retain(m->metalness_map); t3_retain(m->alpha_map);
   t3_retain(m->env_map);

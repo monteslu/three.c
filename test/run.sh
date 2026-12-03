@@ -552,6 +552,27 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
       elif [ $st != 0 ]; then echo "ok    test_uniform_array_wgpu_control"; else echo "FAIL  test_uniform_array_wgpu_control (the control passed)"; fail=1; fi
     fi
   fi
+  # render objects: twenty frames of changes a game makes between renders draw what every draw chosen and planned in
+  # full draws (T3_TEST_RO_OFF=1), also with every reuse checked (T3_TEST_RO_VERIFY=1); the control leaves the material
+  # out of the signature (T3_TEST_RO_VERIFY=2) and must fail. Its programs: a table of its own (test/render-objects-states.txt)
+  mkdir -p build/test/rotab
+  if node tools/gen-project-table.mjs --name rotab --out build/test/rotab --states test/render-objects-states.txt \
+       --cache build/test/rotab/cache --extend tools/extensions/tint.mjs >/dev/null 2>&1; then
+    "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_render_objects.c \
+      build/test/rotab/rotab_gl.c build/test/rotab/rotab_wgpu.c build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn \
+      -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_render_objects
+    set +e; T3_TEST_RO_OFF=1 T3_TEST_WGPU_MEMO_OFF=1 ./build/test/test_wgpu_render_objects --write build/test/ro-full.bin > build/test/test_wgpu_render_objects.log 2>&1; st=$?
+    if [ $st = 0 ]; then ./build/test/test_wgpu_render_objects --compare build/test/ro-full.bin >> build/test/test_wgpu_render_objects.log 2>&1; st=$?; fi
+    if [ $st = 0 ]; then T3_TEST_RO_VERIFY=1 ./build/test/test_wgpu_render_objects --compare build/test/ro-full.bin >> build/test/test_wgpu_render_objects.log 2>&1; st=$?; fi; set -e
+    if [ $st = 0 ]; then echo "ok    test_wgpu_render_objects"; elif [ $st = 77 ]; then echo "skip  test_wgpu_render_objects (no WebGPU adapter)"
+    else echo "FAIL  test_wgpu_render_objects"; grep -v '^Warning' build/test/test_wgpu_render_objects.log; fail=1; fi
+    set +e; T3_TEST_RO_VERIFY=2 ./build/test/test_wgpu_render_objects --compare build/test/ro-full.bin > build/test/test_wgpu_render_objects_control.log 2>&1; st=$?; set -e
+    if [ $st = 77 ]; then echo "skip  test_wgpu_render_objects_control (no WebGPU adapter)"
+    elif [ $st != 0 ] && grep -q "the picture differs from the one drawn in full" build/test/test_wgpu_render_objects_control.log; then echo "ok    test_wgpu_render_objects_control"
+    else echo "FAIL  test_wgpu_render_objects_control (the control passed)"; fail=1; fi
+  else
+    echo "FAIL  test_wgpu_render_objects (gen-project-table)"; fail=1
+  fi
   # a WebGPU renderer makes no GL call when destroyed (a dual cart traps on one); the control, a GLES renderer, must fail
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_destroy.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_destroy

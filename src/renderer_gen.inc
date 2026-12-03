@@ -12,7 +12,11 @@ static void gen_draw_gl(t3_renderer *r, const render_item *it, const t3_camera *
 static void gen_set_aux(t3_renderer *r, const t3_material *m);
 static void gen_background(t3_renderer *r, t3_scene *scene, const t3_camera *cam);
 #ifdef T3_WGPU
-static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camera *cam, struct t3_gen_gl *gl, const t3_material *state);
+struct wgpu_ro;
+static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camera *cam, struct t3_gen_gl *gl, const t3_material *state,
+                           struct wgpu_ro *ro);
+static void wgpu_cast_one(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_material *src, const t3_group *grp,
+                          const t3_camera *sc, int count, int offset);
 #endif
 static bool gen_note(t3_renderer *r, const char *what) {
   if (!r->has_error) {
@@ -1628,24 +1632,13 @@ static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera
  * now on WebGPU, collected on GLES */
 static void gen_cast_one(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_material *src, const t3_group *grp,
                          const t3_camera *sc, int count, int offset) {
+#ifdef T3_WGPU
+  if (r->wgpu) { wgpu_cast_one(r, o, g, src, grp, sc, count, offset); return; }
+#endif
   t3_gen_gl *gl = gen_caster_program_b(r, o, g, src, count > 0);
   if (!gl) return;
   render_item it = { o, g, (t3_material *)src, grp, 0, 0, count, offset };
   it.gen_off = -1;
-#ifdef T3_WGPU
-  if (r->wgpu) {
-    /* overrideMaterial.side = material.shadowSide ?? shadowSide[material.side] */
-    static const t3_side flip[3] = { T3_BACK_SIDE, T3_FRONT_SIDE, T3_DOUBLE_SIDE };
-    t3_material state = *src;
-    state.side = src->shadow_side >= 0 ? (t3_side)src->shadow_side : flip[src->side];
-    state.transparent = false;
-    state.blending = T3_NO_BLENDING;
-    state.depth_test = state.depth_write = true;
-    state.color_write = true;
-    wgpu_draw_prog(r, &it, sc, gl, &state);
-    return;
-  }
-#endif
   if (r->cast_n == r->cast_cap) {
     r->cast_cap = r->cast_cap ? r->cast_cap * 2 : 64;
     r->cast = realloc(r->cast, sizeof *r->cast * (size_t)r->cast_cap);

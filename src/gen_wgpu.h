@@ -212,6 +212,11 @@ WGPUTextureFormat t3_wgpu_depth_format(const t3_wgpu *w);
 
 /* Internal diagnostics and owned stream cleanup. */
 unsigned t3_wgpu_vertex_buffer_creates(const t3_wgpu *w);
+/* the frames begun (any renderer's) and the times a vertex buffer three.c made may have moved (an arena grown or
+ * started over, a vertex set, instance record or index made again): a render object's plan holds while both are the
+ * same as when it was made, and its inputs' versions are */
+uint32_t t3_wgpu_memo_epoch(void);
+uint32_t t3_wgpu_buf_moves(void);
 void t3_wgpu_floats_free(void **slot);
 
 #endif
