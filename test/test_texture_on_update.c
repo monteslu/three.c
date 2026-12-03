@@ -161,6 +161,24 @@ static void run(t3_renderer *r, bool wgpu, const char *api) {
   draw(r, wgpu, &c, made);
   free_scene(&c);
   check(differ(live, made) < 0.001, api, "and back to sRGB draws as the texture uploaded as sRGB", differ(live, made));
+  /* the same with a new version (three.js code sets needsUpdate after changing colorSpace): nothing to upload, the
+   * colour space still followed */
+  b.tex->color_space = T3_NO_COLOR_SPACE;
+  b.tex->version++;
+  draw(r, wgpu, &b, live);
+  c = make_scene(false, true, T3_LINEAR_MIPMAP_LINEAR, 1);
+  draw(r, wgpu, &c, made);
+  free_scene(&c);
+  check(differ(live, made) < 0.001, api, "sRGB to none with a new version after the drop draws as the texture uploaded as none",
+        differ(live, made));
+  check(differ(live, kept) > 0.03, api, "(and changes the picture)", differ(live, kept));
+  b.tex->color_space = T3_SRGB_COLOR_SPACE;
+  b.tex->version++;
+  draw(r, wgpu, &b, live);
+  c = make_scene(true, true, T3_LINEAR_MIPMAP_LINEAR, 1);
+  draw(r, wgpu, &c, made);
+  free_scene(&c);
+  check(differ(live, made) < 0.001, api, "and back to sRGB with a new version", differ(live, made));
   check(updates == 1, api, "no upload for any of it", updates);
   free_scene(&b);
 }

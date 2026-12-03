@@ -1866,7 +1866,10 @@ static void tex_recolor(t3_wgpu *w, t3_texture *t, struct tex *x, WGPUTextureFor
 }
 WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
   struct tex *x = t->_wgpu;
-  if (x && x->version == t->version) {
+  /* (a new version with no pixels to upload, the needsUpdate that follows a colour space change on a texture whose
+   * onUpdate dropped them, is the same texture: its colour space is followed below, as GL does, and the version taken) */
+  if (x && (x->version == t->version || !t->pixels)) {
+    x->version = t->version;
     /* (an uploaded texture's pixels dropped by its onUpdate: a colour space change is followed on the GPU) */
     bool rgba8 = x->fmt == WGPUTextureFormat_RGBA8Unorm || x->fmt == WGPUTextureFormat_RGBA8UnormSrgb;
     if (rgba8 && !t->pixels && !t->is_cube && t->depth == 0 && x->layers == 1 && !x->borrowed_t) {
