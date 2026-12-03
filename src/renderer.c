@@ -86,6 +86,7 @@ typedef struct {
   uint32_t morph_version;
   int pv_n;
   uint32_t refreshed;   /* the draw_epoch its attributes were last checked in */
+  uint32_t program_epoch;   /* program_epoch when its VAOs were made (vaos_stale) */
 } geometry_gl;
 /* Bumped by each public call that draws (render, render_depth): attribute
  * versions only change between such calls, so a geometry drawn again in the
@@ -408,6 +409,18 @@ static void tu_forget_active(void);
 /* bumped when a release deletes VAOs (no renderer at hand): GL may hand the
  * name out again, so a renderer's remembered binding (bind_vao) is stale */
 static uint32_t vao_epoch;
+/* Bumped when a GLES renderer is destroyed (its programs deleted). The VAOs on geometries and InstancedMeshes are
+ * shared by every renderer of the context and outlive it; NVIDIA's driver (580 and 595) draws nothing from such a VAO
+ * at the next renderer's first frame (an InstancedMesh caster drawn after a plain one lost its shadow), though GL
+ * leaves nothing undefined there and Mesa and AMD draw it. A VAO made before the bump is made again at its next use
+ * (vaos_stale), as a new geometry version would. T3_TEST_KEEP_VAOS=1 keeps them (a test's control). */
+static uint32_t program_epoch = 1;
+static bool keep_vaos(void) {
+  static int on = -1;
+  if (on < 0) on = getenv("T3_TEST_KEEP_VAOS") != NULL;
+  return on;
+}
+static bool vaos_stale(const geometry_gl *gg) { return gg->program_epoch != program_epoch && !keep_vaos(); }
 static void gl_release(uint32_t kind, void *thing) {
   switch (kind) {
   case T3_KIND_GEOMETRY: {
@@ -519,6 +532,7 @@ void t3_renderer_destroy(t3_renderer *r) {
 #else
   bool gl = true;
 #endif
+  if (gl) program_epoch++;   /* (the shared VAOs it drew from are made again: vaos_stale) */
   if (gl && r->out_fbo) { glDeleteFramebuffers(1, &r->out_fbo); glDeleteTextures(1, &r->out_tex); glDeleteRenderbuffers(1, &r->out_depth); }
   if (gl && r->out_vao) { glDeleteVertexArrays(1, &r->out_vao); glDeleteBuffers(1, &r->out_vbo); }
   if (gl && r->dfg_tex) glDeleteTextures(1, &r->dfg_tex);
@@ -1114,7 +1128,7 @@ static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool
   {
     t3_instanced_mesh *im = (t3_instanced_mesh *)o;
     geometry_gl *gg = im->_gl;
-    if (gg && (gg->geometry_version != g->version || (im->instance_color != NULL) != gg->instance_color_bound)) {
+    if (gg && (gg->geometry_version != g->version || (im->instance_color != NULL) != gg->instance_color_bound || vaos_stale(gg))) {
       delete_program_vaos(r, gg);
       glDeleteVertexArrays(1, &gg->vao);
       if (r->cur_vao == gg->vao) r->cur_vao = 0;
@@ -1126,6 +1140,7 @@ static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool
       T3_CHECK_ALLOC(gg);
       gg->vao = build_vao(r, g, im);
       gg->geometry_version = g->version;
+      gg->program_epoch = program_epoch;
       gg->instance_color_bound = im->instance_color != NULL;
       im->_gl = gg;
     }
@@ -1186,11 +1201,14 @@ static bool use_named_geometry(t3_renderer *r, t3_object *o, t3_geometry *g, con
  * the plain VAO is bound only when asked. */
 static void use_plain_geometry(t3_renderer *r, t3_geometry *g, bool bind) {
   geometry_gl *gg = g->_gl;
-  if (gg && gg->geometry_version != g->version) {
+  GLuint morph_tex = 0;
+  uint32_t morph_version = 0;
+  if (gg && (gg->geometry_version != g->version || vaos_stale(gg))) {
     delete_program_vaos(r, gg);
     glDeleteVertexArrays(1, &gg->vao);
     if (gg->batch_vao) glDeleteVertexArrays(1, &gg->batch_vao);
     if (r->cur_vao == gg->vao || r->cur_vao == gg->batch_vao) r->cur_vao = 0;
+    morph_tex = gg->morph_tex, morph_version = gg->morph_version;   /* (kept: gen_morph_texture checks its version) */
     free(gg);
     gg = g->_gl = NULL;
   }
@@ -1199,6 +1217,8 @@ static void use_plain_geometry(t3_renderer *r, t3_geometry *g, bool bind) {
     T3_CHECK_ALLOC(gg);
     gg->vao = build_vao(r, g, NULL);
     gg->geometry_version = g->version;
+    gg->program_epoch = program_epoch;
+    gg->morph_tex = morph_tex, gg->morph_version = morph_version;
     g->_gl = gg;
   }
   /* A batch draw does not need the plain VAO bound, except to re-upload an

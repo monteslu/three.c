@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.36 (2026-12-03)
+
+### Fixed
+- **A renderer made after another one was destroyed in the same GL context drew its first frame without some shadows on NVIDIA** (driver 580 and 595: an InstancedMesh caster drawn after a plain mesh's cast nothing; the second frame was right, and Mesa and AMD drew both frames right). Geometries and InstancedMeshes keep their VAOs for every renderer of the context, and the new renderer drew from VAOs the destroyed one's programs had drawn from. Destroying a GLES renderer now has those VAOs made again at their next use, as a new geometry version does (a geometry's morph texture is kept through it, where a new version used to leak it). `test/test_vao_successor.c` models that driver (a draw from a VAO drawn with a deleted program draws nothing) and its control, the VAOs kept (`T3_TEST_KEEP_VAOS=1`), must fail. `test_cast_memo` caught it there (917 texels from a fresh renderer's picture) and passes there now, as `test_vao_successor` does; with the VAOs kept both fail on that driver.
+
 ## v0.187.35 (2026-12-03)
 
 ### Changed
