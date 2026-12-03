@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "internal.h"
+void t3__world_flat_forget(const t3_object *o); /* (the flattened world walk, below) */
 
 void (*t3__gl_release)(uint32_t kind, void *thing);
 void (*t3__wgpu_release)(uint32_t kind, void *thing);
@@ -1052,6 +1053,7 @@ static void object_free(t3_object *o) {
     break;
   default: break;
   }
+  t3__world_flat_forget(o);
   free(o);
 }
 
@@ -1395,9 +1397,153 @@ static void update_world(t3_object *o, bool force, bool parent_identity) {
   for (int i = 0; i < o->child_count; i++) update_world(o->children[i], force, ident);
 }
 
+/* The same walk over a flattened copy of the tree: the objects in depth-first order with their parents' entries, kept
+ * while the scene graph holds still (t3__graph_epoch), so a large scene's update reads an array instead of chasing
+ * children pointers, and a parent's "is its world the identity" is kept against its _world_version instead of read
+ * from its matrix again for each child. Every object goes through the steps update_world gives it, in the same
+ * order; an object with an on_update_matrix_world override takes its subtree through update_world itself (the
+ * override may change the graph, and the rest of the walk then continues there). T3_WORLD_WALK=tree (read once):
+ * the recursive walk (a test control). */
+typedef struct world_flat {
+  t3_object *root;
+  uint32_t graph;
+  int n, cap;
+  t3_object **o;
+  int *parent, *end;          /* the parent's entry (-1: the root); one past the entry's subtree */
+  uint8_t *rec, *ident;       /* this walk: its world recomputed (its children are forced); its world is the identity */
+  uint32_t *ident_wv;         /* the _world_version ident[] was taken at (+1; 0: never) */
+} world_flat;
+static world_flat wflat[4];
+static int wflat_next;
+uint32_t t3__world_flat_builds; /* (test_world_flat) */
+
+static void wflat_push(world_flat *w, t3_object *o, int parent) {
+  if (w->n == w->cap) {
+    w->cap = w->cap ? w->cap * 2 : 256;
+    w->o = realloc(w->o, (size_t)w->cap * sizeof *w->o);
+    w->parent = realloc(w->parent, (size_t)w->cap * sizeof *w->parent);
+    w->end = realloc(w->end, (size_t)w->cap * sizeof *w->end);
+    w->rec = realloc(w->rec, (size_t)w->cap);
+    w->ident = realloc(w->ident, (size_t)w->cap);
+    w->ident_wv = realloc(w->ident_wv, (size_t)w->cap * sizeof *w->ident_wv);
+    T3_CHECK_ALLOC(w->o); T3_CHECK_ALLOC(w->parent); T3_CHECK_ALLOC(w->end); T3_CHECK_ALLOC(w->rec);
+    T3_CHECK_ALLOC(w->ident); T3_CHECK_ALLOC(w->ident_wv);
+  }
+  int i = w->n++;
+  w->o[i] = o, w->parent[i] = parent, w->ident_wv[i] = 0;
+  for (int k = 0; k < o->child_count; k++) wflat_push(w, o->children[k], i);
+  w->end[i] = w->n;
+}
+
+static world_flat *wflat_of(t3_object *root) {
+  for (int i = 0; i < 4; i++)
+    if (wflat[i].root == root) {
+      if (wflat[i].graph != t3__graph_epoch) {
+        wflat[i].n = 0;
+        wflat_push(&wflat[i], root, -1);
+        wflat[i].graph = t3__graph_epoch;
+        t3__world_flat_builds++;
+      }
+      return &wflat[i];
+    }
+  world_flat *w = &wflat[wflat_next];
+  wflat_next = (wflat_next + 1) & 3;
+  w->root = root;
+  w->n = 0;
+  wflat_push(w, root, -1);
+  w->graph = t3__graph_epoch;
+  t3__world_flat_builds++;
+  return w;
+}
+
+/* a forgotten object must not be found again by its address (src/core.c object free) */
+void t3__world_flat_forget(const t3_object *o) {
+  for (int i = 0; i < 4; i++)
+    if (wflat[i].root == o) wflat[i].root = NULL, wflat[i].n = 0;
+}
+
+/* (test_world_flat: t3__world_walk 1 = the tree walk, 2 = the flat walk with its children never forced, the control) */
+int t3__world_walk = -1;
+static bool world_walk_tree(void) {
+  if (t3__world_walk < 0) { const char *e = getenv("T3_WORLD_WALK"); t3__world_walk = e && !strcmp(e, "tree"); }
+  return t3__world_walk == 1;
+}
+
+static void update_world_flat(t3_object *root, bool force, bool parent_identity) {
+  world_flat *w = wflat_of(root);
+  uint32_t graph = t3__graph_epoch;
+  for (int i = 0; i < w->n; i++) {
+    t3_object *o = w->o[i];
+    int p = w->parent[i];
+    bool f = p < 0 ? force : w->rec[p] && t3__world_walk != 2, pid = p < 0 ? parent_identity : w->ident[p];
+    if (o->on_update_matrix_world) {
+      /* (its override first, then the default walk of its subtree, as update_world does) */
+      update_world(o, f, pid);
+      if (t3__graph_epoch != graph) {
+        /* the override changed the graph: the objects after it are walked by the tree (they are where the graph
+         * says now), and the flat copy is made again next time */
+        for (int j = w->end[i]; j < w->n; j++)
+          if (w->parent[j] < i || w->parent[j] >= w->end[i]) {
+            int q = w->parent[j];
+            update_world(w->o[j], q < 0 ? force : w->rec[q], q < 0 ? parent_identity : w->ident[q]);
+            j = w->end[j] - 1;
+          }
+        return;
+      }
+      /* (its subtree is done: its entries keep what they need for nothing after it) */
+      w->rec[i] = 0, w->ident[i] = 0;
+      i = w->end[i] - 1;
+      continue;
+    }
+    bool rec = false;
+    if (o->matrix_world_external) {
+      o->matrix_world_needs_update = false;
+    } else {
+      if (o->matrix_auto_update) update_matrix_if_changed(o);
+      uint32_t pwv = o->parent ? o->parent->_world_version : 0;
+      if (f && !o->matrix_world_needs_update && o->_world_computed && o->_parent_wv == pwv) f = false;
+      if (o->matrix_world_needs_update || f) {
+        o->_parent_wv = pwv;
+        o->_world_computed = true;
+#ifdef T3_F64_MATH
+        (void)pid;
+        world_d(o, o->_mwd);
+        round16(o->matrix_world.e, o->_mwd);
+#else
+        if (!o->parent || pid) o->matrix_world = o->matrix;
+        else t3_mat4_multiply(&o->matrix_world, &o->parent->matrix_world, &o->matrix);
+#endif
+        o->_world_version++;
+        t3__flat_moved(o);
+        t3__world_recomputes++;
+        world_sphere_now(o);
+        if (o->child_count || (o->type != T3_PERSPECTIVE_CAMERA && o->type != T3_ORTHOGRAPHIC_CAMERA)) t3__world_epoch++;
+        camera_world_changed(o);
+        o->matrix_world_needs_update = false;
+        rec = true;
+      }
+    }
+    w->rec[i] = rec;
+    if (o->child_count) {
+#ifdef T3_F64_MATH
+      w->ident[i] = 0;
+#else
+      /* (an embedder's world is read each time: it is written without a version where three.c cannot see it) */
+      if (o->matrix_world_external || w->ident_wv[i] != o->_world_version + 1) {
+        w->ident[i] = mat4_is_identity(&o->matrix_world);
+        w->ident_wv[i] = o->matrix_world_external ? 0 : o->_world_version + 1;
+      }
+#endif
+    }
+  }
+}
+
 void t3_object_update_matrix_world(void *p, bool force) {
   t3_object *o = p;
-  update_world(o, force, o->parent && mat4_is_identity(&o->parent->matrix_world));
+  bool pid = o->parent && mat4_is_identity(&o->parent->matrix_world);
+  /* (a single object or a small tree walks as fast recursively) */
+  if (world_walk_tree() || o->child_count == 0) update_world(o, force, pid);
+  else update_world_flat(o, force, pid);
 }
 
 void t3_object_set_trs_d(void *p, const double pos[3], const double q[4], const double s[3]) {
