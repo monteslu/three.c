@@ -1565,6 +1565,11 @@ typedef struct t3_external_target {
    * the caller reads. The map is drawn through the camera's projection as always, so what is drawn is unchanged;
    * a caster wholly outside the box is not drawn. NULL: the camera's projection. Other renders: ignored. */
   const float *cull_projection;
+  /* WebGPU, samples > 1, not keep_multisampled: the multisampled colour (and MRT) samples are not stored when the
+   * render's pass ends, only resolved (r187 RenderTarget storeMultisampledColorBuffer = false): the embedder reads the
+   * resolve views only and loads none of the multisampled ones later. A render that copies its colour mid-pass (a
+   * transmissive material) stores them all the same (its pass goes on loading them). GLES: ignored. */
+  bool discard_multisampled;
 } t3_external_target;
 /* t3_external_target has the MRT attachments and t3_renderer_set_mrt exists (an embedder can test for it) */
 #define T3_EXTERNAL_TARGET_MRT 1
@@ -1572,6 +1577,8 @@ typedef struct t3_external_target {
 #define T3_EXTERNAL_TARGET_KEEP_MULTISAMPLED 1
 /* t3_external_target has cull_projection (an embedder can test for it) */
 #define T3_EXTERNAL_TARGET_CULL_PROJECTION 1
+/* t3_external_target has discard_multisampled (an embedder can test for it) */
+#define T3_EXTERNAL_TARGET_DISCARD_MULTISAMPLED 1
 /* t3_renderer_render_prepass draws on WebGPU too (an embedder can test for it) */
 #define T3_WGPU_DEPTH_PREPASS 1
 /* Occlusion culling from an earlier frame's depth (an embedder's hierarchical depth, read back from the GPU).

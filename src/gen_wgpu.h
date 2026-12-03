@@ -74,6 +74,9 @@ typedef struct {
   /* MRT: extra colour attachments (locations 1..mrt_n), loaded with load_color, else cleared to 0 */
   int mrt_n;
   WGPUTextureView mrt[3], mrt_resolve[3];
+  /* MSAA: the multisampled colour (and MRT) attachments are not stored at the pass's end, only resolved: nothing
+   * reads the samples after it (t3_external_target.discard_multisampled) */
+  bool discard_msaa;
 } t3_wgpu_pass;
 void t3_wgpu_begin_frame(t3_wgpu *w, size_t stream_estimate);
 void t3_wgpu_begin_pass(t3_wgpu *w, const t3_wgpu_pass *p);
@@ -96,6 +99,7 @@ void t3_wgpu_set_vertex_buffer(t3_wgpu *w, int slot, WGPUBuffer b, uint64_t off)
 void t3_wgpu_set_index_buffer(t3_wgpu *w, WGPUBuffer b, uint32_t fmt);
 void t3_wgpu_flush(t3_wgpu *w);        /* submits an open deferred frame */
 void t3_wgpu_submitted(t3_wgpu *w);
+unsigned t3_wgpu_msaa_discards(const t3_wgpu *w);
 void t3_wgpu_counters(const t3_wgpu *w, unsigned out[3]);   /* bind groups made, pass sets, sets skipped */    /* the embedder submitted its encoder (t3_renderer_wgpu_submit) */
 void t3_wgpu_set_defer(t3_wgpu *w, bool on);
 void t3_wgpu_set_encoder_hook(t3_wgpu *w, void (*fn)(void *user, uintptr_t enc, bool end), void *user);

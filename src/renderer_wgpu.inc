@@ -178,6 +178,16 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
 /* transmission's framebuffer copy on WebGPU: the pass ends, the colour
  * attachment drawn so far is copied (with its mipmaps), and the pass goes on
  * with LOAD, as r187 WebGPUBackend.copyFramebufferToTexture */
+/* a draw of this render's lists copies the colour mid-pass (transmission) */
+static bool wgpu_lists_transmit(const t3_renderer *r) {
+  const render_list *ls[2] = { &r->opaque, &r->transparent };
+  for (int l = 0; l < 2; l++)
+    for (int i = 0; i < ls[l]->n; i++) {
+      const t3_material *m = ls[l]->items[i].material;
+      if (m && m->type == T3_MESH_PHYSICAL_MATERIAL && m->transmission > 0) return true;
+    }
+  return false;
+}
 static void wgpu_viewport_copy(t3_renderer *r, int which) {
   if (r->vp_done[which]) return;
   r->vp_done[which] = true;
@@ -602,6 +612,8 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   }
   /* t3_renderer_render_transparent: over what the opaque render (and the embedder) drew, nothing cleared */
   if (r->transparent_only) P.load_color = P.load_depth = true;
+  /* the samples not stored, unless a transmissive draw copies the colour mid-pass (the pass then goes on loading them) */
+  if (D.ext && r->ext_target.discard_multisampled && D.resolve && !wgpu_lists_transmit(r)) P.discard_msaa = true;
   const t3_render_target *rt = r->target;
   if (rt) {
     /* the target's own viewport and scissor (top-left origin, as r187) */
@@ -715,6 +727,8 @@ void t3_renderer_wgpu_defer(t3_renderer *r, bool on) { if (r->wgpu) t3_wgpu_set_
 /* (tests) the WebGPU work counters: bind groups made, pass state set, sets skipped */
 unsigned t3__wgpu_vertex_buffer_creates(t3_renderer *r);
 unsigned t3__wgpu_vertex_buffer_creates(t3_renderer *r) { return r->wgpu ? t3_wgpu_vertex_buffer_creates(r->wgpu) : 0; }
+unsigned t3__wgpu_msaa_discards(t3_renderer *r);
+unsigned t3__wgpu_msaa_discards(t3_renderer *r) { return r->wgpu ? t3_wgpu_msaa_discards(r->wgpu) : 0; }
 void t3__wgpu_counters(t3_renderer *r, unsigned out[3]);
 void t3__wgpu_counters(t3_renderer *r, unsigned out[3]) { if (r->wgpu) t3_wgpu_counters(r->wgpu, out); else out[0] = out[1] = out[2] = 0; }
 void t3_renderer_wgpu_submit(t3_renderer *r) { if (r->wgpu) t3_wgpu_submitted(r->wgpu); }

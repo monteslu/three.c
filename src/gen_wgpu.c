@@ -103,6 +103,7 @@ struct t3_wgpu {
   /* what the embedder hooks cost (t3__wgpu_counters, test_wgpu_external):
    * bind groups made, pass state set and set calls skipped */
   unsigned n_bg_made, n_sets, n_sets_skipped;
+  unsigned n_msaa_discards;   /* passes whose multisampled colour was resolved and not stored (t3__wgpu_msaa_discards) */
   unsigned n_vertex_buffers_made;
   struct vbuse *vertex_uses;
   /* what the open pass has bound (t3_wgpu_set_*): a draw re-sets only what
@@ -963,7 +964,8 @@ WGPUBuffer t3_wgpu_stream_buffer(t3_wgpu *w) { return w->stream; }
 uint32_t t3_wgpu_stage_serial(const t3_wgpu *w) { return w->stage_serial; }
 void t3_wgpu_begin_pass(t3_wgpu *w, const t3_wgpu_pass *p) {
   WGPURenderPassColorAttachment ca = { .view = p->color, .resolveTarget = p->resolve, .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-    .loadOp = p->load_color ? WGPULoadOp_Load : WGPULoadOp_Clear, .storeOp = WGPUStoreOp_Store,
+    .loadOp = p->load_color ? WGPULoadOp_Load : WGPULoadOp_Clear,
+    .storeOp = p->discard_msaa && p->resolve ? WGPUStoreOp_Discard : WGPUStoreOp_Store,
     .clearValue = { p->clear[0], p->clear[1], p->clear[2], p->clear[3] } };
   WGPURenderPassDepthStencilAttachment da = { .view = p->depth, .depthLoadOp = p->load_depth ? WGPULoadOp_Load : WGPULoadOp_Clear,
     .depthStoreOp = WGPUStoreOp_Store, .depthClearValue = p->depth_clear_set ? p->clear_depth : w->reversed ? 0.0f : 1.0f };
@@ -976,13 +978,16 @@ void t3_wgpu_begin_pass(t3_wgpu *w, const t3_wgpu_pass *p) {
   int nc = p->color ? 1 : 0;
   for (int k = 0; p->color && k < p->mrt_n && k < 3; k++)
     cas[nc++] = (WGPURenderPassColorAttachment){ .view = p->mrt[k], .resolveTarget = p->mrt_resolve[k], .depthSlice = WGPU_DEPTH_SLICE_UNDEFINED,
-      .loadOp = p->load_color ? WGPULoadOp_Load : WGPULoadOp_Clear, .storeOp = WGPUStoreOp_Store, .clearValue = { 0, 0, 0, 0 } };
+      .loadOp = p->load_color ? WGPULoadOp_Load : WGPULoadOp_Clear,
+      .storeOp = p->discard_msaa && p->mrt_resolve[k] ? WGPUStoreOp_Discard : WGPUStoreOp_Store, .clearValue = { 0, 0, 0, 0 } };
   WGPURenderPassDescriptor d = { .colorAttachmentCount = (size_t)nc, .colorAttachments = cas, .depthStencilAttachment = p->depth ? &da : NULL };
   w->pass = wgpuCommandEncoderBeginRenderPass(w->enc, &d);
+  if (p->discard_msaa && p->resolve) w->n_msaa_discards++;
   if (p->vw > 0) wgpuRenderPassEncoderSetViewport(w->pass, (float)p->vx, (float)p->vy, (float)p->vw, (float)p->vh, p->dmax > 0 ? p->dmin : 0, p->dmax > 0 ? p->dmax : 1);
   if (p->scissor) wgpuRenderPassEncoderSetScissorRect(w->pass, (uint32_t)p->sx, (uint32_t)p->sy, (uint32_t)p->sw, (uint32_t)p->sh);
 }
 WGPURenderPassEncoder t3_wgpu_pass_encoder(t3_wgpu *w) { return w->pass; }
+unsigned t3_wgpu_msaa_discards(const t3_wgpu *w) { return w->n_msaa_discards; }
 void t3_wgpu_counters(const t3_wgpu *w, unsigned out[3]) { out[0] = w->n_bg_made; out[1] = w->n_sets; out[2] = w->n_sets_skipped; }
 void t3_wgpu_set_pipeline(t3_wgpu *w, WGPURenderPipeline p) {
   if (w->bound.pipe == p) { w->n_sets_skipped++; return; }

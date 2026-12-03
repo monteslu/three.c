@@ -175,7 +175,8 @@ static void glass_frame(t3_renderer *r, const t3_external_target *et, WGPUTextur
   t3_release(glass); t3_release(g); t3_release(m); t3_release(bar); t3_release(sun); t3_release(cam); t3_release(s);
 }
 
-void t3__wgpu_counters(t3_renderer *r, unsigned out[3]);   /* (renderer_wgpu.inc) */
+void t3__wgpu_counters(t3_renderer *r, unsigned out[3]);
+unsigned t3__wgpu_msaa_discards(t3_renderer *r);   /* (renderer_wgpu.inc) */
 unsigned t3__wgpu_vertex_buffer_creates(t3_renderer *r);
 static int fails;
 static void check(bool ok, const char *what) { printf("%s  %s\n", ok ? "ok  " : "FAIL", what); if (!ok) fails++; }
@@ -467,6 +468,28 @@ int main(void) {
     int ng = differ(gref, gend, false), ngm = differ(gref, gmid, false);
     printf("      keep_multisampled with transmission: %d texels differ from one render (before the later resolve: %d)\n", ng, ngm);
     check(!memcmp(gref, gend, sizeof gref), "keep_multisampled: transmission's copy resolves first; the final picture is one render's");
+    /* discard_multisampled: the samples resolved and not stored (r187 storeMultisampledColorBuffer false) give the
+     * same picture; a render with a transmission copy mid-pass stores them all the same. The control
+     * (T3_TEST_CONTROL=1) leaves the flag off and the check that the pass discarded fails. */
+    {
+      static uint8_t dref[S * S * 4], dglass[S * S * 4];
+      ke.load_color = ke.load_depth = false;
+      ke.keep_multisampled = false;
+      ke.discard_multisampled = !control;
+      unsigned d0 = t3__wgpu_msaa_discards(r);
+      t3_renderer_set_external_target(r, &ke);
+      t3_renderer_render(r, scene, cam);
+      t3_renderer_wgpu_submit(r);
+      read_back(ct, false, dref);
+      unsigned d1 = t3__wgpu_msaa_discards(r);
+      check(!memcmp(kref, dref, sizeof kref), "discard_multisampled: the resolved picture is the stored render's");
+      check(d1 == d0 + 1, "discard_multisampled: the render's pass discarded its samples");
+      glass_frame(r, &ke, ct, dglass);
+      unsigned d2 = t3__wgpu_msaa_discards(r);
+      check(!memcmp(gref, dglass, sizeof gref), "discard_multisampled: a render with transmission draws the same glass");
+      check(d2 == d1, "discard_multisampled: a render with a transmission copy keeps its samples (its pass goes on loading them)");
+      ke.discard_multisampled = false;
+    }
     t3_release(empty);
     wgpuTextureViewRelease(mcv); wgpuTextureViewRelease(mdv);
     wgpuTextureRelease(mc); wgpuTextureRelease(mdt);

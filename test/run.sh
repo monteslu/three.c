@@ -312,7 +312,8 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_CONTROL=1 ./build/test/test_wgpu_external > build/test/test_wgpu_external_control.log 2>&1; st=$?; set -e
   if [ $st = 77 ]; then echo "skip  test_wgpu_external_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  keep_multisampled: the render left its resolve view untouched" build/test/test_wgpu_external_control.log \
-    && grep -q "FAIL  depth prepass: no colour written" build/test/test_wgpu_external_control.log; then echo "ok    test_wgpu_external_control"
+    && grep -q "FAIL  depth prepass: no colour written" build/test/test_wgpu_external_control.log \
+    && grep -q "FAIL  discard_multisampled: the render's pass discarded its samples" build/test/test_wgpu_external_control.log; then echo "ok    test_wgpu_external_control"
   else echo "FAIL  test_wgpu_external_control (the control passed)"; fail=1; fi
   # t3_renderer_render_objects_lit through an external target and encoder: the lit, shadowed set drawn alone equals the
   # scene with the rest hidden, byte for byte; its control (T3_TEST_CONTROL=1: the set drawn unlit) must fail on that check

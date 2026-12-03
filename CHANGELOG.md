@@ -8,6 +8,7 @@ tag's commit message.
 ## v0.187.29 (2026-12-03)
 
 ### Added
+- **Multisampled colour resolved without being stored**: `t3_external_target.discard_multisampled` (WebGPU) ends the render's pass with the colour and MRT samples resolved and not stored, as r187's `storeMultisampledColorBuffer = false`, for an embedder that reads only the resolve views; a render whose transmissive draw copies the colour mid-pass stores them all the same. `T3_EXTERNAL_TARGET_DISCARD_MULTISAMPLED` tests for it. `test/test_wgpu_external.c`: the same pictures with and without, the glass with transmission included; its control leaves the flag off and the check that the pass discarded must fail.
 - **Occlusion culling from an earlier frame's depth**: `t3_renderer_set_occlusion` takes an embedder's grid of the farthest view depth over the screen (read back from the GPU a frame or two late) with the camera and view-projection it was drawn with; a render through that camera leaves out the objects whose bounding sphere lies wholly behind the grid where it falls, its rectangle widened by the eye's travel since (`sweep` over the nearest depth the rectangle holds, `dilate`, `grow`). Spheres reaching the eye, not wholly inside that view or over a quarter of it are kept; depth passes and other cameras are not affected. `t3_renderer_occlusion_stats` counts the spheres tested and culled; `T3_OCCLUSION` tests for it. `test/test_occlusion.c` (GLES) with a control that gives the grid to another camera and must fail.
 
 ## v0.187.28 (2026-12-02)
