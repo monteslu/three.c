@@ -162,7 +162,6 @@ typedef struct t3_gen_gl {
   struct { const char *name; uint8_t location; } named[T3_GEN_MAX_NAMED];
   /* WebGPU: where each group's block was last streamed (t3_wgpu_stream_keep) */
   uint32_t wtok[T3_GEN_MAX_GROUPS], woff[T3_GEN_MAX_GROUPS];
-  uint8_t *wlast[T3_GEN_MAX_GROUPS];   /* WebGPU: the block as last streamed (a draw whose block is the same keeps its offset) */
   unsigned render_stamp;   /* the render the frame ops were last run for */
   struct gen_wgpu_prog *wg;   /* the WebGPU half (gen_wgpu.c), NULL on GLES */
   /* WebGPU: each group's textures (manifest order) by kind */
