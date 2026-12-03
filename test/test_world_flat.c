@@ -15,6 +15,8 @@ extern int t3__world_walk;
 extern uint32_t t3__world_flat_builds;
 
 typedef struct { t3_scene *scene; t3_object **all; int n; } world;
+static void *junk[64000];
+static int n_junk;
 static uint32_t rng = 12345;
 static uint32_t rnd(void) { rng = rng * 1664525u + 1013904223u; return rng >> 8; }
 static float rf(void) { return (float)(rnd() % 10000) / 10000.0f; }
@@ -38,6 +40,7 @@ static void build(world *w, uint32_t seed) {
       t3_object_add(ga, gb);
       w->all[w->n++] = gb;
       for (int c = 0; c < 70; c++) {
+        junk[n_junk++] = malloc(64 + rnd() % 4096); /* (scattered in memory, as a game's objects are among everything else it makes) */
         t3_mesh *me = t3_mesh_new(g, m);
         me->base.position = t3_v3(rf(), rf(), rf());
         me->base.scale = t3_v3(1 + rf(), 1, 1);
@@ -122,6 +125,7 @@ int main(void) {
     tt += now_ms() - t0;
   }
   printf("world walk of %d objects: flat %.3f ms, tree %.3f ms (flat copies made: %u)\n", flat.n, tf / 200, tt / 200, t3__world_flat_builds);
+  for (int i = 0; i < n_junk; i++) free(junk[i]);
   if (bad) { printf("FAIL test_world_flat: %d object(s) differ from the tree walk\n", bad); return 1; }
   printf("ok test_world_flat\n");
   return 0;
