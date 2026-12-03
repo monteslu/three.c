@@ -49,6 +49,19 @@ static int differ(const uint8_t *a, const uint8_t *b) {
   return n;
 }
 
+/* T3_TEST_DUMP=<dir>: every picture written there as a PPM (to look at a failure on a machine of its own) */
+static void dump(const char *name, const uint8_t *px) {
+  const char *dir = getenv("T3_TEST_DUMP");
+  if (!dir) return;
+  char path[512];
+  snprintf(path, sizeof path, "%s/%s.ppm", dir, name);
+  FILE *f = fopen(path, "wb");
+  if (!f) return;
+  fprintf(f, "P6 %d %d 255\n", W, H);
+  for (int y = H - 1; y >= 0; y--) for (int x = 0; x < W; x++) fwrite(px + (y * W + x) * 4, 1, 3, f);
+  fclose(f);
+}
+
 static float swell = 0.4f;
 static void fill_swell(t3_extension_ctx *c, void *user) { (void)user; t3_extension_set_uniform(c, "swell", &swell, 1); }
 
@@ -159,6 +172,7 @@ int main(void) {
   CHECK(d == 0, "the table registered: %d texels differ from a fresh renderer's second picture (box %d,%d-%d,%d, up to %d levels)", d, bx0, by0, bx1, by1, dmax);
   d = differ(ref, ref2);
   CHECK(d == 0, "a fresh renderer's first and second pictures of a still scene differ at %d texels (box %d,%d-%d,%d, up to %d levels)", d, bx0, by0, bx1, by1, dmax);
+  dump("p1", p1); dump("p2", p2); dump("p3", p3); dump("p4", p4); dump("fresh1", ref); dump("fresh2", ref2);
   t3_renderer_destroy(f);
   t3_release(bm); t3_release(cam); t3_release(scene);
   free(others);
