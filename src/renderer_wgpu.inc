@@ -932,6 +932,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   t3_wgpu_begin_frame(w, (size_t)items * passes * 2048);
   if (r->inst_n) t3_wgpu_floats(w, &r->wg_inst, r->inst, (size_t)r->inst_n * INST_FLOATS);
   wgpu_shadow_maps(r, scene);
+  material_hook_colour_again(r);
   wgpu_dest D;
   wgpu_destination(r, &D);
   bool bg_color = scene->has_background && !scene->background_texture;

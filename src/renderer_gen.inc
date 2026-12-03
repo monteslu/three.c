@@ -1592,7 +1592,12 @@ static void gen_collect_caster(t3_renderer *r, t3_object *o, const t3_camera *sc
       for (int k = 0; k < (mesh->material_count > 1 && g->group_count ? g->group_count : 1); k++) {
         const t3_group *grp = mesh->material_count > 1 && g->group_count ? &g->groups[k] : NULL;
         int mi = grp ? grp->material_index : 0;
-        if (mi < 0 || mi >= mesh->material_count || !mesh->materials[mi]->visible) continue;
+        if (mi < 0 || mi >= mesh->material_count) continue;
+        if (r->mat_hook) {   /* (before anything of the material is read: t3_renderer_set_material_hook) */
+          r->mat_hook(mesh->materials[mi], o, r->depth_render ? T3_MATERIAL_PASS_DEPTH : T3_MATERIAL_PASS_SHADOW, r->mat_hook_user);
+          r->hook_casts++;
+        }
+        if (!mesh->materials[mi]->visible) continue;
         const t3_material *src = mesh->materials[mi];
         /* a mesh render's lists would auto-instance (renderer.c push_mesh_item): grouped after the walk */
         bool tr = src->transparent || (src->type == T3_MESH_PHYSICAL_MATERIAL && src->transmission > 0);

@@ -140,6 +140,12 @@ if node tools/gen-project-table.mjs --name exttab --out build/test/exttab --stat
     build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_extension_slots
   run test_extension_slots env EGL_PLATFORM=surfaceless ./build/test/test_extension_slots
   run test_extension_slots_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_extension_slots >/dev/null 2>&1"
+  # the material hook: materials changed per pass by it draw what materials set that way beforehand draw; the control
+  # skips its second call for the colour draws after the shadow pass and must fail
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_material_hook.c build/test/exttab/exttab_gl.c \
+    build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_material_hook
+  run test_material_hook env EGL_PLATFORM=surfaceless ./build/test/test_material_hook
+  run test_material_hook_control sh -c "! T3_TEST_MATERIAL_HOOK_ONCE=1 EGL_PLATFORM=surfaceless ./build/test/test_material_hook >/dev/null 2>&1"
   # an extension texture sampled 24 times (a splat terrain's layer arrays) still draws on GLES
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_many_samples.c build/test/exttab/exttab_gl.c \
     build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_many_samples
@@ -532,6 +538,15 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     set +e; T3_TEST_CONTROL=1 ./build/test/test_extension_slots_wgpu > /dev/null 2>&1; st=$?; set -e
     if [ $st = 77 ]; then echo "skip  test_extension_slots_wgpu_control (no WebGPU adapter)"
     elif [ $st != 0 ]; then echo "ok    test_extension_slots_wgpu_control"; else echo "FAIL  test_extension_slots_wgpu_control (the control passed)"; fail=1; fi
+    "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_material_hook.c \
+      build/test/exttab/exttab_gl.c build/test/exttab/exttab_wgpu.c build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn \
+      -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_material_hook_wgpu
+    set +e; ./build/test/test_material_hook_wgpu > build/test/test_material_hook_wgpu.log 2>&1; st=$?; set -e
+    if [ $st = 0 ]; then echo "ok    test_material_hook_wgpu"; elif [ $st = 77 ]; then echo "skip  test_material_hook_wgpu (no WebGPU adapter)"
+    else echo "FAIL  test_material_hook_wgpu"; grep -v '^Warning' build/test/test_material_hook_wgpu.log; fail=1; fi
+    set +e; T3_TEST_MATERIAL_HOOK_ONCE=1 ./build/test/test_material_hook_wgpu > /dev/null 2>&1; st=$?; set -e
+    if [ $st = 77 ]; then echo "skip  test_material_hook_wgpu_control (no WebGPU adapter)"
+    elif [ $st != 0 ]; then echo "ok    test_material_hook_wgpu_control"; else echo "FAIL  test_material_hook_wgpu_control (the control passed)"; fail=1; fi
     "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_cast_batch.c \
       build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_cast_batch_wgpu
     set +e; ./build/test/test_cast_batch_wgpu > build/test/test_cast_batch_wgpu.log 2>&1; st=$?; set -e

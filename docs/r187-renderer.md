@@ -245,6 +245,10 @@ that fills it:
   with the program's other textures, and a texture's `flipY` flag follows
   the texture (`gpu_made`). r187 gives each sample of a texture its own
   `flipY` flag on GLES, and every one is filled.
+- `t3_renderer_set_material_hook(r, fn, user)` calls `fn(material, object, pass, user)` for each draw a render
+  collects (colour lists, a depth prepass, a light's shadow map, a depth render), before anything of the material is
+  read for it, so the hook may set the material's extension (or any field) per pass; after the shadow passes the
+  colour draws are called again. A shared material holds the hook's last call within a pass.
 - A hook that sets many values a draw can resolve each name once:
   `t3_extension_slot("tintScale")` gives a number for the name (the same for
   every renderer and program), and `t3_extension_set_uniform_slot(c, slot, v, n)`

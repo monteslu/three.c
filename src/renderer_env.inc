@@ -611,7 +611,9 @@ void t3_renderer_render_depth(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
    * stamp is 0, every program's too, and the casters drew with no camera */
   r->stamp++;
   for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;   /* frame data = this camera */
+  r->depth_render = true;
   gen_casters(r, &scene->base, cam);
+  r->depth_render = false;
   for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;
   r->rendering_shadows = false;
 }
@@ -639,7 +641,9 @@ void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam
                        .vx = t->x, .vy = t->y, .vw = t->w, .vh = t->h, .scissor = true, .sx = t->x, .sy = t->y, .sw = t->w, .sh = t->h };
     t3_wgpu_begin_pass(w, &P);
     for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;   /* frame data = this camera */
+    r->depth_render = true;
     gen_casters(r, &scene->base, cam);
+    r->depth_render = false;
     t3_wgpu_end_pass(w);
     t3_wgpu_end_frame(w);
     for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;

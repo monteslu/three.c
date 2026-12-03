@@ -321,6 +321,11 @@ struct t3_renderer {
   t3_missing_hook missing_hook; void *missing_user;
   /* t3_renderer_set_cover: draw a state no table has with the nearest program that covers it */
   bool cover_on;
+  /* t3_renderer_set_material_hook; depth_render: a depth render's casters are collected (T3_MATERIAL_PASS_DEPTH);
+   * hook_casts: the hook was called by this render's shadow passes (its colour draws are called again) */
+  t3_material_hook mat_hook; void *mat_hook_user;
+  bool depth_render;
+  unsigned hook_casts;
   t3_cover_extension_fn cover_ext; t3_cover_hook cover_hook; void *cover_user;
   char *gen_covered;      /* "<state> <program state>" a line, each state the tables lacked and a cover drew */
   struct gen_cover_memo { char name[96]; const void *src; } *cover_memo;   /* (a t3_gen_program) */   /* casters: by name */
@@ -589,6 +594,17 @@ void t3_renderer_set_external_encoder(t3_renderer *r, uintptr_t enc) {
 void t3_renderer_set_missing_hook(t3_renderer *r, t3_missing_hook fn, void *user) { r->missing_hook = fn; r->missing_user = user; }
 const char *t3_renderer_generated_covered(const t3_renderer *r) { return r->gen_covered ? r->gen_covered : ""; }
 void t3_renderer_set_extension_miss_hook(t3_renderer *r, t3_extension_miss_hook fn, void *user) { r->ext_miss_hook = fn; r->ext_miss_user = user; }
+void t3_renderer_set_material_hook(t3_renderer *r, t3_material_hook fn, void *user) { r->mat_hook = fn; r->mat_hook_user = fn ? user : NULL; }
+/* the hook again for every colour draw, after shadow passes that called it (each pass draws with what it gave for it) */
+static void material_hook_colour_again(t3_renderer *r) {
+  static int once = -1;   /* T3_TEST_MATERIAL_HOOK_ONCE=1: not called again (a test's control, which must draw otherwise) */
+  if (once < 0) once = getenv("T3_TEST_MATERIAL_HOOK_ONCE") != NULL;
+  if (!r->mat_hook || !r->hook_casts || once) return;
+  r->hook_casts = 0;
+  t3_material_pass pass = r->depth_prepass ? T3_MATERIAL_PASS_PREPASS : T3_MATERIAL_PASS_COLOR;
+  for (int i = 0; i < r->opaque.n; i++) r->mat_hook(r->opaque.items[i].material, r->opaque.items[i].object, pass, r->mat_hook_user);
+  for (int i = 0; i < r->transparent.n; i++) r->mat_hook(r->transparent.items[i].material, r->transparent.items[i].object, pass, r->mat_hook_user);
+}
 void t3_renderer_set_encoder_hook(t3_renderer *r, t3_encoder_hook fn, void *user) {
 #ifdef T3_WGPU
   if (r->wgpu) t3_wgpu_set_encoder_hook(r->wgpu, fn, user);
@@ -2028,7 +2044,9 @@ static bool ext_batches(const t3_renderer *r, uint16_t id) { return id < r->ext_
  * one, and that was a perspective divide per mesh per frame. */
 T3_HOT static void push_mesh_item(t3_renderer *r, t3_object *o, t3_geometry *g, t3_material *m, const t3_group *grp,
                            bool can_batch) {
-  if (!m || !m->visible) return;
+  if (!m) return;
+  if (r->mat_hook) r->mat_hook(m, o, r->depth_prepass ? T3_MATERIAL_PASS_PREPASS : T3_MATERIAL_PASS_COLOR, r->mat_hook_user);
+  if (!m->visible) return;
   /* r187 RenderList: transmission goes with the transparent objects */
   bool tr = m->transparent || (m->type == T3_MESH_PHYSICAL_MATERIAL && m->transmission > 0);
   /* (an extension program's hook fills each object's values: its meshes draw one by one,
@@ -2842,7 +2860,10 @@ static void compile_object(t3_object *o, void *ctx) {
   case T3_POINTS: case T3_SPRITE: {
     t3_mesh *m = (t3_mesh *)o;
     if (!m->geometry) break;
-    for (int i = 0; i < m->material_count; i++) gen_pick(r, m->materials[i], o, m->geometry, false);
+    for (int i = 0; i < m->material_count; i++) {
+      if (r->mat_hook) r->mat_hook(m->materials[i], o, T3_MATERIAL_PASS_COLOR, r->mat_hook_user);
+      gen_pick(r, m->materials[i], o, m->geometry, false);
+    }
     break;
   }
   default: break;
@@ -2988,6 +3009,7 @@ void t3_renderer_render(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
 }
 static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   draw_epoch++;
+  r->hook_casts = 0;
   r->stamp++;
   r->info.frame++;
   r->info.calls = r->info.triangles = r->info.skipped = 0;
@@ -3044,6 +3066,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   }
 #endif
   gen_render_shadow_maps(r, scene);
+  material_hook_colour_again(r);
 
   /* r187 draws into a linear target and encodes in a final pass; with nothing
    * blended and no tone mapping the result is the same with the encode done in

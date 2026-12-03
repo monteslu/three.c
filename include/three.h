@@ -1494,6 +1494,21 @@ bool t3_extension_set_texture_slot(t3_extension_ctx *c, int slot, t3_texture *t)
 typedef void (*t3_extension_miss_hook)(void *user, const char *state, const char *name, bool texture);
 void t3_renderer_set_extension_miss_hook(t3_renderer *r, t3_extension_miss_hook fn, void *user);
 #define T3_EXTENSION_MISS_HOOK 1
+/* A material hook: called for each draw a render collects (an object and one of its materials) before anything of the
+ * material is read for it: before its visibility, its program and pipeline state, its list, sort and batching, and
+ * the WebGPU render object it draws with. It may change the material (its extension with t3_material_set_extension,
+ * any field), as onBeforeRender may in three.js; the draw is made with the material as the hook leaves it. pass says
+ * which pass collects the draw: the colour lists (T3_MATERIAL_PASS_COLOR; a depth prepass of them,
+ * T3_MATERIAL_PASS_PREPASS, draws with the colour programs), a light's shadow map (T3_MATERIAL_PASS_SHADOW), or a depth
+ * render (t3_renderer_render_depth / _to: T3_MATERIAL_PASS_DEPTH). A render collects its colour lists before it draws
+ * its shadow maps: when the shadow passes called the hook, it is called again for each colour draw (with the draw's
+ * object; a batch of meshes names its first) before the colour pass, so each pass draws with what the hook gave for
+ * it. A material shared by several objects is one material: within a pass the hook's last call for it holds. GLES and
+ * WebGPU. NULL removes it. */
+typedef enum { T3_MATERIAL_PASS_COLOR = 0, T3_MATERIAL_PASS_PREPASS = 1, T3_MATERIAL_PASS_SHADOW = 2, T3_MATERIAL_PASS_DEPTH = 3 } t3_material_pass;
+typedef void (*t3_material_hook)(t3_material *m, t3_object *o, t3_material_pass pass, void *user);
+void t3_renderer_set_material_hook(t3_renderer *r, t3_material_hook fn, void *user);
+#define T3_MATERIAL_HOOK 1
 /* Render with WebGPU instead of GLES (three.c built with T3_WGPU): device and
  * queue are a WGPUDevice and its WGPUQueue (core webgpu.h), out_format the
  * WGPUTextureFormat of the output texture. */
