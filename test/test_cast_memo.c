@@ -30,10 +30,22 @@ extern const t3_gen_table t3_full_gl;
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; fprintf(stderr, "FAIL: "); fprintf(stderr, __VA_ARGS__); fputc('\n', stderr); } } while (0)
 
+static int bx0, by0, bx1, by1, dmax;   /* the last differ's box and largest channel difference (a failure names them) */
 static int differ(const uint8_t *a, const uint8_t *b) {
   int n = 0;
-  for (int i = 0; i < W * H; i++)
-    for (int c = 0; c < 3; c++) if (abs(a[i * 4 + c] - b[i * 4 + c]) > 0) { n++; break; }
+  bx0 = by0 = 1 << 30; bx1 = by1 = -1; dmax = 0;
+  for (int i = 0; i < W * H; i++) {
+    int d = 0;
+    for (int c = 0; c < 3; c++) { int e = abs(a[i * 4 + c] - b[i * 4 + c]); if (e > d) d = e; }
+    if (!d) continue;
+    n++;
+    if (d > dmax) dmax = d;
+    int x = i % W, y = i / W;
+    if (x < bx0) bx0 = x;
+    if (x > bx1) bx1 = x;
+    if (y < by0) by0 = y;
+    if (y > by1) by1 = y;
+  }
   return n;
 }
 
@@ -139,7 +151,14 @@ int main(void) {
   t3_renderer *f = renderer();   /* a fresh renderer, the table registered from its first render */
   render(f, ref);
   d = differ(p2, ref);
-  CHECK(d == 0, "the table registered: %d texels differ from a fresh renderer's picture", d);
+  CHECK(d == 0, "the table registered: %d texels differ from a fresh renderer's picture (box %d,%d-%d,%d, up to %d levels)", d, bx0, by0, bx1, by1, dmax);
+  /* (its second frame too: a failure above with this one passing is the fresh renderer's first frame, not the memo) */
+  static uint8_t ref2[W * H * 4];
+  render(f, ref2);
+  d = differ(p2, ref2);
+  CHECK(d == 0, "the table registered: %d texels differ from a fresh renderer's second picture (box %d,%d-%d,%d, up to %d levels)", d, bx0, by0, bx1, by1, dmax);
+  d = differ(ref, ref2);
+  CHECK(d == 0, "a fresh renderer's first and second pictures of a still scene differ at %d texels (box %d,%d-%d,%d, up to %d levels)", d, bx0, by0, bx1, by1, dmax);
   t3_renderer_destroy(f);
   t3_release(bm); t3_release(cam); t3_release(scene);
   free(others);

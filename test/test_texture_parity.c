@@ -1,6 +1,7 @@
 /* Texture sampling on GLES and WebGPU: the same picture. A fine pattern (one-texel lines, speckle) on a floor seen
  * at a grazing angle, mipmapped and anisotropically filtered (anisotropy 8), drawn by both backends: they must
- * agree (under 1% of pixels differ by more than 16 levels). Controls that must fail: WebGPU drawn with anisotropy 1
+ * agree (under 6% of pixels differ by more than 16 levels: anisotropic filtering is the driver's own, below; with
+ * anisotropy 1 under 1%). Controls that must fail: WebGPU drawn with anisotropy 1
  * against GL with 8 (the sampler is what makes them agree), and the GL texture's sampler fields changed after its
  * upload (anisotropy, wrap) must change the GL picture to what a texture made that way draws, as the WebGPU
  * backend's sampler (made from the fields at every draw) does.
@@ -184,11 +185,15 @@ int main(void) {
     t3_renderer_destroy(w);
   }
 
-  check(differ(gl8, wg8) < 0.01, "anisotropy 8: GLES and WebGPU draw the same picture", differ(gl8, wg8));
+  /* (anisotropic filtering is the driver's own: the GL and Vulkan drivers of one GPU take their samples differently, by
+   * 1.7% of pixels on AMD radeonsi against lavapipe and 2.9% on NVIDIA's GL against its Vulkan, both with the same
+   * sampler: max anisotropy 8, trilinear, the same mip chain (anisotropy 1 draws the same to 0.01%). Under 6% they
+   * agree; anisotropy left out of either side differs by 17 to 19%, which the controls below require over 10%) */
+  check(differ(gl8, wg8) < 0.06, "anisotropy 8: GLES and WebGPU draw the same picture", differ(gl8, wg8));
   check(differ(gl1, wg1) < 0.01, "anisotropy 1: GLES and WebGPU draw the same picture", differ(gl1, wg1));
-  check(differ(gl8, wg1) > 0.03, "control: WebGPU without anisotropy differs from GLES with it", differ(gl8, wg1));
+  check(differ(gl8, wg1) > 0.10, "control: WebGPU without anisotropy differs from GLES with it", differ(gl8, wg1));
   check(differ(gl_live, gl1) < 0.001, "GLES: anisotropy changed after the upload applies", differ(gl_live, gl1));
-  check(differ(gl_live, gl8) > 0.03, "control: and changes the picture", differ(gl_live, gl8));
+  check(differ(gl_live, gl8) > 0.10, "control: and changes the picture", differ(gl_live, gl8));
   check(differ(gl_live_clamp, gl_clamp) < 0.001, "GLES: wrap changed after the upload applies", differ(gl_live_clamp, gl_clamp));
   check(differ(gl_clamp, gl1) > 0.03, "control: clamped differs from repeated", differ(gl_clamp, gl1));
   double mg = mid_mean(gl_st), mw = mid_mean(wg_st);
