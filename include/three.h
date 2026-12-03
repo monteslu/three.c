@@ -1574,6 +1574,36 @@ typedef struct t3_external_target {
 #define T3_EXTERNAL_TARGET_CULL_PROJECTION 1
 /* t3_renderer_render_prepass draws on WebGPU too (an embedder can test for it) */
 #define T3_WGPU_DEPTH_PREPASS 1
+/* Occlusion culling from an earlier frame's depth (an embedder's hierarchical depth, read back from the GPU).
+ * While set, a render through `camera` (t3_renderer_render and the renders that build the same lists: prepass,
+ * opaque) leaves out every object whose bounding sphere lies wholly behind what that depth held where the sphere
+ * falls on its screen: the sphere, grown by `grow` metres, projected with `view_proj` (the frame the depth is of)
+ * to a rectangle of the depth's texels, and its nearest depth farther than the farthest depth in that rectangle by
+ * more than `margin` (a share of that depth). Depths are along that camera's axis (view z, a perspective clip w).
+ * A sphere reaching behind the eye, not wholly inside the depth's view, or over more than a quarter of it is kept.
+ * Only objects culled by their sphere are tested (frustum_culled, the flattened scene's spheres); shadow and depth passes (t3_renderer_render_depth_to) ignore it.
+ *   depth  w x h floats, rows top-down: per texel the FARTHEST view depth (metres along the camera's axis) drawn
+ *          there, >= 1e30 where nothing was drawn
+ *   eye    that frame's camera position (informative; the test reads view_proj)
+ * NULL: off. The renderer keeps the pointer: the data must live until it is set again. */
+typedef struct t3_occlusion {
+  const t3_camera *camera;
+  const float *depth;
+  int w, h;
+  t3_mat4 view_proj;
+  t3_vec3 eye;
+  float grow, margin;
+  int dilate;   /* texels the rectangle is widened by on each side, at least */
+  /* the eye's travel since that frame (metres) times the depth grid's focal length (texels per unit of the view's
+   * tangent): an occluder at depth z in the rectangle shifts by up to sweep / z texels across what is behind it, so the
+   * rectangle is widened by that for the nearest depth it holds */
+  float sweep;
+} t3_occlusion;
+void t3_renderer_set_occlusion(t3_renderer *r, const t3_occlusion *o);
+/* objects the last render left out by occlusion (t3_renderer_set_occlusion), and the ones it tested */
+void t3_renderer_occlusion_stats(const t3_renderer *r, unsigned *tested, unsigned *occluded);
+/* t3_renderer_set_occlusion exists (an embedder can test for it) */
+#define T3_OCCLUSION 1
 /* Render into t until set back with NULL (the renderer's own screen target,
  * framebuffer 0 on GLES). On GLES this is t3_renderer_set_framebuffer plus the
  * viewport, scissor and the clear the descriptor asks for (autoClear of only

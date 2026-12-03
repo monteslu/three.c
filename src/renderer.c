@@ -236,6 +236,8 @@ struct t3_renderer {
   t3_light **casters;          /* lights with castShadow, scene order (shadowsArray) */
   int caster_count, caster_cap;
   t3_mat4 shadow_proj_screen;
+  const t3_occlusion *occl;       /* t3_renderer_set_occlusion */
+  unsigned occl_tested, occl_culled;
   const float *depth_cull_proj;   /* t3_external_target.cull_projection of the depth render under way */
   t3_frustum shadow_frustum;
 
@@ -2318,10 +2320,64 @@ static void cull_flat_to(const t3_frustum *fr, scene_flat *f, uint8_t *vis) {
 }
 static void cull_flat(t3_renderer *r, scene_flat *f) { cull_flat_to(&r->frustum, f, f->vis); }
 
+void t3_renderer_set_occlusion(t3_renderer *r, const t3_occlusion *o) { r->occl = o; }
+void t3_renderer_occlusion_stats(const t3_renderer *r, unsigned *tested, unsigned *occluded) {
+  if (tested) *tested = r->occl_tested;
+  if (occluded) *occluded = r->occl_culled;
+}
+/* the spheres in view that the occlusion depth says are hidden: vis cleared (t3_renderer_set_occlusion) */
+static void occlude_flat(t3_renderer *r, scene_flat *f) {
+  const t3_occlusion *oc = r->occl;
+  const float *m = oc->view_proj.e;
+  int W = oc->w, H = oc->h;
+  for (int k = 0; k < f->ns; k++) {
+    if (!f->vis[k]) continue;
+    float cx = f->cx[k], cy = f->cy[k], cz = f->cz[k], rad = f->rad[k] + oc->grow;
+    /* the sphere's nearest depth along that camera's axis (a perspective clip w is the view depth) */
+    float wc = m[3] * cx + m[7] * cy + m[11] * cz + m[15];
+    float dist = wc;
+    if (wc - rad <= 0.5f) continue;   /* reaching the eye or behind it */
+    r->occl_tested++;
+    /* the sphere's box corners in the depth's clip space: the rectangle they span */
+    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+    bool behind = false;
+    for (int c = 0; c < 8 && !behind; c++) {
+      float px = cx + (c & 1 ? rad : -rad), py = cy + (c & 2 ? rad : -rad), pz = cz + (c & 4 ? rad : -rad);
+      float w = m[3] * px + m[7] * py + m[11] * pz + m[15];
+      if (w <= 1e-4f) { behind = true; break; }
+      float sx = (m[0] * px + m[4] * py + m[8] * pz + m[12]) / w, sy = (m[1] * px + m[5] * py + m[9] * pz + m[13]) / w;
+      x0 = sx < x0 ? sx : x0, x1 = sx > x1 ? sx : x1, y0 = sy < y0 ? sy : y0, y1 = sy > y1 ? sy : y1;
+    }
+    /* kept unless wholly inside that view: what lay outside it then is not in its depth (a turning camera) */
+    if (behind || x0 < -1 || x1 > 1 || y0 < -1 || y1 > 1) continue;
+    /* NDC to texels (rows top-down), clamped */
+    int tx0 = (int)floorf((x0 * 0.5f + 0.5f) * W), tx1 = (int)floorf((x1 * 0.5f + 0.5f) * W);
+    int ty0 = (int)floorf((0.5f - y1 * 0.5f) * H), ty1 = (int)floorf((0.5f - y0 * 0.5f) * H);
+    int d = oc->dilate;
+    if (oc->sweep > 0) {
+      /* the nearest depth the rectangle holds sets how far its occluders' edges may have moved */
+      int ax0 = tx0 < 0 ? 0 : tx0, ay0 = ty0 < 0 ? 0 : ty0, ax1 = tx1 >= W ? W - 1 : tx1, ay1 = ty1 >= H ? H - 1 : ty1;
+      float zmin = 1e30f;
+      for (int y = ay0; y <= ay1; y++)
+        for (int x = ax0; x <= ax1; x++) { float z = oc->depth[y * W + x]; if (z < zmin) zmin = z; }
+      int ds = zmin < 1e29f ? (int)ceilf(oc->sweep / (zmin > 0.5f ? zmin : 0.5f)) : 0;
+      if (ds > d) d = ds;
+    }
+    tx0 -= d, ty0 -= d, tx1 += d, ty1 += d;
+    tx0 = tx0 < 0 ? 0 : tx0, ty0 = ty0 < 0 ? 0 : ty0, tx1 = tx1 >= W ? W - 1 : tx1, ty1 = ty1 >= H ? H - 1 : ty1;
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) * 4 > W * H) continue;
+    float far = 0;
+    for (int y = ty0; y <= ty1 && far < 1e29f; y++)
+      for (int x = tx0; x <= tx1; x++) { float d = oc->depth[y * W + x]; if (d > far) far = d; }
+    if (dist - rad > far * (1 + oc->margin)) { f->vis[k] = 0; r->occl_culled++; }
+  }
+}
+
 static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layers) {
   scene_flat *f = flatten_scene(root);
   bool batched = f->spheres_valid;
   if (batched) cull_flat(r, f);
+  if (batched && r->occl && r->occl->depth && r->occl->camera == r->camera) occlude_flat(r, f);
   for (int i = 0; i < f->n;) {
     t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
@@ -2842,6 +2898,7 @@ static void view_camera(t3_renderer *r, t3_camera *cam) {
  * render; an ArrayCamera's views follow each other in the lists), each sorted for that camera */
 static void view_lists(t3_renderer *r, t3_scene *scene, t3_camera *cam, int o0, int t0) {
   view_camera(r, cam);
+  r->occl_tested = r->occl_culled = 0;
   r->opaque.n = o0, r->transparent.n = t0;
   r->light_count = 0;
   r->caster_count = 0;
