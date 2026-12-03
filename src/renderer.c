@@ -377,6 +377,11 @@ struct t3_renderer {
    * (0: none kept); skinned and morphed casters are looked up each time */
   struct cast_memo { uint32_t key; t3_gen_gl *gl; } cast_memo[256];
   unsigned cast_memo_serial;
+  /* the depth prepass's depth programs by extension and instancing (the exact caster state; gl NULL: none, the colour
+   * program draws), and the layers drawn depth-only inside the colour render (t3_renderer_set_prepass_layers) */
+  struct cast_memo prepass_memo[256];
+  unsigned prepass_memo_serial;
+  uint32_t prepass_layers;
   /* the hooks that fill extension programs (t3_renderer_set_extension), by extension id */
   /* (and whether its meshes may be auto-instanced, t3_renderer_set_extension_batching); the list grows with the ids */
   struct ext_hook { t3_extension_fill fill; void *user; bool batch; t3_extension_fill render_fill; void *render_user; } *ext_hooks;
@@ -2910,6 +2915,9 @@ void t3_renderer_init_texture(t3_renderer *r, t3_texture *t) {
   else bind_texture(t, 0);
 }
 
+void t3_renderer_set_prepass_layers(t3_renderer *r, uint32_t layers) { if (r) r->prepass_layers = layers; }
+uint32_t t3_renderer_get_prepass_layers(const t3_renderer *r) { return r ? r->prepass_layers : 0; }
+
 void t3_renderer_render_prepass(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   bool previous = r->depth_prepass;
   r->depth_prepass = true;
@@ -3032,7 +3040,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->hook_casts = 0;
   r->stamp++;
   r->info.frame++;
-  r->info.calls = r->info.triangles = r->info.skipped = 0;
+  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = 0;
 
   r->environment = scene->environment;
   if (r->gpu_timing) gpu_timer_begin(r);

@@ -1304,6 +1304,46 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
   if (memo) { memo->key = mkey; memo->gl = gl; }
   return gl;
 }
+/* A WebGPU depth prepass draws an opaque mesh with its depth program (the shadow caster's state, the same vertex stage
+ * as its colour program's, @invariant clip position: t3_gen_wgsl_invariant_position), not with its colour program and
+ * no colour written: the colour program's fragment work (a facade's whole graph) ran for nothing. Only the exact state
+ * (depth+<instancing>+x<extension>, or the plain one for a material with no extension) and only a mesh whose colour
+ * program cuts nothing the caster would not: no alpha test, alpha to coverage, transmission, blending or morph targets,
+ * no skinning. NULL: the colour program draws, as before. T3_TEST_PREPASS_COLOUR=1: always the colour program (the
+ * control). */
+static t3_gen_gl *gen_prepass_program(t3_renderer *r, const t3_object *o, const t3_geometry *g, const t3_material *m, bool batched) {
+  static int colour = -1;
+  if (colour < 0) { const char *e = getenv("T3_TEST_PREPASS_COLOUR"); colour = e && atoi(e); }
+  if (colour || m->transparent || m->alpha_test > 0 || m->alpha_to_coverage || g->morph_count || o->type == T3_SKINNED_MESH ||
+      (m->type == T3_MESH_PHYSICAL_MATERIAL && m->transmission > 0))
+    return NULL;
+  if (o->type != T3_MESH && o->type != T3_INSTANCED_MESH && o->type != T3_BATCHED_MESH) return NULL;
+  uint64_t f = 0;
+  if (o->type == T3_INSTANCED_MESH || batched) f |= T3_GEN_INSTBIG;
+  if (o->type == T3_BATCHED_MESH) f |= T3_GEN_BATCH;
+  unsigned serial = t3_gen_tables_serial();
+  if (r->prepass_memo_serial != serial + 1) { memset(r->prepass_memo, 0, sizeof r->prepass_memo); r->prepass_memo_serial = serial + 1; }
+  uint32_t mkey = (uint32_t)m->extension << 2 | (f & T3_GEN_INSTBIG ? 1u : 0) | (f & T3_GEN_BATCH ? 2u : 0) | 1u << 31;
+  struct cast_memo *memo = &r->prepass_memo[(mkey * 2654435761u) >> 24];
+  if (memo->key == mkey) return memo->gl;
+  const char *base = f & T3_GEN_BATCH ? "depth+batch" : f & T3_GEN_INSTBIG ? "depth+instbig" : "depth";
+  /* T3_TEST_PREPASS_PLAIN_CASTER=1: the plain depth program for every mesh, instanced too (the control of
+   * test/test_prepass_depth.c: an InstancedMesh's depth then lands where its instances are not, and the picture changes) */
+  static int plain = -1;
+  if (plain < 0) { const char *e = getenv("T3_TEST_PREPASS_PLAIN_CASTER"); plain = e && atoi(e); }
+  if (plain) base = "depth";
+  char name[96];
+  if (m->extension) snprintf(name, sizeof name, "%s+x%s", base, t3__extension_name(m->extension));
+  else snprintf(name, sizeof name, "%s", base);
+  const t3_gen_program *src = gen_by_name(r, name);
+  t3_gen_gl *gl = NULL;
+  if (src) {
+    gl = gen_program_p(r, src, false, (t3_gen_params){ 0, 0, 0 });
+    if (gl && !gl->complete) gl = NULL;
+  }
+  memo->key = mkey; memo->gl = gl;
+  return gl;
+}
 /* T3_GEN_DUMP (debug: every draw block on stderr), read once rather than per item and per draw */
 static bool gen_dump(void) {
   static int on = -1;

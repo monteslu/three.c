@@ -726,16 +726,21 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   r->info.calls++;
   if (P->topology == 0) r->info.triangles += (unsigned)(count / 3 * instances);
 }
+/* a depth prepass's program (pass 2): the depth program where it draws the colour program's depth, else the colour one */
+static t3_gen_gl *prepass_pick(t3_renderer *r, const render_item *it) {
+  t3_gen_gl *gl = gen_prepass_program(r, it->object, it->geometry, it->material, it->batch_count > 0);
+  return gl ? gl : gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+}
 /* the program a draw takes: its render object's while its signature holds, else chosen (and kept) */
 static t3_gen_gl *ro_program(t3_renderer *r, const render_item *it, struct wgpu_ro *ro, uint8_t pass, uint64_t sig) {
   t3_gen_gl *gl = ro && ro->sig == sig ? ro->gl : NULL;
   if (gl && ro_test_verify() == 1) {
-    t3_gen_gl *now = pass ? gen_caster_program_b(r, it->object, it->geometry, it->material, false) : gen_pick(r, it->material, it->object, it->geometry, false);
+    t3_gen_gl *now = pass == 1 ? gen_caster_program_b(r, it->object, it->geometry, it->material, false) : pass == 2 ? prepass_pick(r, it) : gen_pick(r, it->material, it->object, it->geometry, false);
     if (now != gl) { fprintf(stderr, "three.c render object check: the kept program %s differs from the one chosen now (%s)\n", gl->src->state, now ? now->src->state : "none"); abort(); }
   }
   if (gl) return gl;
-  gl = pass ? gen_caster_program_b(r, it->object, it->geometry, it->material, it->batch_count > 0)
-            : gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+  gl = pass == 1 ? gen_caster_program_b(r, it->object, it->geometry, it->material, it->batch_count > 0)
+     : pass == 2 ? prepass_pick(r, it) : gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
   if (ro) {
     if (ro->sig != sig || ro->gl != gl) ro->planned = false;
     ro->sig = gl ? sig : 0;   /* (no program: chosen again next time, noted and counted again as now) */
@@ -757,11 +762,28 @@ static void wgpu_cast_one(t3_renderer *r, t3_object *o, t3_geometry *g, const t3
   if (gl) wgpu_draw_prog(r, &it, sc, gl, NULL, ro);
 }
 static void wgpu_draw_item(t3_renderer *r, const render_item *it, const t3_camera *cam) {
-  uint64_t dsig = 0, ctx = 0, sig = ro_test_off() ? 0 : ro_signature(r, it, 0, &dsig, &ctx);
-  struct wgpu_ro *ro = sig ? ro_of(r, it, 0, ctx) : NULL;
+  /* a depth prepass draws with the depth programs where they draw the same depth (pass 2: gen_prepass_program) */
+  uint8_t pass = r->depth_prepass ? 2 : 0;
+  uint64_t dsig = 0, ctx = 0, sig = ro_test_off() ? 0 : ro_signature(r, it, pass, &dsig, &ctx);
+  struct wgpu_ro *ro = sig ? ro_of(r, it, pass, ctx) : NULL;
   if (ro) ro->dsig_now = dsig;
-  t3_gen_gl *gl = ro_program(r, it, ro, 0, sig);
-  if (gl) wgpu_draw_prog(r, it, cam, gl, it->material, ro);
+  t3_gen_gl *gl = ro_program(r, it, ro, pass, sig);
+  if (!gl) return;
+  if (pass == 2 && gl->src->kind == T3_GEN_DEPTH) r->info.prepass_depth++;
+  wgpu_draw_prog(r, it, cam, gl, it->material, ro);
+}
+/* t3_renderer_set_prepass_layers: the opaque meshes of [o0, o1) on those layers drawn depth-only first, in the colour
+ * render's own pass and from its own sorted list (no second walk, sort or pass): the colour draws after them shade each
+ * of their pixels once */
+static void wgpu_inline_prepass(t3_renderer *r, const t3_camera *cam, int o0, int o1) {
+  if (!r->prepass_layers || r->depth_prepass || r->transparent_only || !r->wg_depth_format) return;
+  r->depth_prepass = true;
+  for (int i = o0; i < o1; i++) {
+    const render_item *it = &r->opaque.items[i];
+    if (!(it->object->layers & r->prepass_layers) || !it->material->depth_write || !it->material->depth_test) continue;
+    wgpu_draw_item(r, it, cam);
+  }
+  r->depth_prepass = false;
 }
 
 /* r187's shadow pass on WebGPU (ShadowNode / PointShadowNode with the
@@ -984,11 +1006,13 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
       wgpuRenderPassEncoderSetViewport(pe, (float)vp[0], (float)vp[1], (float)vp[2], (float)vp[3], P.dmax > 0 ? P.dmin : 0, P.dmax > 0 ? P.dmax : 1);
       wgpuRenderPassEncoderSetScissorRect(pe, (uint32_t)vp[0], (uint32_t)vp[1], (uint32_t)vp[2], (uint32_t)vp[3]);
       if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, vc);
+      wgpu_inline_prepass(r, vc, r->mv[k].o0, r->mv[k].o1);
       for (int i = r->mv[k].o0; i < r->mv[k].o1; i++) wgpu_draw_item(r, &r->opaque.items[i], vc);
       for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) wgpu_draw_item(r, &r->transparent.items[i], vc);
     }
   } else {
   if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, cam);
+  wgpu_inline_prepass(r, cam, 0, r->opaque.n);
   for (int i = 0; i < r->opaque.n; i++) wgpu_draw_item(r, &r->opaque.items[i], cam);
   if (r->backpass.n) {
     backpass_side(r, T3_BACK_SIDE);

@@ -1232,6 +1232,8 @@ typedef struct t3_render_info {
   double gpu_ms;
   unsigned gpu_frame;
   int gpu_timer_supported;
+  /* draws of the last render's depth prepass made with a depth program (T3_PREPASS_DEPTH_PROGRAMS) */
+  unsigned prepass_depth;
 } t3_render_info;
 
 typedef struct t3_renderer t3_renderer;
@@ -1367,6 +1369,20 @@ void t3_renderer_render_objects_lit(t3_renderer *r, t3_scene *scene, t3_camera *
  * depth is the colour pass's to the bit); the embedder's colour render after
  * it loads that depth. */
 void t3_renderer_render_prepass(t3_renderer *r, t3_scene *scene, t3_camera *camera);
+/* WebGPU: a depth prepass (t3_renderer_render_prepass, or the layers below) draws each opaque mesh with its depth
+ * program (the shadow caster's state of its material) where that program draws the colour program's depth: no alpha
+ * test, alpha to coverage, transmission, morph targets or skinning, and the exact caster state in a table. The colour
+ * program with no colour written draws the others, as before. A mesh whose colour program cuts holes the caster does
+ * not (a game's own graph that discards without alpha test) belongs off the prepass. */
+#define T3_PREPASS_DEPTH_PROGRAMS 1
+/* A depth prepass inside the colour render (WebGPU): before its opaque list, the opaque meshes on these layers are drawn
+ * depth-only (their depth programs, as above) from the render's own sorted list, in its own pass; the colour draws
+ * after them then shade each of their pixels once. No second walk, sort or pass of the scene, which a separate
+ * t3_renderer_render_prepass costs on the CPU. 0 (the default): none. GLES ignores it (an embedder keeps its own
+ * prepass there). */
+void t3_renderer_set_prepass_layers(t3_renderer *r, uint32_t layers);
+uint32_t t3_renderer_get_prepass_layers(const t3_renderer *r);
+#define T3_PREPASS_LAYERS 1
 /* renderer.compile( scene, camera ): builds the programs the scene's
  * materials need, without drawing */
 void t3_renderer_compile(t3_renderer *r, t3_scene *scene, t3_camera *camera);

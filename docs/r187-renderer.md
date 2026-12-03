@@ -497,6 +497,17 @@ For an embedder that composes three.c's drawing with its own:
   reads, and the colour pass then failed its depth test on about half the
   pixels of distant ground); `test/test_invariant_position.c` checks every
   vertex program of the WebGPU table.
+  Since 0.187.32 a WebGPU prepass draws each opaque mesh whose exact caster
+  state (`depth+<instancing>+x<extension>`) a table holds with that depth
+  program instead of its colour program (no alpha test, alpha to coverage,
+  transmission, morph targets or skinning): the same depth, none of the colour
+  program's fragment work. `t3_render_info.prepass_depth` counts them.
+- `t3_renderer_set_prepass_layers(r, layers)` (WebGPU, 0.187.32) draws the
+  prepass inside the colour render: the opaque meshes on those layers drawn
+  depth-only first, from the render's own sorted list and in its own pass, so
+  there is no second walk, sort or pass of the scene. A game's big occluders
+  (a city's buildings) on a layer of their own give most of a prepass's saving
+  in shading for little of its cost. `test/test_prepass_depth.c`.
 - Texture update ranges (`t3_texture_add_update_range`, r187's
   `Texture.addUpdateRange`, in components): the next upload after a version
   bump sends only the texels they cover, on GLES and WebGPU, when the GPU
