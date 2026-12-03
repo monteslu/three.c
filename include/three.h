@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.31"
+#define T3_VERSION "0.187.32"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -211,7 +211,19 @@ typedef struct t3_texture {
    * A texture whose pixels are kept, a DataTexture an app writes into, must
    * not drop them. t3_renderer_init_texture uploads at once. */
   void (*on_update)(struct t3_texture *texture);
+  /* texture.updateRanges (t3_texture_add_update_range): up to T3_TEXTURE_UPDATE_RANGES ranges, in components */
+  int update_range_n;
+  struct { int start, count; } update_ranges[16];
 } t3_texture;
+#define T3_TEXTURE_UPDATE_RANGES 16
+/* Texture.addUpdateRange(start, count), in components of pixels (three.js counts the elements of image.data: four a
+ * texel for RGBA): the next upload after a version bump sends only these texels, as r187's WebGLRenderer does for a
+ * DataTexture (ranges sorted and merged, a range over several rows sent as its rows), on GLES and WebGPU, when the
+ * GPU texture already holds the rest (a 2D texture of the same size and format, not flipped: otherwise, or with no
+ * range, all of it). The mip chain, if any, is made again. The ranges are cleared by the upload (three.js
+ * clearUpdateRanges); past T3_TEXTURE_UPDATE_RANGES ranges the last one grows to cover those added after it. */
+void t3_texture_add_update_range(t3_texture *t, int start, int count);
+static inline void t3_texture_clear_update_ranges(t3_texture *t) { t->update_range_n = 0; }
 
 /* Takes a copy of w*h RGBA8 pixels. three.js Texture defaults: flipY,
  * mipmaps, linear filtering, clamp. */
@@ -1460,6 +1472,15 @@ void t3_renderer_set_extension(t3_renderer *r, const char *name, t3_extension_fi
  * batch, with its first mesh). Off by default. three.c's own (three.js
  * renders each mesh on its own). */
 void t3_renderer_set_extension_batching(t3_renderer *r, const char *name, bool on);
+/* the extension's render hook (r187's onRenderUpdate, beside the draw hook's onObjectUpdate): called once a render (a
+ * t3_renderer_render, a depth render, each view of t3_renderer_render_depth_views, a shadow map's pass) for each
+ * program with the extension, before the draw hook of the program's first draw in it, for the values that are the same
+ * for every draw of the render (a light's matrices, a time). What it sets holds for every draw of the render that the
+ * draw hook does not set again, and a texture it sets stays set for them (with a render hook the draw hook's textures
+ * are not cleared between draws). t3_extension_object and t3_extension_material are NULL in it, t3_extension_camera
+ * the render's. The draw hook (t3_renderer_set_extension) is still needed for the program to draw. fill NULL removes it. */
+void t3_renderer_set_extension_render(t3_renderer *r, const char *name, t3_extension_fill fill, void *user);
+#define T3_EXTENSION_RENDER 1 /* t3_renderer_set_extension_render (0.187.32) */
 /* what the draw being filled draws */
 const t3_object *t3_extension_object(const t3_extension_ctx *c);
 const t3_material *t3_extension_material(const t3_extension_ctx *c);
@@ -1714,6 +1735,13 @@ const char *t3_renderer_generated_covered(const t3_renderer *r);
  * shadow atlas survive each other. Leaves the framebuffer, viewport and scissor as it set them,
  * like t3_renderer_render_depth leaves the caller's. */
 void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *camera, const t3_external_target *depth_only);
+/* count t3_renderer_render_depth_to calls of one scene in one (a light's shadow cascades, an atlas of tiles): view v
+ * is cameras[v] into targets[v], in order, and draws what its own call draws. The scene is walked once, by the first
+ * view (its world matrices brought up to date then, as each call does), and the other views draw from the casters
+ * that walk found, each culled by its own frustum: nothing of the scene may change between the views (none can: the
+ * views are one call), the material hook is still called for each view's draws. */
+void t3_renderer_render_depth_views(t3_renderer *r, t3_scene *scene, t3_camera *const *cameras, const t3_external_target *targets, int count);
+#define T3_RENDER_DEPTH_VIEWS 1 /* t3_renderer_render_depth_views (0.187.32) */
 
 /* ── PMREMGenerator ──────────────────────────────────────────────── */
 /* three.js r187's PMREMGenerator: prefiltered radiance environment maps as a

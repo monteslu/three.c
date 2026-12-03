@@ -30,6 +30,14 @@ enum {
 };
 
 uint32_t t3__next_id(void);
+/* texture update ranges (t3_texture_add_update_range) as rectangles of texels {x, y, w, h}: their count, 0 for the whole
+ * texture; and a texture's components a texel (what the ranges count) */
+struct t3_texture;
+int t3__texture_range_rects(const struct t3_texture *t, int comps, int (*rect)[4], int cap);
+int t3__texture_channels(const struct t3_texture *t);
+extern unsigned t3__tex_range_uploads;   /* rectangles sent for update ranges, both backends (tests read it) */
+/* T3_TEST_TEX_RANGES_OFF=1: every upload whole (a test's reference) */
+static inline int t3__tex_ranges_off(void) { static int v = -1; if (v < 0) { v = getenv("T3_TEST_TEX_RANGES_OFF") != 0; } return v; }
 void *t3__alloc(size_t size, uint32_t kind);
 
 /* Set by the renderer so releasing a geometry / texture / attribute frees its

@@ -357,6 +357,12 @@ struct t3_renderer {
    * stream (cinst; GLES cast_inst_vbo, WebGPU wg_cast_inst) */
   struct cast_cand { t3_object *o; t3_geometry *g; t3_material *m; const t3_group *grp; int i; } *ccand; int ccand_n, ccand_cap;
   float *cinst; int cinst_n, cinst_cap;
+  /* t3_renderer_render_depth_views: the first view walks the scene and records the entries it found casters at
+   * (cast_record), the others draw from that list (cast_replay) over the same flattened scene (cast_flat) */
+  bool cast_record, cast_replay;
+  bool views_frame;   /* (WebGPU: a view whose stream data waits for the last view's write) */
+  void *cast_flat;
+  int *cast_list; int cast_list_n, cast_list_cap;
   GLuint cast_inst_vbo;
   GLuint batch_vbo;   /* the instance buffer batched draws read: inst_vbo, or cast_inst_vbo while casters draw */
   uint8_t *cast_stage; size_t cast_stage_n, cast_stage_cap;
@@ -373,7 +379,7 @@ struct t3_renderer {
   unsigned cast_memo_serial;
   /* the hooks that fill extension programs (t3_renderer_set_extension), by extension id */
   /* (and whether its meshes may be auto-instanced, t3_renderer_set_extension_batching); the list grows with the ids */
-  struct ext_hook { t3_extension_fill fill; void *user; bool batch; } *ext_hooks;
+  struct ext_hook { t3_extension_fill fill; void *user; bool batch; t3_extension_fill render_fill; void *render_user; } *ext_hooks;
   int ext_hook_cap;
   /* r187 renders the scene into a linear (half float) target and a final pass
    * applies the output colour space (and tone mapping); on when the output
@@ -530,6 +536,7 @@ void t3_renderer_destroy(t3_renderer *r) {
   free(r->prev_inst);
   free(r->inst);
   free(r->ccand);
+  free(r->cast_list);
   free(r->cinst);
   if (gl && r->inst_vbo) glDeleteBuffers(1, &r->inst_vbo);
   if (gl && r->cast_inst_vbo) glDeleteBuffers(1, &r->cast_inst_vbo);
@@ -830,7 +837,7 @@ void t3_renderer_reset_bindings(t3_renderer *r) {
 
 void t3_renderer_reset_state(t3_renderer *r) {
   t3_renderer_reset_bindings(r);
-  for (int i = 0; i < r->gen_n; i++) if (r->gen[i].gl) r->gen[i].gl->render_stamp = 0;
+  for (int i = 0; i < r->gen_n; i++) if (r->gen[i].gl) r->gen[i].gl->render_stamp = r->gen[i].gl->ext_stamp = 0;
 }
 
 t3_color t3_renderer_get_clear_color(const t3_renderer *r, float *alpha) {
@@ -1547,7 +1554,20 @@ static void bind_texture(t3_texture *t, int unit) {
     int align = t->unpack_alignment ? t->unpack_alignment : 4;
     glPixelStorei(GL_UNPACK_ALIGNMENT, align);
     GLenum ifmt = gl_internal_format(t), fmt = gl_format(t), type = gl_type(t->type);
-    if (tg->up_w == t->width && tg->up_h == t->height && tg->up_ifmt == ifmt && tg->up_fmt == fmt && tg->up_type == type)
+    bool same = tg->up_w == t->width && tg->up_h == t->height && tg->up_ifmt == ifmt && tg->up_fmt == fmt && tg->up_type == type;
+    /* texture.updateRanges (WebGLTextures.uploadTexture): the texels they cover alone, into the storage as it is */
+    int rects[3 * T3_TEXTURE_UPDATE_RANGES][4], nr = 0;
+    if (same && t->update_range_n && !t->flip_y && !t3__tex_ranges_off())
+      nr = t3__texture_range_rects(t, t3__texture_channels(t), rects, 3 * T3_TEXTURE_UPDATE_RANGES);
+    t->update_range_n = 0;
+    if (nr) {
+      glPixelStorei(0x0CF2 /* GL_UNPACK_ROW_LENGTH */, t->width);
+      for (int k = 0; k < nr; k++)
+        glTexSubImage2D(GL_TEXTURE_2D, 0, rects[k][0], rects[k][1], rects[k][2], rects[k][3], fmt, type,
+                        px + ((size_t)rects[k][1] * t->width + rects[k][0]) * ts);
+      glPixelStorei(0x0CF2 /* GL_UNPACK_ROW_LENGTH */, 0);
+      t3__tex_range_uploads += (unsigned)nr;
+    } else if (same)
       glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, t->width, t->height, fmt, type, px);
     else {
       glTexImage2D(GL_TEXTURE_2D, 0, ifmt, t->width, t->height, 0, fmt, type, px);

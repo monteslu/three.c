@@ -1049,6 +1049,16 @@ void t3_renderer_set_extension(t3_renderer *r, const char *name, t3_extension_fi
   h->fill = fill;
   h->user = fill ? user : NULL;
 }
+void t3_renderer_set_extension_render(t3_renderer *r, const char *name, t3_extension_fill fill, void *user) {
+  uint16_t id = t3__extension_id(name);
+  if (!id) return;
+  struct ext_hook *h = ext_hook_of(r, id);
+  if (!h) { gen_note(r, "t3_renderer_set_extension_render: out of memory"); return; }
+  h->render_fill = fill;
+  h->render_user = fill ? user : NULL;
+  /* (every program runs it again at its next draw) */
+  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->ext_stamp = 0;
+}
 void t3_renderer_set_extension_batching(t3_renderer *r, const char *name, bool on) {
   uint16_t id = t3__extension_id(name);
   if (!id) return;
@@ -1067,7 +1077,21 @@ static bool gen_fill_ext(t3_renderer *r, t3_gen_gl *gl, const t3_material *m, co
     snprintf(buf, sizeof buf, "program %s: no hook for extension %s (t3_renderer_set_extension)", gl->src->state, gl->src->extension);
     return gen_note(r, buf);
   }
-  for (int t = 0; t < gl->n_ext_tex; t++) gl->ext_tex[t].tex = NULL;
+  /* the render hook: once a render for the program, before its first draw's hook (its textures then stay set for the
+   * render: the draw hook's are cleared before each draw only without one) */
+  if (h->render_fill) {
+    /* (T3_TEST_EXT_RENDER_ONCE=1: run once a program and never again, a test's control that must fail) */
+    static int once = -1;
+    if (once < 0) once = getenv("T3_TEST_EXT_RENDER_ONCE") != NULL;
+    if (gl->ext_stamp != r->stamp && !(once && gl->ext_stamp_ran)) {
+      gl->ext_stamp_ran = true;
+      gl->ext_stamp = r->stamp;
+      for (int t = 0; t < gl->n_ext_tex; t++) gl->ext_tex[t].tex = NULL;
+      struct t3_extension_ctx rc = { r, gl, NULL, NULL };
+      h->render_fill(&rc, h->render_user);
+    }
+  } else
+    for (int t = 0; t < gl->n_ext_tex; t++) gl->ext_tex[t].tex = NULL;
   struct t3_extension_ctx c = { r, gl, m, o };
   h->fill(&c, h->user);
   for (int t = 0; t < gl->n_ext_tex; t++) {
@@ -1619,16 +1643,41 @@ static void gen_collect_caster(t3_renderer *r, t3_object *o, const t3_camera *sc
 }
 /* the visible objects in traversal order (a hidden one hides its subtree), from the flattened scene with the shadow
  * frustum tested over its sphere arrays 4 at a time (the same answers as in_shadow_frustum) */
+/* (t3_renderer_render_depth_views: the first view's walk records the visible entries that may cast, the others draw
+ * from that list, culled by their own frustum, in the same order) */
 static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera *sc) {
   (void)sc;
-  scene_flat *f = flatten_scene(root);
+  /* (a replay only over the flattened scene the list was taken from, as it stands: else the walk) */
+  bool replay = r->cast_replay && r->cast_flat == (void *)&g_flat && g_flat.root == root && g_flat.graph_epoch == t3__graph_epoch;
+  scene_flat *f = replay ? &g_flat : flatten_scene(root);
   bool batched = f->spheres_valid;
   if (batched) cull_flat_to(&r->shadow_frustum, f, f->svis);
+  if (replay) {
+    for (int q = 0; q < r->cast_list_n; q++) {
+      int i = r->cast_list[q], k = f->sph[i];
+      t3_object *o = f->obj[i];
+      gen_collect_caster(r, o, sc, batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] ? f->svis[k] : -1);
+    }
+    return;
+  }
+  bool rec = r->cast_record;
+  if (rec) { r->cast_flat = f; r->cast_list_n = 0; }
+  /* (T3_TEST_DEPTH_VIEWS_STALE=1: only the casters in the first view recorded, a test's control that must fail) */
+  static int stale = -1;
+  if (stale < 0) stale = getenv("T3_TEST_DEPTH_VIEWS_STALE") != NULL;
   for (int i = 0; i < f->n;) {
     t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
     int k = f->sph[i];
     int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] ? f->svis[k] : -1;
+    if (rec && o->cast_shadow && (!stale || in_frustum != 0) && (o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH || o->type == T3_BATCHED_MESH)) {
+      if (r->cast_list_n == r->cast_list_cap) {
+        r->cast_list_cap = r->cast_list_cap ? r->cast_list_cap * 2 : 1024;
+        r->cast_list = realloc(r->cast_list, (size_t)r->cast_list_cap * sizeof *r->cast_list);
+        T3_CHECK_ALLOC(r->cast_list);
+      }
+      r->cast_list[r->cast_list_n++] = i;
+    }
     gen_collect_caster(r, o, sc, in_frustum);
     i++;
   }
@@ -1748,11 +1797,11 @@ static void gen_render_shadow_maps(t3_renderer *r, t3_scene *scene) {
       }
       if (r->cur_depth_write != 1) { glDepthMask(GL_TRUE); r->cur_depth_write = 1; }
       glClear(GL_DEPTH_BUFFER_BIT);
-      for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;   /* frame data = this light's camera */
+      for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;   /* frame data = this light's camera */
       gen_casters(r, &scene->base, l->shadow->camera);
     }
   }
-  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;   /* the main camera next */
+  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;   /* the main camera next */
   r->shadow_units_bound = false;
   r->rendering_shadows = false;
 }

@@ -50,6 +50,15 @@ run test_occlusion_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless .
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_depth_cull.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_depth_cull
 run test_depth_cull env EGL_PLATFORM=surfaceless ./build/test/test_depth_cull
 run test_depth_cull_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_depth_cull >/dev/null"
+# several depth views in one call (t3_renderer_render_depth_views) draw what a render_depth_to each draws, byte for byte;
+# the control records only the first view's casters for the others and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_depth_views.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_depth_views
+run test_depth_views env EGL_PLATFORM=surfaceless ./build/test/test_depth_views
+run test_depth_views_control sh -c "! T3_TEST_DEPTH_VIEWS_STALE=1 EGL_PLATFORM=surfaceless ./build/test/test_depth_views >/dev/null"
+# texture update ranges: the ranged texels alone sent, the picture a whole upload's; the control writes a texel outside them
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_texture_ranges.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_ranges
+run test_texture_ranges env EGL_PLATFORM=surfaceless ./build/test/test_texture_ranges
+run test_texture_ranges_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_texture_ranges >/dev/null 2>&1"
 # GLTFLoader material names, KHR_materials_* and morph target names; the control renames the extensions (must fail)
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_gltf_materials.c build/native/libthree.a -lz -lm -o build/test/test_gltf_materials
 run test_gltf_materials ./build/test/test_gltf_materials
@@ -146,6 +155,20 @@ if node tools/gen-project-table.mjs --name exttab --out build/test/exttab --stat
     build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_material_hook
   run test_material_hook env EGL_PLATFORM=surfaceless ./build/test/test_material_hook
   run test_material_hook_control sh -c "! T3_TEST_MATERIAL_HOOK_ONCE=1 EGL_PLATFORM=surfaceless ./build/test/test_material_hook >/dev/null 2>&1"
+  # an extension's render hook (values set once a render a program) draws what the draw hook setting them all draws, with
+  # a shadow pass between; a table of its own (exttabr: the tint example with shadows and casters); the control runs the
+  # render hook only once and must fail
+  mkdir -p build/test/exttabr
+  printf 'standard+map+l1000+xtint\nstandard+map+instbig+l1000+xtint\nstandard+map+shadow+l1000+xtint\nstandard+map+instbig+shadow+l1000+xtint\ndepth+xtint\ndepth+instbig+xtint\n' > build/test/exttabr/states.txt
+  if node tools/gen-project-table.mjs --name exttabr --out build/test/exttabr --states build/test/exttabr/states.txt \
+       --cache build/test/exttabr/cache --extend tools/extensions/tint.mjs >/dev/null 2>&1; then
+    "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_extension_render.c build/test/exttabr/exttabr_gl.c \
+      build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_extension_render
+    run test_extension_render env EGL_PLATFORM=surfaceless ./build/test/test_extension_render
+    run test_extension_render_control sh -c "! T3_TEST_EXT_RENDER_ONCE=1 EGL_PLATFORM=surfaceless ./build/test/test_extension_render >/dev/null 2>&1"
+  else
+    echo "FAIL  test_extension_render (the exttabr table was not generated)"; fail=1
+  fi
   # an extension texture sampled 24 times (a splat terrain's layer arrays) still draws on GLES
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_many_samples.c build/test/exttab/exttab_gl.c \
     build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_many_samples
@@ -309,6 +332,22 @@ case "$(uname -s)-$(uname -m)" in
 esac
 ND="${NATIVE_DAWN:-$ROOT/node_modules/native-dawn/dist/$PLAT}"
 if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; then
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_depth_views.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_depth_views_wgpu
+  set +e; ./build/test/test_depth_views_wgpu > build/test/test_depth_views_wgpu.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_depth_views_wgpu"; elif [ $st = 77 ]; then echo "skip  test_depth_views_wgpu (no WebGPU adapter)"
+  else echo "FAIL  test_depth_views_wgpu"; grep -v '^Warning' build/test/test_depth_views_wgpu.log; fail=1; fi
+  set +e; T3_TEST_DEPTH_VIEWS_STALE=1 ./build/test/test_depth_views_wgpu > /dev/null 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_depth_views_wgpu_control (no WebGPU adapter)"
+  elif [ $st != 0 ]; then echo "ok    test_depth_views_wgpu_control"; else echo "FAIL  test_depth_views_wgpu_control (the control passed)"; fail=1; fi
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_ranges.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_ranges_wgpu
+  set +e; ./build/test/test_texture_ranges_wgpu > build/test/test_texture_ranges_wgpu.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_texture_ranges_wgpu"; elif [ $st = 77 ]; then echo "skip  test_texture_ranges_wgpu (no WebGPU adapter)"
+  else echo "FAIL  test_texture_ranges_wgpu"; grep -v '^Warning' build/test/test_texture_ranges_wgpu.log; fail=1; fi
+  set +e; T3_TEST_CONTROL=1 ./build/test/test_texture_ranges_wgpu > /dev/null 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_texture_ranges_wgpu_control (no WebGPU adapter)"
+  elif [ $st != 0 ]; then echo "ok    test_texture_ranges_wgpu_control"; else echo "FAIL  test_texture_ranges_wgpu_control (the control passed)"; fail=1; fi
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_external.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_external
   set +e; ./build/test/test_wgpu_external > build/test/test_wgpu_external.log 2>&1; st=$?; set -e
@@ -538,6 +577,17 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     set +e; T3_TEST_CONTROL=1 ./build/test/test_extension_slots_wgpu > /dev/null 2>&1; st=$?; set -e
     if [ $st = 77 ]; then echo "skip  test_extension_slots_wgpu_control (no WebGPU adapter)"
     elif [ $st != 0 ]; then echo "ok    test_extension_slots_wgpu_control"; else echo "FAIL  test_extension_slots_wgpu_control (the control passed)"; fail=1; fi
+    if [ -f build/test/exttabr/exttabr_wgpu.c ]; then
+      "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_extension_render.c \
+        build/test/exttabr/exttabr_gl.c build/test/exttabr/exttabr_wgpu.c build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn \
+        -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_extension_render_wgpu
+      set +e; ./build/test/test_extension_render_wgpu > build/test/test_extension_render_wgpu.log 2>&1; st=$?; set -e
+      if [ $st = 0 ]; then echo "ok    test_extension_render_wgpu"; elif [ $st = 77 ]; then echo "skip  test_extension_render_wgpu (no WebGPU adapter)"
+      else echo "FAIL  test_extension_render_wgpu"; grep -v '^Warning' build/test/test_extension_render_wgpu.log; fail=1; fi
+      set +e; T3_TEST_EXT_RENDER_ONCE=1 ./build/test/test_extension_render_wgpu > /dev/null 2>&1; st=$?; set -e
+      if [ $st = 77 ]; then echo "skip  test_extension_render_wgpu_control (no WebGPU adapter)"
+      elif [ $st != 0 ]; then echo "ok    test_extension_render_wgpu_control"; else echo "FAIL  test_extension_render_wgpu_control (the control passed)"; fail=1; fi
+    fi
     "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_material_hook.c \
       build/test/exttab/exttab_gl.c build/test/exttab/exttab_wgpu.c build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn \
       -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_material_hook_wgpu

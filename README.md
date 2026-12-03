@@ -95,8 +95,8 @@ shading is written as r187 TSL in a generator extension, captured into a
 program table like any other state, and filled at run time from a C hook
 (`t3_material_set_extension`, `t3_renderer_set_extension`, and
 `t3_renderer_set_extension_batching` to auto-instance an extension whose hook
-reads only per-frame values; see docs/r187-renderer.md, "Extension
-programs").
+reads only per-frame values, and `t3_renderer_set_extension_render` for the
+values set once a render; see docs/r187-renderer.md, "Extension programs").
 
 Not covered yet: wireframe, premultipliedAlpha, dithering, mirrored repeat
 on a map, an equirectangular

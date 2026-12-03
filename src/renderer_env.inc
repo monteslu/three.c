@@ -610,11 +610,11 @@ void t3_renderer_render_depth(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   /* a stamp of its own, as the WebGPU path: before the renderer's first render the
    * stamp is 0, every program's too, and the casters drew with no camera */
   r->stamp++;
-  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;   /* frame data = this camera */
+  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;   /* frame data = this camera */
   r->depth_render = true;
   gen_casters(r, &scene->base, cam);
   r->depth_render = false;
-  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;
+  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;
   r->rendering_shadows = false;
 }
 void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam, const t3_external_target *t) {
@@ -640,13 +640,13 @@ void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam
                        .stencil = depth_has_stencil(t->depth_format), .clear_stencil = (uint32_t)t->clear_stencil,
                        .vx = t->x, .vy = t->y, .vw = t->w, .vh = t->h, .scissor = true, .sx = t->x, .sy = t->y, .sw = t->w, .sh = t->h };
     t3_wgpu_begin_pass(w, &P);
-    for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;   /* frame data = this camera */
+    for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;   /* frame data = this camera */
     r->depth_render = true;
     gen_casters(r, &scene->base, cam);
     r->depth_render = false;
     t3_wgpu_end_pass(w);
-    t3_wgpu_end_frame(w);
-    for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;
+    if (!r->views_frame) t3_wgpu_end_frame(w);   /* (t3_renderer_render_depth_views: once, after its last view) */
+    for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;
     r->rendering_shadows = false;
     r->wg_pass_format = pf; r->wg_depth_format = df; r->wg_samples = ns; r->wg_flip = flip;
     return;
@@ -664,4 +664,39 @@ void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam
   r->depth_cull_proj = t->cull_projection;
   t3_renderer_render_depth(r, scene, cam);
   r->depth_cull_proj = NULL;
+}
+static bool depth_views_off(void) {
+  static int off = -1;   /* T3_TEST_DEPTH_VIEWS_OFF=1: each view a render_depth_to of its own (a test's reference) */
+  if (off < 0) off = getenv("T3_TEST_DEPTH_VIEWS_OFF") != NULL;
+  return off;
+}
+static bool views_one_write_off(void) {
+  static int off = -1;   /* T3_TEST_DEPTH_VIEWS_WRITES=1: each view writes its data on its own (a test's reference) */
+  if (off < 0) off = getenv("T3_TEST_DEPTH_VIEWS_WRITES") != NULL;
+  return off;
+}
+void t3_renderer_render_depth_views(t3_renderer *r, t3_scene *scene, t3_camera *const *cams, const t3_external_target *targets, int count) {
+  if (count <= 0) return;
+  if (count == 1 || depth_views_off()) {
+    for (int v = 0; v < count; v++) t3_renderer_render_depth_to(r, scene, cams[v], &targets[v]);
+    return;
+  }
+  /* the first view walks the scene (its world brought up to date, as render_depth_to does) and records where its
+   * casters may be; the others draw from that list over the same flattened scene, the world left as it is */
+  bool au = scene->auto_update;
+  r->cast_record = true;
+  r->views_frame = r->wgpu != NULL && !views_one_write_off();
+  t3_renderer_render_depth_to(r, scene, cams[0], &targets[0]);
+  r->cast_record = false;
+  r->cast_replay = r->cast_flat != NULL;
+  scene->auto_update = false;
+  /* (WebGPU: the views' per-draw data goes to the GPU in one write, after the last) */
+  r->views_frame = r->wgpu != NULL && !views_one_write_off();
+  for (int v = 1; v < count; v++) {
+    if (v == count - 1) r->views_frame = false;
+    t3_renderer_render_depth_to(r, scene, cams[v], &targets[v]);
+  }
+  scene->auto_update = au;
+  r->cast_replay = false;
+  r->cast_flat = NULL;
 }

@@ -268,6 +268,16 @@ that fills it:
   ("too many extension uniforms", "sampled too many times").
 - A draw whose extension has no hook, or whose hook left a texture unset, is
   skipped, counted in `info.skipped` and named in the renderer's error.
+- Values that are the same for every draw of a render (a light's matrices,
+  a time: r187's `onRenderUpdate` beside the draw hook's `onObjectUpdate`)
+  can go in the extension's render hook,
+  `t3_renderer_set_extension_render(r, name, fill, user)`: it runs once a
+  render (a render, a depth render, a shadow map's pass, each view of an
+  ArrayCamera) for each program with the extension, before the draw hook of
+  the program's first draw in it, with no object or material
+  (`t3_extension_camera` is the render's). What it sets holds for the
+  render's draws the draw hook does not set again, so the draw hook sets
+  only what differs between objects. The draw hook is still needed.
 - Meshes with an extension are not auto-instanced: each object is its own
   draw, so its values are its own. `t3_renderer_set_extension_batching(r,
   name, true)` says the extension's hook reads nothing of the object (only
@@ -487,9 +497,18 @@ For an embedder that composes three.c's drawing with its own:
   reads, and the colour pass then failed its depth test on about half the
   pixels of distant ground); `test/test_invariant_position.c` checks every
   vertex program of the WebGPU table.
+- Texture update ranges (`t3_texture_add_update_range`, r187's
+  `Texture.addUpdateRange`, in components): the next upload after a version
+  bump sends only the texels they cover, on GLES and WebGPU, when the GPU
+  texture already holds the rest (2D, same size and format, not flipped).
 - `t3_renderer_render_depth` (GLES) and `t3_renderer_render_depth_to` (both
   backends, into a rect of a depth-only target) draw the shadow caster pass
   from any camera, for the embedder's own shadow maps.
+  `t3_renderer_render_depth_views` draws several of them in one call (a
+  light's cascades into an atlas): each view draws what its own
+  `render_depth_to` draws, but the scene is walked for its casters once, by
+  the first view, and the others draw from the casters it found, each culled
+  by its own frustum.
 
 Several pieces follow r187's own code:
 

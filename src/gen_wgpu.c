@@ -889,6 +889,12 @@ void t3_wgpu_submitted(t3_wgpu *w) {
 void t3_wgpu_set_defer(t3_wgpu *w, bool on) { if (!on) t3_wgpu_flush(w); w->defer = on; }
 void t3_wgpu_set_encoder_hook(t3_wgpu *w, void (*fn)(void *user, uintptr_t enc, bool end), void *user) { w->enc_hook = fn, w->enc_hook_user = user; }
 void t3_wgpu_set_encoder(t3_wgpu *w, WGPUCommandEncoder enc) { t3_wgpu_flush(w); w->ext = enc; }
+/* the stream's data staged since the last write (queue writes land before the submit) */
+static void stage_write(t3_wgpu *w) {
+  size_t end = (w->stage_n + 3) & ~(size_t)3;
+  if (w->stream && end > w->written) wgpuQueueWriteBuffer(w->q, w->stream, w->written, w->stage + w->written, end - w->written);
+  w->written = end;
+}
 void t3_wgpu_begin_frame(t3_wgpu *w, size_t estimate) {
   memo_epoch++;
   /* a render that ran out of stream drew with another draw's data: the
@@ -903,6 +909,7 @@ void t3_wgpu_begin_frame(t3_wgpu *w, size_t estimate) {
     /* a frame is open (deferred or the embedder's encoder): keep streaming
      * into it while the rest of the buffer holds this render */
     if (w->stage_n + estimate + 256 <= w->stream_size) return;
+    stage_write(w);   /* (data a render left unwritten, t3_renderer_render_depth_views: before the stage starts over) */
     t3_wgpu_flush(w);
   }
   /* commands recorded on an embedder's encoder read this buffer when the
@@ -1043,10 +1050,7 @@ void t3_wgpu_end_pass(t3_wgpu *w) {
   memset(&w->bound, 0, sizeof w->bound);
 }
 void t3_wgpu_end_frame(t3_wgpu *w) {
-  /* this render's part of the stream (queue writes land before the submit) */
-  size_t end = (w->stage_n + 3) & ~(size_t)3;
-  if (end > w->written) wgpuQueueWriteBuffer(w->q, w->stream, w->written, w->stage + w->written, end - w->written);
-  w->written = end;
+  stage_write(w);
   if (!w->defer && !w->ext) t3_wgpu_flush(w);
 }
 
@@ -1900,7 +1904,28 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
    * generator's linear pass could not read it); a volume has none (three.js makes a Data3DTexture without) */
   if (t3_wgpu_format_unfilterable(w, fmt) || is3d) levels = 1;
   bool rgba8_2d = (fmt == WGPUTextureFormat_RGBA8Unorm || fmt == WGPUTextureFormat_RGBA8UnormSrgb) && !t->is_cube && t->depth == 0 && !is3d;
-  if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers || x->is3d != is3d) {
+  bool fresh = !x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers || x->is3d != is3d;
+  /* texture.updateRanges: the texels they cover alone, into the texture as it is (a 2D one, not flipped) */
+  int rects[3 * T3_TEXTURE_UPDATE_RANGES][4], nr = 0;
+  if (!fresh && t->update_range_n && !t->flip_y && !t->is_cube && t->depth == 0 && !is3d && !t3__tex_ranges_off())
+    nr = t3__texture_range_rects(t, t3__texture_channels(t), rects, 3 * T3_TEXTURE_UPDATE_RANGES);
+  t->update_range_n = 0;
+  if (nr) {
+    size_t tb = t3_texture_texel_bytes(t->format, t->type), row = (size_t)t->width * tb;
+    for (int k = 0; k < nr; k++) {
+      WGPUTexelCopyTextureInfo dst = { .texture = x->t, .mipLevel = 0, .origin = { (uint32_t)rects[k][0], (uint32_t)rects[k][1], 0 }, .aspect = WGPUTextureAspect_All };
+      WGPUTexelCopyBufferLayout lay = { .offset = 0, .bytesPerRow = (uint32_t)row, .rowsPerImage = (uint32_t)rects[k][3] };
+      WGPUExtent3D ext = { (uint32_t)rects[k][2], (uint32_t)rects[k][3], 1 };
+      const uint8_t *src = t->pixels + (size_t)rects[k][1] * row + (size_t)rects[k][0] * tb;
+      wgpuQueueWriteTexture(w->q, &dst, src, row * (size_t)(rects[k][3] - 1) + (size_t)rects[k][2] * tb, &lay, &ext);
+    }
+    t3__tex_range_uploads += (unsigned)nr;
+    if (levels > 1) generate_mipmaps_layers(w, x->t, fmt, levels, layers, false);
+    x->version = t->version;
+    if (t->on_update) t->on_update(t);
+    return x->v;
+  }
+  if (fresh) {
     if (!x) { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); t->_wgpu = x; }
     else { wgpuTextureViewRelease(x->v); wgpuTextureRelease(x->t); view_epoch++; }
     /* (compatibility mode: a texture is bound with one view dimension, named at creation) */

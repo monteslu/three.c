@@ -146,6 +146,65 @@ t3_attribute *t3_instanced_buffer_attribute_new(t3_attr_type type, const void *d
   return a;
 }
 
+void t3_texture_add_update_range(t3_texture *t, int start, int count) {
+  if (!t || count <= 0 || start < 0) return;
+  int n = t->update_range_n;
+  if (n == T3_TEXTURE_UPDATE_RANGES) {   /* (full: the last range grows to cover it) */
+    int s = t->update_ranges[n - 1].start, e = s + t->update_ranges[n - 1].count;
+    if (start < s) s = start;
+    if (start + count > e) e = start + count;
+    t->update_ranges[n - 1].start = s, t->update_ranges[n - 1].count = e - s;
+    return;
+  }
+  t->update_ranges[n].start = start, t->update_ranges[n].count = count;
+  t->update_range_n = n + 1;
+}
+/* the texture's update ranges as rectangles of texels to send (x, y, w, h each, at most 3 a range), merged and in
+ * order; 0 when the whole texture goes (no range, or one that leaves it); the ranges are not cleared here */
+unsigned t3__tex_range_uploads;
+int t3__texture_channels(const t3_texture *t) {
+  return t->format == T3_RED_INTEGER_FORMAT ? 1 : t->format == T3_RG_INTEGER_FORMAT ? 2 : 4;
+}
+int t3__texture_range_rects(const t3_texture *t, int comps, int (*rect)[4], int cap) {
+  int n = t->update_range_n;
+  if (n <= 0 || comps <= 0 || t->width <= 0) return 0;
+  struct { long s, e; } r[T3_TEXTURE_UPDATE_RANGES];
+  long total = (long)t->width * t->height * comps;
+  for (int i = 0; i < n; i++) {
+    long s = t->update_ranges[i].start, e = s + t->update_ranges[i].count;
+    if (e > total) e = total;
+    r[i].s = s / comps, r[i].e = (e + comps - 1) / comps;   /* (in texels) */
+  }
+  for (int i = 1; i < n; i++)   /* (sorted by start: a handful of ranges) */
+    for (int j = i; j > 0 && r[j - 1].s > r[j].s; j--) { long a = r[j].s, b = r[j].e; r[j] = r[j - 1]; r[j - 1].s = a, r[j - 1].e = b; }
+  int m = 0;
+  for (int i = 0; i < n; i++) {
+    if (r[i].e <= r[i].s) continue;
+    if (m && r[i].s <= r[m - 1].e) { if (r[i].e > r[m - 1].e) r[m - 1].e = r[i].e; }
+    else r[m++] = r[i];
+  }
+  int k = 0;
+  long W = t->width;
+  for (int i = 0; i < m; i++) {
+    long s = r[i].s, e = r[i].e;
+    while (s < e) {
+      if (k == cap) return 0;
+      long y = s / W, x = s % W;
+      if (x || e - s < W) {   /* (a row's part) */
+        long w = W - x < e - s ? W - x : e - s;
+        rect[k][0] = (int)x, rect[k][1] = (int)y, rect[k][2] = (int)w, rect[k][3] = 1;
+        s += w;
+      } else {                /* (whole rows) */
+        long h = (e - s) / W;
+        rect[k][0] = 0, rect[k][1] = (int)y, rect[k][2] = (int)W, rect[k][3] = (int)h;
+        s += h * W;
+      }
+      k++;
+    }
+  }
+  return k;
+}
+
 void t3_attribute_add_update_range(t3_attribute *a, int start, int count) {
   if (start < 0) count += start, start = 0;
   if (start + count > a->count) count = a->count - start;

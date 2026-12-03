@@ -163,6 +163,8 @@ typedef struct t3_gen_gl {
   /* WebGPU: where each group's block was last streamed (t3_wgpu_stream_keep) */
   uint32_t wtok[T3_GEN_MAX_GROUPS], woff[T3_GEN_MAX_GROUPS];
   unsigned render_stamp;   /* the render the frame ops were last run for */
+  bool ext_stamp_ran;
+  unsigned ext_stamp;      /* the render the extension's render hook last ran for (t3_renderer_set_extension_render) */
   struct gen_wgpu_prog *wg;   /* the WebGPU half (gen_wgpu.c), NULL on GLES */
   /* WebGPU: each group's textures (manifest order) by kind */
   uint8_t wtex_kind[T3_GEN_MAX_GROUPS][T3_GEN_MAX_TEXTURES], wtex_arg[T3_GEN_MAX_GROUPS][T3_GEN_MAX_TEXTURES];

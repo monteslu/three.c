@@ -813,12 +813,12 @@ static void wgpu_shadow_maps(t3_renderer *r, t3_scene *scene) {
       }
       t3_wgpu_pass P = { .depth = faces[face], .vw = mw, .vh = mh };
       t3_wgpu_begin_pass(w, &P);
-      for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;   /* frame data = this light's camera */
+      for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;   /* frame data = this light's camera */
       gen_casters(r, &scene->base, l->shadow->camera);
       t3_wgpu_end_pass(w);
     }
   }
-  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = 0;   /* the main camera next */
+  for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;   /* the main camera next */
   if (rev && r->forward_shadows) { r->reversed_depth = true; t3_wgpu_set_reversed_depth(w, true); }
   r->wg_pass_format = pf; r->wg_depth_format = df; r->wg_samples = ns; r->wg_flip = flip;
   r->rendering_shadows = false;
