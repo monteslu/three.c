@@ -627,7 +627,7 @@ struct t3_object {
   uint32_t _world_version, _parent_wv;
   uint32_t _ws_world;       /* internal: the _world_version the cached world sphere (_ws) was taken at */
   uint32_t _flat_gen; int _flat_i;   /* internal: the renderer's flattened scene entry (src/internal.h t3__flat_moved) */
-  uint32_t _ro_hint[2];     /* internal: where its last WebGPU render objects were (renderer_wgpu.inc ro_of), checked before use */
+  uint32_t _ro_hint[4];     /* internal: where its last WebGPU render objects were (renderer_wgpu.inc ro_of), checked before use */
   /* a subclass's updateMatrixWorld override: runs first, then the default */
   void (*on_update_matrix_world)(t3_object *);
   /* internal: position, quaternion, scale as last composed into matrix by

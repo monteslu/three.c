@@ -408,8 +408,10 @@ static struct wgpu_ro *ro_of(t3_renderer *r, const render_item *it, uint8_t pass
   }
   const t3_object *o = it->object;
   const t3_material *m = it->material;
-  /* (the object remembers where its last render object of the pass was: tried first, by its key) */
-  uint32_t hint = o->_ro_hint[pass & 1];
+  /* (the object remembers where its last render object of the pass was, a colour pass's and a depth-only one's apart:
+   * tried first, by its key) */
+  int hs = (pass & 1) * 2 + (!r->wg_pass_format || r->depth_prepass);
+  uint32_t hint = o->_ro_hint[hs];
   if (hint && hint <= r->ro_n) {
     struct wgpu_ro *e = &r->ro[hint - 1];
     if (e->o == o && e->m == m && e->grp == it->group && e->pass == pass && e->ctx == ctx && e->oid == o->id && e->mid == m->id) {
@@ -426,7 +428,7 @@ static struct wgpu_ro *ro_of(t3_renderer *r, const render_item *it, uint8_t pass
     if (e->o == o && e->m == m && e->grp == it->group && e->pass == pass && e->ctx == ctx) {
       if (e->oid != o->id || e->mid != m->id) { e->oid = o->id; e->mid = m->id; e->sig = e->dsig = 0; e->planned = false; }   /* (another object at the address) */
       e->frame = r->ro_frame;
-      ((t3_object *)o)->_ro_hint[pass & 1] = i;
+      ((t3_object *)o)->_ro_hint[hs] = i;
       return e;
     }
   }
@@ -441,7 +443,7 @@ static struct wgpu_ro *ro_of(t3_renderer *r, const render_item *it, uint8_t pass
   memset(e, 0, sizeof *e);
   e->o = o; e->m = m; e->grp = it->group; e->pass = pass; e->ctx = ctx; e->oid = o->id; e->mid = m->id;
   e->frame = r->ro_frame;
-  ((t3_object *)o)->_ro_hint[pass & 1] = r->ro_n;
+  ((t3_object *)o)->_ro_hint[hs] = r->ro_n;
   return e;
 }
 
