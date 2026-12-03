@@ -5,10 +5,21 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
-## v0.187.29 (2026-12-03)
+## v0.187.30 (2026-12-03)
 
 ### Added
 - **Multisampled colour resolved without being stored**: `t3_external_target.discard_multisampled` (WebGPU) ends the render's pass with the colour and MRT samples resolved and not stored, as r187's `storeMultisampledColorBuffer = false`, for an embedder that reads only the resolve views; a render whose transmissive draw copies the colour mid-pass stores them all the same. `T3_EXTERNAL_TARGET_DISCARD_MULTISAMPLED` tests for it. `test/test_wgpu_external.c`: the same pictures with and without, the glass with transmission included; its control leaves the flag off and the check that the pass discarded must fail.
+- **Material hook**: `t3_renderer_set_material_hook(r, fn, user)` calls `fn(material, object, pass, user)` for each draw a render collects, before anything of the material is read for it (its visibility, program, pipeline state, list, sort and batching, the WebGPU render object), on GLES and WebGPU: the colour lists (`T3_MATERIAL_PASS_COLOR`, or `T3_MATERIAL_PASS_PREPASS` in a depth prepass), each shadow map's casters (`T3_MATERIAL_PASS_SHADOW`) and a depth render's (`T3_MATERIAL_PASS_DEPTH`). It may change the material, its extension too. A render collects its colour lists before its shadow maps, so when the shadow passes called the hook the colour draws are called again before the colour pass. `T3_MATERIAL_HOOK` tests for it. `test/test_material_hook.c` (GLES and WebGPU) with a control that must fail.
+
+### Changed
+- **WebGPU render objects**, as r187's `RenderObject`: what each (object, material, group, pass, render context) draws with is kept from draw to draw, its program and its plan (pipeline, vertex buffers and offsets, index buffer), and a draw whose inputs are what they were reuses them instead of choosing the program, building the pipeline state and planning its buffers again. The inputs: the renderer's program inputs (lights, fog, environment, shadows) and the pass's targets (in the key, so a depth or reflection render keeps render objects of its own), the material (every field its program and pipeline state come from, read once a frame, so a field written without a version bump is still seen), the object and its instance attributes, the geometry and every attribute's version. Skinned, morphed and auto-instanced draws plan every draw as before. A per-draw uniform block is compared with what was last streamed where it was streamed. `test/test_wgpu_render_objects.c`: twenty frames of changes a game makes between renders draw what every draw planned in full draws, byte for byte, also with every reuse checked (`T3_TEST_RO_VERIFY=1`); its control must fail.
+
+### Fixed
+- **Tests**: `test/test_texture_parity.c` takes anisotropic filtering as the driver's own (GLES and WebGPU agree under 6% of pixels with anisotropy 8, the controls over 10%); `test/test_cast_memo.c` names where its pictures differ, compares a fresh renderer's second frame too and can dump its pictures (`T3_TEST_DUMP`).
+
+## v0.187.29 (2026-12-03)
+
+### Added
 - **Occlusion culling from an earlier frame's depth**: `t3_renderer_set_occlusion` takes an embedder's grid of the farthest view depth over the screen (read back from the GPU a frame or two late) with the camera and view-projection it was drawn with; a render through that camera leaves out the objects whose bounding sphere lies wholly behind the grid where it falls, its rectangle widened by the eye's travel since (`sweep` over the nearest depth the rectangle holds, `dilate`, `grow`). Spheres reaching the eye, not wholly inside that view or over a quarter of it are kept; depth passes and other cameras are not affected. `t3_renderer_occlusion_stats` counts the spheres tested and culled; `T3_OCCLUSION` tests for it. `test/test_occlusion.c` (GLES) with a control that gives the grid to another camera and must fail.
 
 ## v0.187.28 (2026-12-02)
