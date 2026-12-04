@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.38"
+#define T3_VERSION "0.187.39"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1269,6 +1269,10 @@ void t3_renderer_shadow_needs_update(t3_renderer *r);
  * a map due to be drawn again (needs_update) is still drawn by the first render after the hold. For extra views of a
  * scene within a frame (a reflection probe's faces) that should not pay for, or change, the frame's shadow maps. */
 void t3_renderer_set_shadow_hold(t3_renderer *r, bool hold);
+/* Whether the renderer holds its shadow maps now (t3_renderer_set_shadow_hold), so code that holds them for renders of
+ * its own can put back what it found. Since T3_SHADOW_HOLD_GET. */
+bool t3_renderer_get_shadow_hold(const t3_renderer *r);
+#define T3_SHADOW_HOLD_GET 1
 /* renderer.outputColorSpace (SRGBColorSpace) */
 void t3_renderer_set_output_color_space(t3_renderer *r, t3_color_space cs);
 /* renderer.toneMapping and renderer.toneMappingExposure (1), applied in the

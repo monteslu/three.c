@@ -112,6 +112,7 @@ int main(void) {
     t3_renderer_set_shadow_hold(r, false);
     t3_renderer_render(r, s, cam);
     t3_renderer_set_shadow_hold(r, true);
+    if (!t3_renderer_get_shadow_hold(r)) printf("frame %d: the hold reads false after it was set\n", f), fail = 1;
     /* the whole-scene way: everything outside the set hidden */
     for (int i = 0; i < nall; i++) all[i]->visible = in_set(all[i]);
     t3_renderer_render(r, s, cam);
@@ -125,6 +126,7 @@ int main(void) {
     t3_renderer_render_objects(r, s, cam, set, nset);
     glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, u);
     t3_renderer_set_shadow_hold(r, false);
+    if (t3_renderer_get_shadow_hold(r)) printf("frame %d: the hold reads true after it was let go\n", f), fail = 1;
     int diff = 0, lit = 0;
     unsigned drawn = 0;
     for (int i = 0; i < W * H * 4; i++) diff += a[i] != b[i], lit += a[i] != u[i];

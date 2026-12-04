@@ -895,6 +895,7 @@ static bool shadow_keep(const t3_renderer *r, const struct gen_shadow *s, int w,
   return r->shadow_manual && s->rendered && same;
 }
 void t3_renderer_set_shadow_hold(t3_renderer *r, bool hold) { r->shadow_hold = hold; }
+bool t3_renderer_get_shadow_hold(const t3_renderer *r) { return r->shadow_hold; }
 
 void t3_renderer_set_output_color_space(t3_renderer *r, t3_color_space e) { r->output_color_space = e; }
 void t3_renderer_set_tone_mapping(t3_renderer *r, t3_tone_mapping tm, float exposure) {

@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.39 (2026-12-04)
+
+### Added
+- `t3_renderer_get_shadow_hold` (`T3_SHADOW_HOLD_GET`): whether the renderer holds its shadow maps now, so code that holds them for renders of its own (a probe capture, an extra view) can put back the hold it found instead of letting it go. test/test_render_objects_lit.c reads it after each set.
+
 ## v0.187.38 (2026-12-03)
 
 ### Added
