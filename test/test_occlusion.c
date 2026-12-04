@@ -3,7 +3,9 @@
  * arrays are the batched path's): drawn with no occlusion; left out behind a wall of depth 5 m; drawn again when the
  * depth is empty (1e30), when the wall has a hole where the box falls, when the occlusion is for another camera, and
  * when the box is moved in front of the wall (3 m away). The control (T3_TEST_CONTROL=1) gives the wall to another
- * camera where the box must be culled, and must fail. GLES (EGL surfaceless). */
+ * camera where the box must be culled, and must fail. A wide low slab (48 x 1 x 1 m, 100 m away) under the horizon, whose sphere
+ * reaches up into texels with nothing drawn (sky): left out by its box behind the wall's lower half, drawn when it is
+ * raised into the sky's half or when the lower half is farther than it; T3_TEST_OCCL_BOX=0 (spheres only) keeps it, and must fail. GLES (EGL surfaceless). */
 #include <EGL/egl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -82,6 +84,27 @@ int main(void) {
   oc.camera = cam;
   t3_object_set_position(box, 0, 0, 7);   /* 3 m from the eye, in front of the wall */
   check(draws(r, s, cam) == 1, "in front of the wall: drawn");
+  /* the slab, 48 x 1 x 1 m and 100 m away (a sphere of 24 m: past the box test's 20), the box out of the way (behind
+   * the eye); the camera's far plane moved out to it */
+  t3_object_set_position(box, 0, 0, 20);
+  cam->far = 1000;
+  t3_camera_update_projection_matrix(cam);
+  t3_mat4_multiply(&oc.view_proj, &cam->projection_matrix, &cam->matrix_world_inverse);
+  static float half[D * D], deep[D * D];
+  for (int y = 0; y < D; y++) for (int x = 0; x < D; x++) half[y * D + x] = y < D / 2 ? 1e30f : 5, deep[y * D + x] = y < D / 2 ? 1e30f : 200;
+  t3_geometry *sg = t3_box_geometry_new(48, 1, 1, 1, 1, 1);
+  t3_mesh *slab = t3_mesh_new(sg, m);
+  t3_object_set_position(slab, 0, -10, -90);
+  t3_object_add(&s->base, slab);
+  oc.depth = half;
+  check(draws(r, s, cam) == 0, "a wide low slab behind the lower half of the wall, its sphere in the sky: left out by its box");
+  t3_object_set_position(slab, 0, 10, -90);
+  check(draws(r, s, cam) == 1, "the slab raised into the sky's half: drawn");
+  t3_object_set_position(slab, 0, -10, -90);
+  oc.depth = deep;
+  check(draws(r, s, cam) == 1, "the slab in front of a lower half 200 m away: drawn");
+  t3_object_remove(&s->base, slab);
+  t3_release(slab); t3_release(sg);
   t3_renderer_set_occlusion(r, NULL);
   t3_object_set_position(box, 0, 0, 0);
   check(draws(r, s, cam) == 1, "occlusion off: drawn");

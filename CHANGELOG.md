@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.41 (2026-12-04)
+
+### Changed
+- **Occlusion culling tests a large plain mesh by its box when its sphere is not hidden** (`t3_renderer_set_occlusion`): for a sphere of 20 m or more, the corners of its world box (its geometry's box through its world matrix, grown by `grow` and 2% of the radius) give the rectangle of the depth it covers and its nearest depth, with the same dilation, sweep and margin as a sphere. A large low mesh (a district's ground, a block of low buildings) has a sphere that reaches far above it into texels where nothing was drawn (sky), which keeps it; its box falls wholly behind the walls in front of it. Instanced meshes, and smaller meshes (whose vertices a vertex program may move off their geometry: wind, a billboard), are tested by their sphere alone. `test/test_occlusion.c`: a 48 m slab 100 m away under the horizon, its sphere in the sky's half of the depth, is left out by its box, drawn when raised into the sky's half or with the wall behind it; its control (`T3_TEST_OCCL_BOX=0`, spheres only) must fail.
+
 ## v0.187.40 (2026-12-04)
 
 ### Fixed

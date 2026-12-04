@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.40"
+#define T3_VERSION "0.187.41"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1658,6 +1658,9 @@ typedef struct t3_external_target {
  * to a rectangle of the depth's texels, and its nearest depth farther than the farthest depth in that rectangle by
  * more than `margin` (a share of that depth). Depths are along that camera's axis (view z, a perspective clip w).
  * A sphere reaching behind the eye, not wholly inside the depth's view, or over more than a quarter of it is kept.
+ * A plain mesh (T3_MESH) of a sphere of 20 m or more that its sphere keeps is tested again the same way by its world
+ * box (its geometry's box through its world matrix, grown by `grow` and 2% of the radius): a large low mesh's sphere
+ * reaches up into texels with nothing drawn.
  * Only objects culled by their sphere are tested (frustum_culled, the flattened scene's spheres); shadow and depth passes (t3_renderer_render_depth_to) ignore it.
  *   depth  w x h floats, rows top-down: per texel the FARTHEST view depth (metres along the camera's axis) drawn
  *          there, >= 1e30 where nothing was drawn

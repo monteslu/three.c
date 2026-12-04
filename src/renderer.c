@@ -2186,6 +2186,7 @@ typedef struct {
   uint32_t world_epoch, bounds_epoch, graph_epoch;
   t3_object **obj; int *end, *sph; const t3_geometry **geo; int n, cap;
   float *cx, *cy, *cz, *rad; uint8_t *vis; uint32_t *wv; int ns, scap;
+  int *sobj; /* each sphere's entry (the occlusion test's box of a plain mesh) */
   int *inst, ninst, instcap; /* the entries that are instanced meshes: their spheres follow the instances */
   /* each instanced entry's instance attribute, its version and count when its sphere was last taken: an
    * unchanged one is skipped without touching its sphere (read from arrays, so the checks of many meshes overlap) */
@@ -2248,6 +2249,8 @@ static void flat_add(scene_flat *f, t3_object *o) {
       f->svis = realloc(f->svis, (size_t)f->scap);
       T3_CHECK_ALLOC(f->svis);
       f->wv = realloc(f->wv, (size_t)f->scap * sizeof(uint32_t));
+      f->sobj = realloc(f->sobj, (size_t)f->scap * sizeof(int));
+      T3_CHECK_ALLOC(f->sobj);
       T3_CHECK_ALLOC(f->cx); T3_CHECK_ALLOC(f->cy); T3_CHECK_ALLOC(f->cz); T3_CHECK_ALLOC(f->rad); T3_CHECK_ALLOC(f->vis);
       T3_CHECK_ALLOC(f->wv);
     }
@@ -2257,6 +2260,7 @@ static void flat_add(scene_flat *f, t3_object *o) {
     f->cx[k] = ws[0]; f->cy[k] = ws[1]; f->cz[k] = ws[2]; f->rad[k] = ws[3];
     f->wv[k] = o->_world_version;
     f->sph[i] = k;
+    f->sobj[k] = i;
     if (o->type == T3_INSTANCED_MESH) {
       if (f->ninst == f->instcap) {
         f->instcap = f->instcap ? f->instcap * 2 : 16;
@@ -2426,19 +2430,83 @@ void t3_renderer_occlusion_stats(const t3_renderer *r, unsigned *tested, unsigne
   if (tested) *tested = r->occl_tested;
   if (occluded) *occluded = r->occl_culled;
 }
-/* the spheres in view that the occlusion depth says are hidden: vis cleared (t3_renderer_set_occlusion) */
+/* the depth's rectangle [x0, x1] x [y0, y1] (NDC of that frame) holds nothing nearer than zmin? The farthest depth
+ * over it, widened by the dilation and the sweep of the nearest depth it holds, against zmin (a share margin of it) */
+static bool occl_hidden(const t3_occlusion *oc, float x0, float y0, float x1, float y1, float zmin) {
+  int W = oc->w, H = oc->h;
+  /* kept unless wholly inside that view: what lay outside it then is not in its depth (a turning camera) */
+  if (x0 < -1 || x1 > 1 || y0 < -1 || y1 > 1) return false;
+  /* NDC to texels (rows top-down), clamped */
+  int tx0 = (int)floorf((x0 * 0.5f + 0.5f) * W), tx1 = (int)floorf((x1 * 0.5f + 0.5f) * W);
+  int ty0 = (int)floorf((0.5f - y1 * 0.5f) * H), ty1 = (int)floorf((0.5f - y0 * 0.5f) * H);
+  int d = oc->dilate;
+  if (oc->sweep > 0) {
+    /* the nearest depth the rectangle holds sets how far its occluders' edges may have moved */
+    int ax0 = tx0 < 0 ? 0 : tx0, ay0 = ty0 < 0 ? 0 : ty0, ax1 = tx1 >= W ? W - 1 : tx1, ay1 = ty1 >= H ? H - 1 : ty1;
+    float zn = 1e30f;
+    for (int y = ay0; y <= ay1; y++)
+      for (int x = ax0; x <= ax1; x++) { float z = oc->depth[y * W + x]; if (z < zn) zn = z; }
+    int ds = zn < 1e29f ? (int)ceilf(oc->sweep / (zn > 0.5f ? zn : 0.5f)) : 0;
+    if (ds > d) d = ds;
+  }
+  tx0 -= d, ty0 -= d, tx1 += d, ty1 += d;
+  tx0 = tx0 < 0 ? 0 : tx0, ty0 = ty0 < 0 ? 0 : ty0, tx1 = tx1 >= W ? W - 1 : tx1, ty1 = ty1 >= H ? H - 1 : ty1;
+  if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) * 4 > W * H) return false;
+  float far = 0;
+  for (int y = ty0; y <= ty1 && far < 1e29f; y++)
+    for (int x = tx0; x <= tx1; x++) { float z = oc->depth[y * W + x]; if (z > far) far = z; }
+  return zmin > far * (1 + oc->margin);
+}
+
+/* a mesh's world box (its geometry's box through its world matrix, grown by grow) hidden by the depth: the box
+ * corners' rectangle and their nearest depth. A large low mesh (a district's ground, a block of low buildings) has a
+ * sphere that reaches far above it into what the depth holds as sky; its box does not. T3_TEST_OCCL_BOX=0: spheres only */
+#define OCCL_BOX_RADIUS 20.0f   /* metres: the smallest sphere tested again by its box */
+#define OCCL_BOX_SLACK 0.02f    /* of the sphere's radius: the box grown by it on every side */
+static bool occl_box_hidden(const t3_occlusion *oc, const t3_object *o, const t3_geometry *g, float rad) {
+  if (!g->has_bounding_box) t3_geometry_compute_bounding_box((t3_geometry *)g);
+  const t3_box3 *b = &g->bounding_box;
+  if (!(b->min.x <= b->max.x)) return false;
+  const float *e = o->matrix_world.e, *m = oc->view_proj.e;
+  /* the world box of the local box's corners */
+  float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+  for (int c = 0; c < 8; c++) {
+    float px = c & 1 ? b->max.x : b->min.x, py = c & 2 ? b->max.y : b->min.y, pz = c & 4 ? b->max.z : b->min.z;
+    for (int a = 0; a < 3; a++) {
+      float v = e[a] * px + e[4 + a] * py + e[8 + a] * pz + e[12 + a];
+      lo[a] = v < lo[a] ? v : lo[a], hi[a] = v > hi[a] ? v : hi[a];
+    }
+  }
+  float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f, zmin = 1e30f, gr = oc->grow + OCCL_BOX_SLACK * rad;
+  for (int c = 0; c < 8; c++) {
+    float px = (c & 1 ? hi[0] : lo[0]) + (c & 1 ? gr : -gr), py = (c & 2 ? hi[1] : lo[1]) + (c & 2 ? gr : -gr),
+          pz = (c & 4 ? hi[2] : lo[2]) + (c & 4 ? gr : -gr);
+    float w = m[3] * px + m[7] * py + m[11] * pz + m[15];
+    if (w <= 0.5f) return false; /* reaching the eye or behind it */
+    float sx = (m[0] * px + m[4] * py + m[8] * pz + m[12]) / w, sy = (m[1] * px + m[5] * py + m[9] * pz + m[13]) / w;
+    x0 = sx < x0 ? sx : x0, x1 = sx > x1 ? sx : x1, y0 = sy < y0 ? sy : y0, y1 = sy > y1 ? sy : y1;
+    zmin = w < zmin ? w : zmin; /* (the view depth is linear in position: the box's nearest is a corner) */
+  }
+  return occl_hidden(oc, x0, y0, x1, y1, zmin);
+}
+
+/* the spheres in view that the occlusion depth says are hidden: vis cleared (t3_renderer_set_occlusion); a plain mesh
+ * whose sphere is not, tested again by its box */
 static void occlude_flat(t3_renderer *r, scene_flat *f) {
   const t3_occlusion *oc = r->occl;
   const float *m = oc->view_proj.e;
-  int W = oc->w, H = oc->h;
+  static int box = -1;
+  if (box < 0) { const char *e = getenv("T3_TEST_OCCL_BOX"); box = !(e && *e == '0'); }
   for (int k = 0; k < f->ns; k++) {
     if (!f->vis[k]) continue;
     float cx = f->cx[k], cy = f->cy[k], cz = f->cz[k], rad = f->rad[k] + oc->grow;
     /* the sphere's nearest depth along that camera's axis (a perspective clip w is the view depth) */
     float wc = m[3] * cx + m[7] * cy + m[11] * cz + m[15];
     float dist = wc;
-    if (wc - rad <= 0.5f) continue;   /* reaching the eye or behind it */
+    if (wc - rad <= 0.5f && !box) continue;   /* reaching the eye or behind it */
     r->occl_tested++;
+    bool hidden = false;
+    if (wc - rad > 0.5f) {
     /* the sphere's box corners in the depth's clip space: the rectangle they span */
     float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
     bool behind = false;
@@ -2449,28 +2517,18 @@ static void occlude_flat(t3_renderer *r, scene_flat *f) {
       float sx = (m[0] * px + m[4] * py + m[8] * pz + m[12]) / w, sy = (m[1] * px + m[5] * py + m[9] * pz + m[13]) / w;
       x0 = sx < x0 ? sx : x0, x1 = sx > x1 ? sx : x1, y0 = sy < y0 ? sy : y0, y1 = sy > y1 ? sy : y1;
     }
-    /* kept unless wholly inside that view: what lay outside it then is not in its depth (a turning camera) */
-    if (behind || x0 < -1 || x1 > 1 || y0 < -1 || y1 > 1) continue;
-    /* NDC to texels (rows top-down), clamped */
-    int tx0 = (int)floorf((x0 * 0.5f + 0.5f) * W), tx1 = (int)floorf((x1 * 0.5f + 0.5f) * W);
-    int ty0 = (int)floorf((0.5f - y1 * 0.5f) * H), ty1 = (int)floorf((0.5f - y0 * 0.5f) * H);
-    int d = oc->dilate;
-    if (oc->sweep > 0) {
-      /* the nearest depth the rectangle holds sets how far its occluders' edges may have moved */
-      int ax0 = tx0 < 0 ? 0 : tx0, ay0 = ty0 < 0 ? 0 : ty0, ax1 = tx1 >= W ? W - 1 : tx1, ay1 = ty1 >= H ? H - 1 : ty1;
-      float zmin = 1e30f;
-      for (int y = ay0; y <= ay1; y++)
-        for (int x = ax0; x <= ax1; x++) { float z = oc->depth[y * W + x]; if (z < zmin) zmin = z; }
-      int ds = zmin < 1e29f ? (int)ceilf(oc->sweep / (zmin > 0.5f ? zmin : 0.5f)) : 0;
-      if (ds > d) d = ds;
+    hidden = !behind && occl_hidden(oc, x0, y0, x1, y1, dist - rad);
     }
-    tx0 -= d, ty0 -= d, tx1 += d, ty1 += d;
-    tx0 = tx0 < 0 ? 0 : tx0, ty0 = ty0 < 0 ? 0 : ty0, tx1 = tx1 >= W ? W - 1 : tx1, ty1 = ty1 >= H ? H - 1 : ty1;
-    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) * 4 > W * H) continue;
-    float far = 0;
-    for (int y = ty0; y <= ty1 && far < 1e29f; y++)
-      for (int x = tx0; x <= tx1; x++) { float d = oc->depth[y * W + x]; if (d > far) far = d; }
-    if (dist - rad > far * (1 + oc->margin)) { f->vis[k] = 0; r->occl_culled++; }
+    /* not hidden by its sphere: a large plain mesh by its box (an instanced mesh's instances have no one box). Only past
+     * OCCL_BOX_RADIUS: a vertex program may move a mesh's vertices off its geometry (wind, a billboard turned to the eye,
+     * a ripple), which the sphere's cube around them absorbs and a tight box would not; a mesh that large is ground or
+     * buildings, and its box is still grown by a share of its size */
+    if (!hidden && box && f->sobj && f->rad[k] >= OCCL_BOX_RADIUS) {
+      const t3_object *o = f->obj[f->sobj[k]];
+      const t3_geometry *g = f->geo[f->sobj[k]];
+      if (o->type == T3_MESH && g && g == ((const t3_mesh *)o)->geometry) hidden = occl_box_hidden(oc, o, g, f->rad[k]);
+    }
+    if (hidden) { f->vis[k] = 0; r->occl_culled++; }
   }
 }
 
