@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.40 (2026-12-04)
+
+### Fixed
+- **WebGPU: a vertex or index arena never grows past the device's `maxBufferSize`.** A full arena moved to a buffer twice the size of its contents rounded up to a power of two, so a scene whose static geometry of one stride passed half the limit asked for a buffer over it (Slop New York: 416 MiB against the default 256 MiB, in about one browser run in four, depending on what was made again before it): the buffer was invalid, and so was every command buffer that drew from it, so the whole frame was lost every frame while the timings looked like a fast GPU. An arena now grows to at most the limit, starts over (everything in it made again on its next draw) when what it holds and the new data do not fit there, and hands data that does not fit even then a buffer of its own. `test/test_wgpu_arenas.c` runs with a device limit of 6 MB (`T3_TEST_ARENA_LIMIT`): no arena past it and the same pictures; its control (`T3_TEST_ARENA_UNCAPPED=1`) must fail.
+
 ## v0.187.39 (2026-12-04)
 
 ### Added

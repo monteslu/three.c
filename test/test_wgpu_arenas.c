@@ -10,7 +10,10 @@
  *   - one sphere's normals written without a version bump, then a sphere of 263169 vertices added (more than the vertex
  *     arena holds: it grows, its contents copied on the GPU, so the unbumped normals stay unseen as in their own
  *     buffer): the same.
- * No WebGPU error.
+ * No WebGPU error. With T3_TEST_ARENA_LIMIT=<bytes> (a device whose maxBufferSize is that) no arena buffer is larger
+ * (the 263169-vertex sphere, past it, takes a buffer of its own) and the pictures are the same: a buffer past the
+ * device's limit is a validation error that loses every command buffer drawing from it. Its control
+ * (T3_TEST_ARENA_UNCAPPED=1, arenas grow as before) must fail.
  *   ./test_wgpu_arenas --write <file>     (with T3_TEST_WGPU_ARENAS_OFF=1)
  *   ./test_wgpu_arenas --compare <file>
  * The control (T3_TEST_CONTROL=1 with --compare) rewrites the index without bumping its version, so the sphere keeps
@@ -28,6 +31,7 @@
 #define N 26
 
 void t3__wgpu_counters(t3_renderer *r, unsigned out[3]);
+uint64_t t3__wgpu_arena_peak(void);
 
 static WGPUInstance inst;
 static int errors;
@@ -175,6 +179,10 @@ int main(int argc, char **argv) {
   }
   if (!differ(px[0], px[1]) && !(control && !write)) { printf("FAIL  the index rewritten changed nothing\n"); fails++; }
   if (errors) { printf("FAIL  %d WebGPU error(s)\n", errors); fails++; }
+  const char *lim = getenv("T3_TEST_ARENA_LIMIT");
+  if (lim && t3__wgpu_arena_peak() > (uint64_t)atoi(lim)) {
+    printf("FAIL  an arena buffer of %llu bytes, past the device's limit of %s\n", (unsigned long long)t3__wgpu_arena_peak(), lim); fails++;
+  }
   t3_renderer_destroy(r);
   for (int i = 0; i < N; i++) t3_release(geos[i]);
   for (int i = 0; i < 4; i++) t3_release(mats[i]);

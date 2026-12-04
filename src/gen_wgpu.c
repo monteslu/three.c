@@ -84,6 +84,7 @@ struct sampler_entry { uint32_t key; WGPUSampler s; };
 
 struct t3_wgpu {
   bool reversed, forward_shadows;
+  uint64_t max_buffer;   /* the device's maxBufferSize (0: not read yet): an arena never grows past it */
   bool f32_filterable;   /* the device has float32-filterable (t3_wgpu_format_unfilterable) */
   WGPUDevice dev;
   WGPUQueue q;
@@ -1342,6 +1343,9 @@ struct dmap { WGPUTexture t; WGPUTextureView sample, faces[6]; int w, h; bool cu
  * buffer of its own. */
 #define ARENA_REMAKES 8
 static uint32_t arena_gens;
+static uint64_t arena_peak;   /* the largest arena buffer made (t3__wgpu_arena_peak: tests) */
+uint64_t t3__wgpu_arena_peak(void);
+uint64_t t3__wgpu_arena_peak(void) { return arena_peak; }
 static bool inter_disabled(void);
 static struct rarena *arena_of(t3_wgpu *w, uint32_t unit, bool index) {
   for (int i = 0; i < w->n_arenas; i++) if (w->arenas[i].unit == unit && w->arenas[i].index == index) return &w->arenas[i];
@@ -1359,16 +1363,31 @@ static struct rarena *arena_by_gen(t3_wgpu *w, uint32_t gen) {
  * the size, its contents copied there on the GPU (submitted at once, so before any draw that reads the new buffer),
  * and what is in it keeps its place: nothing is made again from its source (which may hold values written since
  * without a version bump). Only an arena mostly of abandoned room (four times its live data, past a million units)
- * starts over, everything in it made again on its next draw. */
+ * starts over, everything in it made again on its next draw. The buffer never exceeds the device's maxBufferSize (a
+ * larger one is a validation error, and every command buffer that draws from it with it: the whole frame lost): a
+ * grown arena is at most that size, and when what it holds and n do not fit there it starts over (UINT32_MAX when
+ * even n and its live data do not: the caller gives the data a buffer of its own). */
 static uint32_t arena_take(t3_wgpu *w, struct rarena *A, uint32_t n) {
   while (((size_t)n * A->unit) & 3) n++;
   if (!A->vb || A->top + n > A->cap) {
+    if (!w->max_buffer) {
+      const char *tl = getenv("T3_TEST_ARENA_LIMIT");   /* tests: a device limit of this many bytes */
+      WGPULimits lim = { 0 };
+      w->max_buffer = wgpuDeviceGetLimits(w->dev, &lim) == WGPUStatus_Success && lim.maxBufferSize ? lim.maxBufferSize : 268435456u;
+      if (w->max_buffer > (1u << 30)) w->max_buffer = 1u << 30;   /* (sizes in a 32-bit size_t) */
+      if (tl && atoi(tl) > 0) w->max_buffer = (uint64_t)atoi(tl);
+    }
+    uint64_t lim_units = w->max_buffer / A->unit;
+    if (lim_units > 0x80000000u) lim_units = 0x80000000u;
+    if (getenv("T3_TEST_ARENA_UNCAPPED")) lim_units = 0x80000000u;   /* the test's control: arenas grow past the limit */
+    if (n > lim_units || (A->vb && A->live + n > lim_units && A->top + n > lim_units)) return UINT32_MAX;
     buf_moves++;
     WGPUBufferUsage use = (A->index ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) | WGPUBufferUsage_CopySrc;
-    bool restart = !A->vb || (A->top > 4 * (A->live + n) && A->cap >= (1u << 20));
+    bool restart = !A->vb || (A->top > 4 * (A->live + n) && A->cap >= (1u << 20)) || A->top + n > lim_units;
     uint32_t keep = restart ? 0 : A->top;
-    uint32_t cap = 4096;
-    while (cap < 2 * ((restart ? A->live : A->top) + n)) cap *= 2;
+    uint64_t cap = 4096;
+    while (cap < 2 * (uint64_t)((restart ? A->live : A->top) + n)) cap *= 2;
+    if (cap > lim_units) cap = lim_units;
     if (!A->vb) { A->vb = calloc(1, sizeof *A->vb); T3_CHECK_ALLOC(A->vb); }
     WGPUBuffer old = A->vb->current ? A->vb->current->b : NULL;
     if (old && keep) wgpuBufferAddRef(old);   /* (vb_select may release it: it is copied from first) */
@@ -1386,6 +1405,7 @@ static uint32_t arena_take(t3_wgpu *w, struct rarena *A, uint32_t n) {
       wgpuBufferRelease(old);
     }
     A->cap = (uint32_t)(A->vb->current->size / A->unit);
+    if (A->vb->current->size > arena_peak) arena_peak = A->vb->current->size;
     if (restart) { A->top = 0; A->live = 0; A->gen = ++arena_gens; }
   }
   A->top += n; A->live += n;
@@ -1426,6 +1446,7 @@ WGPUBuffer t3_wgpu_index(t3_wgpu *w, t3_attribute *a, uint32_t *index_format, ui
     A = arena_of(w, unit, true);
     if (!A || !n) { v->iown = true; return attribute_buf(w, a, true, index_format, false); }
     uint32_t at = arena_take(w, A, n);
+    if (at == UINT32_MAX) { v->iown = true; return attribute_buf(w, a, true, index_format, false); }   /* (past the device's buffer size) */
     size_t bytes = (size_t)n * unit, padded = (bytes + 3) & ~(size_t)3;
     void *tmp = NULL;
     const void *data = a->array;
@@ -1633,8 +1654,8 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
       for (size_t v = 0; v < verts; v++) memcpy(data + v * fl + S->off[s], src + v * k, (size_t)k * 4);
     }
     A = S->own ? NULL : arena_of(w, (uint32_t)fl * 4, false);
+    if (A && (S->base = arena_take(w, A, (uint32_t)verts)) == UINT32_MAX) A = NULL;   /* (past the device's buffer size: its own) */
     if (A) {
-      S->base = arena_take(w, A, (uint32_t)verts);
       S->base_n = (uint32_t)verts;
       S->gen = A->gen;
       wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)S->base * fl * 4, data, bytes);
@@ -1796,8 +1817,9 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     free(R->mirror);
     R->mirror = data;
     A = R->own ? NULL : arena_of(w, (uint32_t)R->stride * 4, false);
+    uint32_t at = A ? arena_take(w, A, recs) : 0;
+    if (at == UINT32_MAX) A = NULL;   /* (past the device's buffer size: its own) */
     if (A) {
-      uint32_t at = arena_take(w, A, recs);
       R->gen = A->gen; R->base = (uint32_t)at;
       wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * fl * 4, data, bytes);
     } else {

@@ -467,6 +467,14 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   if [ $st = 77 ]; then echo "skip  test_wgpu_arenas_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  an index rewritten: the picture differs" build/test/test_wgpu_arenas_control.log; then echo "ok    test_wgpu_arenas_control"
   else echo "FAIL  test_wgpu_arenas_control (the control passed)"; fail=1; fi
+  # a device limit on buffer size (6 MB): no arena past it, the same pictures; the control lets arenas grow past it
+  set +e; T3_TEST_ARENA_LIMIT=6291456 ./build/test/test_wgpu_arenas --compare build/test/arenas-own.bin > build/test/test_wgpu_arenas_limit.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_arenas_limit"; elif [ $st = 77 ]; then echo "skip  test_wgpu_arenas_limit (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_arenas_limit"; grep -v '^Warning' build/test/test_wgpu_arenas_limit.log; fail=1; fi
+  set +e; T3_TEST_ARENA_LIMIT=6291456 T3_TEST_ARENA_UNCAPPED=1 ./build/test/test_wgpu_arenas --compare build/test/arenas-own.bin > build/test/test_wgpu_arenas_limit_control.log 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_arenas_limit_control (no WebGPU adapter)"
+  elif [ $st != 0 ] && grep -q "past the device" build/test/test_wgpu_arenas_limit_control.log; then echo "ok    test_wgpu_arenas_limit_control"
+  else echo "FAIL  test_wgpu_arenas_limit_control (the control passed)"; fail=1; fi
   # 32-bit float textures in a filterable map slot, as r187 binds them: filtered on a device with float32-filterable,
   # read nearest through an unfilterable-float binding on one without (a DataTexture and a render target of FloatType),
   # with no WebGPU error; the control (T3_TEST_WGPU_F32_OLD=1) binds them as declared and must fail on the errors
