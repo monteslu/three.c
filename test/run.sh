@@ -59,6 +59,13 @@ run test_depth_cull_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless 
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_depth_views.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_depth_views
 run test_depth_views env EGL_PLATFORM=surfaceless ./build/test/test_depth_views
 run test_depth_views_control sh -c "! T3_TEST_DEPTH_VIEWS_STALE=1 EGL_PLATFORM=surfaceless ./build/test/test_depth_views >/dev/null"
+# PMREM scene captures: a filter in steps (filter_steps) makes the whole capture byte for byte, and the cheaper filters
+# (ggx_samples, integration_size, T3_PMREM_FILTER_MIRROR) keep level 0 and stay within their bounds of r187's; the
+# controls (a step leaves a unit undone; every capture filtered as r187's) must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_pmrem_filter.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_pmrem_filter
+run test_pmrem_filter env EGL_PLATFORM=surfaceless ./build/test/test_pmrem_filter
+run test_pmrem_filter_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_pmrem_filter >/dev/null 2>&1"
+run test_pmrem_filter_control2 sh -c "! T3_TEST_CONTROL=2 EGL_PLATFORM=surfaceless ./build/test/test_pmrem_filter >/dev/null 2>&1"
 # texture update ranges: the ranged texels alone sent, the picture a whole upload's; the control writes a texel outside them
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_texture_ranges.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_ranges
 run test_texture_ranges env EGL_PLATFORM=surfaceless ./build/test/test_texture_ranges

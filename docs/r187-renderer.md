@@ -551,7 +551,15 @@ Several pieces follow r187's own code:
   refreshed every few frames keeps one target. `min_size` lets a capture be
   smaller than r187's 256 (16 at least), and `t3_pmrem_scene_job_*` spreads one
   over several calls (a face of the scene a step, then the levels). The
-  `r11-pmrem-probe` scene checks it.
+  `r11-pmrem-probe` scene checks it. Beyond r187 (0.187.37, `T3_PMREM_FILTER_OPTIONS`):
+  `filter_steps` splits a job's filter into steps of about equal work (whole faces
+  of levels, each copied into the target in its step), the same PMREM byte for
+  byte; `ggx_samples` gives the sharp levels fewer GGX samples (a program of its
+  own per count, the loop bound and the Hammersley divisor substituted in r187's
+  text, the lodBias following the count) and `integration_size` the rough
+  levels a smaller source (r187's `sourceSize` uniform, set in the program's
+  block); `T3_PMREM_FILTER_MIRROR` copies the source's mip chain into the sharp
+  levels. `test/test_pmrem_filter.c` measures each against r187's.
 - **Shadows:** depth maps drawn with the captured caster programs.
   Point lights use a cube map with r187's face directions for each backend.
   A renderer keeps depth maps for up to 16 shadow-casting lights at a time.

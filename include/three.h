@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.36"
+#define T3_VERSION "0.187.37"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1803,12 +1803,35 @@ typedef struct t3_pmrem_scene_options {
   /* the smallest cube made (0: r187's 256); 16 at least. A probe that asks for a 64 cube gets one: below 256 r187
    * still makes 256 */
   int min_size;
+  /* (0.187.37, T3_PMREM_FILTER_OPTIONS) how the mip levels are made, all three 0 for r187's filter. Level 0 is the
+   * faces themselves either way. r187 GGX-samples the sharp levels (256 samples a texel, each from the source mip
+   * that matches its solid angle) and integrates the three roughest over every texel of a 16-texel source mip (768
+   * reads a texel): those three cost the same at any cube size, so a small cube saves little.
+   *   filter            T3_PMREM_FILTER_GGX (0) or T3_PMREM_FILTER_MIRROR: the sharp levels are the faces' own mip
+   *                     chain copied (a box filter, no sampling at all), for a capture only near-mirror surfaces read:
+   *                     their slightly rough pixels see a sharper reflection, without GGX's soft glow round bright
+   *                     spots (the rough levels as below)
+   *   ggx_samples       the sharp levels' GGX samples (0: 256); fewer read coarser source mips (r187's lodBias
+   *                     follows the count), so the level stays smooth, a little blurrier and blotchier; a program of
+   *                     its own per count, built at its first use
+   *   integration_size  the rough levels' source mip (0: 16; 8 reads 192 texels a texel, 4 reads 48), blockier
+   * test/test_pmrem_filter.c measures each against r187's. */
+  int filter;
+  /* (0.187.37) a job's filter in this many steps (0 or 1: one, as before; at most 64), split by its work (texel
+   * reads: the GGX levels' 256 a texel, the integration levels' sources, a copy's one) so each step does about the
+   * same; each step draws whole faces of levels and copies them into the target, so a step's work is done when it
+   * returns. Every texel is drawn as in one step: the PMREM is the same, byte for byte. from_scene_ex ignores it. */
+  int filter_steps;
+  int ggx_samples, integration_size;
 } t3_pmrem_scene_options;
+#define T3_PMREM_FILTER_GGX 0
+#define T3_PMREM_FILTER_MIRROR 1
+#define T3_PMREM_FILTER_OPTIONS 1 /* t3_pmrem_scene_options.filter, filter_steps, ggx_samples, integration_size (0.187.37) */
 t3_render_target *t3_pmrem_from_scene_ex(t3_pmrem_generator *g, t3_scene *scene, float sigma, float near, float far,
                                          const t3_pmrem_scene_options *options);
 /* fromScene over several calls, for a capture that would be one frame's spike: t3_pmrem_scene_job_start takes
  * from_scene_ex's arguments, then each t3_pmrem_scene_job_step(job, scene, n) does n of its steps (a face of the
- * scene each, the blur when sigma > 0, then every filtered level in one step: 7 or 8 in all,
+ * scene each, the blur when sigma > 0, then every filtered level in one step (or filter_steps of them): 7 or 8 in all by default,
  * t3_pmrem_scene_job_steps_left) and returns the PMREM (a new reference, as from_scene_ex's) from the call that
  * finishes it, else NULL. The faces are drawn at the times of their own steps. A job keeps a source cube of its own
  * (other PMREMs made between its steps leave it alone); free it before its generator. */

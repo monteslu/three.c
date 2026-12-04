@@ -195,19 +195,24 @@ static t3_render_target *pm_atlas(struct pm187 *p, int size) {
   p->atlas = t3_render_target_new(w, h, &o);
   return p->atlas;
 }
+/* how a PMREM's levels are made (t3_pmrem_scene_options.filter, ggx_samples, integration_size): r187's is
+ * { T3_PMREM_FILTER_GGX, 256, 16 } */
+typedef struct pm_filter { int mode, samples, isrc; } pm_filter;
+static const pm_filter PM_R187 = { T3_PMREM_FILTER_GGX, PM_GGX_SAMPLES, PM_INTEGRATION_SIZE };
+static bool pm_is_r187(const pm_filter *F) { return F->mode == PM_R187.mode && F->samples == PM_R187.samples && F->isrc == PM_R187.isrc; }
 /* level lod's values for its program: roughness, and the GGX levels' source mip bias */
-static const char *pm_level(t3_renderer *r, int size, int lod, int max_lod) {
+static const char *pm_level(t3_renderer *r, int size, int lod, int max_lod, int samples) {
   double rough = max_lod > 0 ? 1 - sqrt(1 - (double)lod / max_lod) : 0;   /* lodToRoughness */
   r->aux.pm_rough = (float)rough;
   if (lod > max_lod - PM_INTEGRATION_LEVELS) return "pmremintegration";
   /* for V = N, pdf( L ) = D( H ) / 4: the source texel's solid angle matched to 1 / ( GGX_SAMPLES * pdf ), a half-mip bias */
-  r->aux.pm_lod_bias = rough > 0 ? (float)(log2((double)size) + 0.5 * log2(6 / (PM_GGX_SAMPLES * pow(rough, 4))) + 0.5) : 0;
+  r->aux.pm_lod_bias = rough > 0 ? (float)(log2((double)size) + 0.5 * log2(6 / (samples * pow(rough, 4))) + 0.5) : 0;
   return "pmremggx";
 }
-static bool pm_box_item(t3_renderer *r, struct pm187 *p, const char *name, render_item *it, t3_gen_gl **gl) {
+static bool pm_box_item(t3_renderer *r, struct pm187 *p, const char *name, render_item *it, t3_gen_gl **gl, t3_gen_params prm) {
   const t3_gen_program *src = gen_by_name(r, name);
   if (!src) { char b[96]; snprintf(b, sizeof b, "PMREM: no program %s in the table", name); gen_note(r, b); return false; }
-  *gl = gen_program_p(r, src, false, (t3_gen_params){ 0, 0, 0 });
+  *gl = gen_program_p(r, src, false, prm);
   if (!*gl || !(*gl)->complete) return false;
   memset(it, 0, sizeof *it);
   it->object = &p->box->base;
@@ -237,21 +242,60 @@ static void pm_gl_copy(t3_renderer *r, t3_render_target *src, int sface, int smi
   r->target = saved;
 }
 
-/* _applyPMREM: every level from the source, GGX sampled on the sharp ones and
- * integrated over a small source mip on the rough ones. Level 0 (roughness 0)
- * is the source itself: r187's GGX pass reads it once a texel there (its
- * roughness < 0.001 branch), so it is copied. */
-static void pm_apply(t3_renderer *r, struct pm187 *p, t3_render_target *rt, t3_render_target *source) {
+/* The filter's work in units: unit u is level lod = 1 + u / 6, face u % 6 (level 0, the source copied, goes with the
+ * first unit). r187's filter (PM_R187) draws each unit as r187 does: GGX sampled on the sharp levels, integrated over
+ * a small source mip (PM_INTEGRATION_SIZE texels a face, 768 taps a texel) on the three roughest; a pm_filter changes
+ * the samples and the source size, and T3_PMREM_FILTER_MIRROR copies the source's own mip chain (made when its last
+ * face was drawn, a box filter) into the sharp levels. */
+static int pm_units(int max_lod) { return 6 * max_lod; }
+static bool pm_unit_copied(const pm_filter *F, int lod, int max_lod) { return F->mode == T3_PMREM_FILTER_MIRROR && lod <= max_lod - PM_INTEGRATION_LEVELS; }
+/* a unit's GPU work in texel reads: what a filter split over steps balances */
+static double pm_unit_cost(int size, int lod, int max_lod, const pm_filter *F) {
+  double texels = (double)(size >> lod) * (size >> lod);
+  if (pm_unit_copied(F, lod, max_lod)) return texels;
+  if (lod > max_lod - PM_INTEGRATION_LEVELS) return texels * 3 * F->isrc * F->isrc;
+  return texels * F->samples;
+}
+/* the integration program's source size: a uniform r187 sets once (sourceSize, an int, "so the loops aren't
+ * unrolled"), one of the program's constants; written into its block for a smaller source and put back after. False
+ * when the program has no such constant (then those levels are not drawn, and a note says so). */
+static bool pm_set_integration_size(t3_gen_gl *gl, int n) {
+  static const int32_t r187 = PM_INTEGRATION_SIZE;
+  const t3_gen_program *src = gl->src;
+  for (int k = 0; k < src->n_constants; k++) {
+    const t3_gen_constant *c = &src->constants[k];
+    if (c->length != 4 || !gl->mirror[c->group] || memcmp(c->bytes, &r187, 4)) continue;
+    int32_t v = n;
+    if (memcmp(gl->mirror[c->group] + c->offset, &v, 4)) memcpy(gl->mirror[c->group] + c->offset, &v, 4), gl->dirty[c->group] = true;
+    return true;
+  }
+  return false;
+}
+
+/* _applyPMREM over units u0 .. u1 - 1 (all of them: r187's whole filter): every drawn level from the source, GGX
+ * sampled on the sharp ones and integrated over a small source mip on the rough ones (see pm_unit_cost for the mirror
+ * filter). Level 0 (roughness 0) is the source itself: r187's GGX pass reads it once a texel there (its
+ * roughness < 0.001 branch), so it is copied, with the first unit. */
+static void pm_apply_units(t3_renderer *r, struct pm187 *p, t3_render_target *rt, t3_render_target *source, const pm_filter *F, int u0, int u1) {
   int size = rt->width, max_lod = rt->texture->mip_levels - 1;
-  t3_render_target *atlas = max_lod > 0 ? pm_atlas(p, size) : NULL;
+  int isrc = F->isrc;
+  /* a GGX program of fewer samples is a program of its own (t3_gen_params.bones there) */
+  t3_gen_params ggx = { (uint16_t)(F->samples == PM_GGX_SAMPLES ? 0 : F->samples), 0, 0, 0 };
+  bool draws = false;
+  for (int u = u0; u < u1; u++) if (!pm_unit_copied(F, 1 + u / 6, max_lod)) draws = true;
+  t3_render_target *atlas = max_lod > 0 && draws ? pm_atlas(p, size) : NULL;
   r->aux.pm_src = source->texture;
-  r->aux.pm_source_lod = log2f((float)size / PM_INTEGRATION_SIZE);
+  r->aux.pm_source_lod = log2f((float)size / isrc);
   t3_material *mat = p->box->materials[0];
   t3_render_target *saved = r->target;
+  t3_gen_gl *integration = NULL;   /* the integration program, its source size changed (put back below) */
+#define PM_UNIT_PROGRAM(lod, it, gl) \
+  (pm_box_item(r, p, pm_level(r, size, lod, max_lod, F->samples), &(it), &(gl), lod > max_lod - PM_INTEGRATION_LEVELS ? (t3_gen_params){ 0, 0, 0, 0 } : ggx) && \
+   (isrc == PM_INTEGRATION_SIZE || (gl)->src->kind != T3_GEN_PMREMINTEGRATION || (pm_set_integration_size(gl, isrc) ? ((integration = (gl)), true) : (gen_note(r, "PMREM: the integration program has no source size to change"), false))))
 #ifdef T3_WGPU
   if (r->wgpu) {
     t3_wgpu *wg = r->wgpu;
-    t3_wgpu_begin_frame(wg, 4096 + 1024 * (size_t)(6 * max_lod));
+    t3_wgpu_begin_frame(wg, 4096 + 1024 * (size_t)(u1 - u0));
     if (atlas) {
       r->target = atlas;
       wgpu_dest D;
@@ -260,52 +304,67 @@ static void pm_apply(t3_renderer *r, struct pm187 *p, t3_render_target *rt, t3_r
       t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth, .load_color = false, .load_depth = false,
                          .clear = { cc.r, cc.g, cc.b, r->clear_alpha } };
       t3_wgpu_begin_pass(wg, &P);
-      for (int lod = 1; lod <= max_lod; lod++) {
-        render_item it;
-        t3_gen_gl *gl;
-        if (!pm_box_item(r, p, pm_level(r, size, lod, max_lod), &it, &gl)) continue;
+      render_item it;
+      t3_gen_gl *gl = NULL;
+      int at = -1;
+      for (int u = u0; u < u1; u++) {
+        int lod = 1 + u / 6, f = u % 6;
+        if (pm_unit_copied(F, lod, max_lod)) continue;
+        if (lod != at && !(at = lod, PM_UNIT_PROGRAM(lod, it, gl))) gl = NULL;
+        if (!gl) continue;
         int s = size >> lod, y = pm_atlas_y(size, lod);
-        for (int f = 0; f < 6; f++) {
-          wgpuRenderPassEncoderSetViewport(t3_wgpu_pass_encoder(wg), (float)(f * s), (float)y, (float)s, (float)s, 0, 1);
-          r->stamp++; /* a stamp of its own a draw: before the renderer's first render every stamp is 0 */
-          wgpu_draw_prog(r, &it, p->faces[f], gl, mat, NULL);
-        }
+        wgpuRenderPassEncoderSetViewport(t3_wgpu_pass_encoder(wg), (float)(f * s), (float)y, (float)s, (float)s, 0, 1);
+        r->stamp++; /* a stamp of its own a draw: before the renderer's first render every stamp is 0 */
+        wgpu_draw_prog(r, &it, p->faces[f], gl, mat, NULL);
       }
       t3_wgpu_end_pass(wg);
     }
-    for (int f = 0; f < 6; f++) t3_wgpu_copy_target(wg, source, 0, 0, f, 0, rt, f, 0, size);
-    for (int lod = 1; lod <= max_lod; lod++)
-      for (int f = 0; f < 6; f++) t3_wgpu_copy_target(wg, atlas, f * (size >> lod), pm_atlas_y(size, lod), 0, 0, rt, f, lod, size >> lod);
+    if (u0 == 0) for (int f = 0; f < 6; f++) t3_wgpu_copy_target(wg, source, 0, 0, f, 0, rt, f, 0, size);
+    for (int u = u0; u < u1; u++) {
+      int lod = 1 + u / 6, f = u % 6, s = size >> lod;
+      if (pm_unit_copied(F, lod, max_lod)) t3_wgpu_copy_target(wg, source, 0, 0, f, lod, rt, f, lod, s);
+      else t3_wgpu_copy_target(wg, atlas, f * s, pm_atlas_y(size, lod), 0, 0, rt, f, lod, s);
+    }
     t3_wgpu_end_frame(wg);
   } else
 #endif
   {
     if (atlas) {
       t3_renderer_set_render_target_ex(r, atlas, 0, 0);
-      for (int lod = 1; lod <= max_lod; lod++) {
-        render_item it;
-        t3_gen_gl *gl;
-        if (!pm_box_item(r, p, pm_level(r, size, lod, max_lod), &it, &gl)) continue;
+      render_item it;
+      t3_gen_gl *gl = NULL;
+      int at = -1;
+      for (int u = u0; u < u1; u++) {
+        int lod = 1 + u / 6, f = u % 6;
+        if (pm_unit_copied(F, lod, max_lod)) continue;
+        if (lod != at && !(at = lod, PM_UNIT_PROGRAM(lod, it, gl))) gl = NULL;
+        if (!gl) continue;
         int s = size >> lod, y = pm_atlas_y(size, lod);
-        for (int f = 0; f < 6; f++) {
-          atlas->viewport[0] = atlas->scissor[0] = f * s;
-          atlas->viewport[1] = atlas->scissor[1] = y;
-          atlas->viewport[2] = atlas->viewport[3] = atlas->scissor[2] = atlas->scissor[3] = s;
-          bind_target(r);
-          r->stamp++; /* a stamp of its own a draw: before the renderer's first render every stamp is 0 */
-          gen_draw_gl(r, &it, p->faces[f], gl, mat);
-        }
+        atlas->viewport[0] = atlas->scissor[0] = f * s;
+        atlas->viewport[1] = atlas->scissor[1] = y;
+        atlas->viewport[2] = atlas->viewport[3] = atlas->scissor[2] = atlas->scissor[3] = s;
+        bind_target(r);
+        r->stamp++; /* a stamp of its own a draw: before the renderer's first render every stamp is 0 */
+        gen_draw_gl(r, &it, p->faces[f], gl, mat);
       }
     }
-    for (int f = 0; f < 6; f++) pm_gl_copy(r, source, f, 0, 0, 0, rt, f, 0, size);
-    for (int lod = 1; lod <= max_lod; lod++)
-      for (int f = 0; f < 6; f++) pm_gl_copy(r, atlas, 0, 0, f * (size >> lod), pm_atlas_y(size, lod), rt, f, lod, size >> lod);
+    if (u0 == 0) for (int f = 0; f < 6; f++) pm_gl_copy(r, source, f, 0, 0, 0, rt, f, 0, size);
+    for (int u = u0; u < u1; u++) {
+      int lod = 1 + u / 6, f = u % 6, s = size >> lod;
+      if (pm_unit_copied(F, lod, max_lod)) pm_gl_copy(r, source, f, lod, 0, 0, rt, f, lod, s);
+      else pm_gl_copy(r, atlas, 0, 0, f * s, pm_atlas_y(size, lod), rt, f, lod, s);
+    }
   }
+#undef PM_UNIT_PROGRAM
+  if (integration) pm_set_integration_size(integration, PM_INTEGRATION_SIZE);
   r->target = saved;
   r->aux.pm_src = NULL;
   rt->active_face = rt->active_mip = 0;
   rt->viewport[0] = rt->viewport[1] = rt->scissor[0] = rt->scissor[1] = 0;
   rt->viewport[2] = rt->viewport[3] = rt->scissor[2] = rt->scissor[3] = rt->width;
+}
+static void pm_apply(t3_renderer *r, struct pm187 *p, t3_render_target *rt, t3_render_target *source) {
+  pm_apply_units(r, p, rt, source, &PM_R187, 0, pm_units(rt->texture->mip_levels - 1));
 }
 
 /* fromCubemap / fromEquirectangular (into reuse when it is the right size) */
@@ -360,23 +419,64 @@ static void pm_scene_blur(t3_renderer *r, struct pm187 *p, t3_render_target *rt,
 
 /* a scene capture made over several calls (t3_pmrem_scene_job_*): its own source cube, so other PMREMs made between
  * the calls (the sky's) leave its faces alone */
+#define PM_MAX_PIECES 64
+/* the options' filter, r187's when they say nothing */
+static pm_filter pm_filter_of(const t3_pmrem_scene_options *o) {
+  pm_filter F = PM_R187;
+  if (!o || getenv("T3_TEST_PMREM_R187_ONLY")) return F; /* (that: the second control of test/test_pmrem_filter.c) */
+  if (o->filter == T3_PMREM_FILTER_MIRROR) F.mode = T3_PMREM_FILTER_MIRROR;
+  if (o->ggx_samples > 0) F.samples = o->ggx_samples < 4 ? 4 : o->ggx_samples > 4096 ? 4096 : o->ggx_samples;
+  if (o->integration_size > 0) F.isrc = o->integration_size < 2 ? 2 : o->integration_size > 64 ? 64 : o->integration_size;
+  return F;
+}
 struct t3_pmrem_scene_job {
   t3_renderer *r;
   t3_render_target *source, *rt;
-  int size, next, steps; /* next step: 0..5 the faces, then the blur (sigma > 0), then the levels; steps: their count */
+  int size, next, steps; /* next step: 0..5 the faces, then the blur (sigma > 0), then the filter's pieces; steps: their count */
+  pm_filter filter;      /* t3_pmrem_scene_options.filter, ggx_samples, integration_size */
+  int pieces;            /* the filter's steps (1: one, r187's whole filter) */
+  int piece_at[PM_MAX_PIECES + 1]; /* piece k: the filter's units piece_at[k] .. piece_at[k + 1] - 1 */
   float sigma, near, far;
   t3_vec3 at;
 };
-/* one step of a capture: a face, the blur or the levels; true after the levels */
+/* the filter split into pieces of about equal work (pm_unit_cost), in unit order */
+static void pm_job_pieces(struct t3_pmrem_scene_job *j, int want) {
+  int max_lod = j->rt->texture->mip_levels - 1, units = pm_units(max_lod);
+  if (want < 1) want = 1;
+  if (want > PM_MAX_PIECES) want = PM_MAX_PIECES;
+  if (want > units) want = units > 0 ? units : 1;
+  double total = 0;
+  for (int u = 0; u < units; u++) total += pm_unit_cost(j->size, 1 + u / 6, max_lod, &j->filter);
+  j->pieces = want;
+  j->piece_at[0] = 0;
+  double sum = 0;
+  int k = 1;
+  for (int u = 0; u < units && k < want; u++) {
+    sum += pm_unit_cost(j->size, 1 + u / 6, max_lod, &j->filter);
+    /* a piece ends where the work so far reaches its share, keeping a unit for every piece after it */
+    if (sum >= total * k / want || units - (u + 1) == want - k) j->piece_at[k++] = u + 1;
+  }
+  while (k < want) j->piece_at[k] = j->piece_at[k - 1], k++;
+  j->piece_at[want] = units;
+  /* (the control of test/test_pmrem_filter.c: a filter in steps leaves its last unit undone) */
+  if (want > 1 && getenv("T3_TEST_PMREM_DROP_UNIT")) j->piece_at[want] = units - 1;
+}
+/* one step of a capture: a face, the blur or a piece of the filter; true after the last piece */
 static bool pm_job_step(struct t3_pmrem_scene_job *j, t3_scene *scene) {
   t3_renderer *r = j->r;
   struct pm187 *p = pm_get(r);
+  int first = 6 + (j->sigma > 0); /* the filter's first step */
   if (j->next < 6) pm_scene_faces(r, scene, j->source, j->near, j->far, j->at, j->next, j->next + 1);
   else if (j->next == 6 && j->sigma > 0) pm_scene_blur(r, p, j->rt, j->source, j->sigma);
-  else pm_apply(r, p, j->rt, j->source);
+  else if (j->pieces <= 1 && pm_is_r187(&j->filter)) pm_apply(r, p, j->rt, j->source);
+  else {
+    int k = j->next - first;
+    pm_apply_units(r, p, j->rt, j->source, &j->filter, j->piece_at[k], j->piece_at[k + 1]);
+  }
   return ++j->next == j->steps;
 }
-static void pm_job_begin(struct t3_pmrem_scene_job *j, float sigma, float near, float far, int size, int min_size, t3_vec3 at, t3_render_target *reuse) {
+static void pm_job_begin(struct t3_pmrem_scene_job *j, float sigma, float near, float far, int size, int min_size, t3_vec3 at, t3_render_target *reuse,
+                         const t3_pmrem_scene_options *o) {
   struct pm187 *p = pm_get(j->r);
   j->size = pm_size_of(size, min_size > 0 ? min_size : PM_MIN_SIZE);
   int saved = p->cube_size;
@@ -390,18 +490,22 @@ static void pm_job_begin(struct t3_pmrem_scene_job *j, float sigma, float near, 
     j->source = pm_target(j->size, true, true);
   }
   j->sigma = sigma, j->near = near, j->far = far, j->at = at;
+  j->filter = pm_filter_of(o);
+  pm_job_pieces(j, o ? o->filter_steps : 0);
   j->next = 0;
-  j->steps = 6 + (sigma > 0) + 1;
+  j->steps = 6 + (sigma > 0) + j->pieces;
 }
 static t3_render_target *pm187_from_scene(t3_renderer *r, t3_scene *scene, float sigma, float near, float far, int size, int min_size,
-                                          t3_vec3 at, t3_render_target *reuse) {
+                                          t3_vec3 at, t3_render_target *reuse, const t3_pmrem_scene_options *o) {
   struct pm187 *p = pm_get(r);
   /* the generator's own source, as r187's (a job of its own would keep a second cube) */
   pm_set_size(p, size);
   if (min_size > 0) p->cube_size = pm_size_of(size, min_size);
   struct t3_pmrem_scene_job j = { .r = r, .source = pm_source(p, true) };
   t3_retain(j.source);
-  pm_job_begin(&j, sigma, near, far, size, min_size, at, reuse);
+  t3_pmrem_scene_options whole = o ? *o : (t3_pmrem_scene_options){ 0 };
+  whole.filter_steps = 1;
+  pm_job_begin(&j, sigma, near, far, size, min_size, at, reuse, &whole);
   while (!pm_job_step(&j, scene)) {}
   t3_release(j.source);
   return j.rt;
@@ -533,12 +637,12 @@ t3_render_target *t3_pmrem_from_equirectangular_into(t3_pmrem_generator *g, t3_t
   return pm187_from_texture(g->r, e, rt);
 }
 t3_render_target *t3_pmrem_from_scene(t3_pmrem_generator *g, t3_scene *scene, float sigma, float near, float far) {
-  return pm187_from_scene(g->r, scene, sigma, near, far, 256, 0, t3_v3(0, 0, 0), NULL);
+  return pm187_from_scene(g->r, scene, sigma, near, far, 256, 0, t3_v3(0, 0, 0), NULL, NULL);
 }
 t3_render_target *t3_pmrem_from_scene_ex(t3_pmrem_generator *g, t3_scene *scene, float sigma, float near, float far,
                                          const t3_pmrem_scene_options *o) {
   if (!o) return t3_pmrem_from_scene(g, scene, sigma, near, far);
-  return pm187_from_scene(g->r, scene, sigma, near, far, o->size > 0 ? o->size : 256, o->min_size, o->position, o->render_target);
+  return pm187_from_scene(g->r, scene, sigma, near, far, o->size > 0 ? o->size : 256, o->min_size, o->position, o->render_target, o);
 }
 t3_pmrem_scene_job *t3_pmrem_scene_job_new(t3_pmrem_generator *g) {
   t3_pmrem_scene_job *j = calloc(1, sizeof *j);
@@ -555,7 +659,7 @@ void t3_pmrem_scene_job_free(t3_pmrem_scene_job *j) {
 void t3_pmrem_scene_job_start(t3_pmrem_scene_job *j, float sigma, float near, float far, const t3_pmrem_scene_options *o) {
   t3_pmrem_scene_options d = { .size = 256 };
   if (!o) o = &d;
-  pm_job_begin(j, sigma, near, far, o->size > 0 ? o->size : 256, o->min_size, o->position, o->render_target);
+  pm_job_begin(j, sigma, near, far, o->size > 0 ? o->size : 256, o->min_size, o->position, o->render_target, o);
 }
 int t3_pmrem_scene_job_steps_left(const t3_pmrem_scene_job *j) { return j && j->rt ? j->steps - j->next : 0; }
 t3_render_target *t3_pmrem_scene_job_step(t3_pmrem_scene_job *j, t3_scene *scene, int steps) {

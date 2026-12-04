@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.37 (2026-12-03)
+
+### Added
+- **Cheaper PMREM filters for scene captures, opt in** (`T3_PMREM_FILTER_OPTIONS`): `t3_pmrem_scene_options` takes `ggx_samples` (the sharp levels' GGX samples, r187's 256 by default; a program of its own per count, the loop bound and the Hammersley divisor substituted in r187's text and the lodBias following the count), `integration_size` (the three roughest levels' source mip, r187's 16 by default; r187's `sourceSize` uniform set in the program's block) and `filter = T3_PMREM_FILTER_MIRROR` (the source's own mip chain, a box filter, copied into the sharp levels, for a capture only near-mirror surfaces read). Level 0 is the faces in every mode. A 256 capture with r187's filter reads about 37.7 million texels (31.5 on its two GGX levels, 6.2 on the three integration levels, which cost the same at any cube size); 32 samples and an 8-texel source read 5.5 million, a seventh. `test/test_pmrem_filter.c` (GLES) measures each against r187's on a room of coloured walls and bright lamps, through metal balls of roughness 0.02 to 1: 32 samples and an 8-texel source differ by 1.7 8-bit levels on average at most (25 at a lamp's edge), 16 samples by 2.5 (42), the mirror filter by 11.8 (222: no soft glow round a lamp on a slightly rough ball); its second control (`T3_TEST_PMREM_R187_ONLY=1`, every capture filtered as r187's) must fail.
+- **A scene job's filter in steps**: `t3_pmrem_scene_options.filter_steps` splits a job's filter into that many steps of about equal work (whole faces of levels, each copied into the target in its own step), so a capture spread over frames can spread its filter too; `t3_pmrem_scene_job_steps_left` counts them. The PMREM is the one a whole capture makes, byte for byte (`test/test_pmrem_filter.c`, r187's filter and every variant in 2, 3, 5 and 64 steps, into a target holding another room; its control, `T3_TEST_PMREM_DROP_UNIT=1`, leaves a step's last face undone and must fail). Without the options a capture is drawn as before, draw for draw.
+
 ## v0.187.36 (2026-12-03)
 
 ### Fixed

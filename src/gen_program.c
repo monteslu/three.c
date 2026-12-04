@@ -377,6 +377,16 @@ static char *apply_templates(const char *text, const t3_gen_program *src, t3_gen
     if (t) t = subst(t, a, b, &n);
     if (t && (strstr(text, "gl_VertexID") || strstr(text, "vertex_index")) && n < 2) { snprintf(err, errcap, "%s: morph width found %d times", src->state, n); free(t); return NULL; }
   }
+  /* a PMREM GGX program's sample count (t3_gen_params.bones there: 0 = r187's 256), its fragment loop's bound and its
+   * Hammersley divisor (GGX_SAMPLES in r187's ggxConvolution), each found exactly once */
+  if (t && src->kind == T3_GEN_PMREMGGX && p.bones && p.bones != 256 && strstr(text, "i < 256;")) { /* (the fragment program: the vertex one has no loop) */
+    int n1 = 0, n2 = 0;
+    snprintf(b, sizeof b, "i < %u;", p.bones);
+    t = subst(t, "i < 256;", b, &n1);
+    snprintf(b, sizeof b, "/ %u.0 )", p.bones);
+    if (t) t = subst(t, "/ 256.0 )", b, &n2);
+    if (t && (n1 != 1 || n2 != 1)) { snprintf(err, errcap, "%s: the GGX sample count found %d and %d times, not once each", src->state, n1, n2); free(t); return NULL; }
+  }
   return t;
 }
 
