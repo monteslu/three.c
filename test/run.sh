@@ -298,6 +298,11 @@ run test_cast_memo_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless .
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_vao_successor.c build/native/libthree.a -lEGL -lGLESv2 -ldl -lz -lm -o build/test/test_vao_successor
 run test_vao_successor env EGL_PLATFORM=surfaceless ./build/test/test_vao_successor
 run test_vao_successor_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_vao_successor >/dev/null 2>&1"
+# the GLES depth prepass inside the colour render (t3_renderer_set_prepass_layers) draws the picture without it byte for
+# byte; the control draws the prepass nearer (T3_TEST_PREPASS_NEAR) and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_prepass_layers_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_layers_gl
+run test_prepass_layers_gl env EGL_PLATFORM=surfaceless ./build/test/test_prepass_layers_gl
+run test_prepass_layers_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_layers_gl >/dev/null 2>&1"
 # a project's own program table with three.c's core table: the same picture as the full table
 if [ -d build/gen-programs ] && ls build/gen-programs/standard+map+nearest.gl.json >/dev/null 2>&1; then
   T3_TABLE=core ./build.sh >/dev/null 2>&1

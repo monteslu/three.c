@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.37"
+#define T3_VERSION "0.187.38"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1383,14 +1383,15 @@ void t3_renderer_render_prepass(t3_renderer *r, t3_scene *scene, t3_camera *came
  * program with no colour written draws the others, as before. A mesh whose colour program cuts holes the caster does
  * not (a game's own graph that discards without alpha test) belongs off the prepass. */
 #define T3_PREPASS_DEPTH_PROGRAMS 1
-/* A depth prepass inside the colour render (WebGPU): before its opaque list, the opaque meshes on these layers are drawn
+/* A depth prepass inside the colour render (WebGPU and GLES): before its opaque list, the opaque meshes on these layers are drawn
  * depth-only (their depth programs, as above) from the render's own sorted list, in its own pass; the colour draws
  * after them then shade each of their pixels once. No second walk, sort or pass of the scene, which a separate
- * t3_renderer_render_prepass costs on the CPU. 0 (the default): none. GLES ignores it (an embedder keeps its own
- * prepass there). */
+ * t3_renderer_render_prepass costs on the CPU. 0 (the default): none. GLES draws it in the render's target before
+ * its opaque list (not for an ArrayCamera's views, which draw as before) since T3_PREPASS_LAYERS_GL. */
 void t3_renderer_set_prepass_layers(t3_renderer *r, uint32_t layers);
 uint32_t t3_renderer_get_prepass_layers(const t3_renderer *r);
 #define T3_PREPASS_LAYERS 1
+#define T3_PREPASS_LAYERS_GL 1
 /* renderer.compile( scene, camera ): builds the programs the scene's
  * materials need, without drawing */
 void t3_renderer_compile(t3_renderer *r, t3_scene *scene, t3_camera *camera);

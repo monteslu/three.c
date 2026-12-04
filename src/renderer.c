@@ -2966,6 +2966,25 @@ void t3_renderer_init_texture(t3_renderer *r, t3_texture *t) {
 }
 
 void t3_renderer_set_prepass_layers(t3_renderer *r, uint32_t layers) { if (r) r->prepass_layers = layers; }
+/* GLES: the opaque meshes on the prepass layers drawn depth-only first, in the colour render and from its own sorted list
+ * (as WebGPU's wgpu_inline_prepass): the depth programs where they draw the same depth, no colour written; the colour
+ * draws after them shade each of their pixels once. No second walk, sort or render of the scene */
+static void gl_inline_prepass(t3_renderer *r, const t3_camera *cam) {
+  if (!r->prepass_layers || r->depth_prepass || r->transparent_only) return;
+  /* T3_TEST_PREPASS_NEAR=1: the prepass's depth pulled nearer (the control of test/test_prepass_layers_gl.c: the colour
+   * draws behind it are lost, the picture changes) */
+  static int near = -1;
+  if (near < 0) { const char *e = getenv("T3_TEST_PREPASS_NEAR"); near = e && atoi(e); }
+  if (near) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(0, -4000); }
+  r->depth_prepass = true;
+  for (int i = 0; i < r->opaque.n; i++) {
+    const render_item *it = &r->opaque.items[i];
+    if (!(it->object->layers & r->prepass_layers) || !it->material->depth_write || !it->material->depth_test) continue;
+    draw_item(r, it, cam);
+  }
+  r->depth_prepass = false;
+  if (near) glDisable(GL_POLYGON_OFFSET_FILL);
+}
 uint32_t t3_renderer_get_prepass_layers(const t3_renderer *r) { return r ? r->prepass_layers : 0; }
 
 void t3_renderer_render_prepass(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
@@ -3198,6 +3217,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
     bind_target(r);   /* the renderer's own viewport and scissor again */
   } else {
   if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, cam);
+  gl_inline_prepass(r, cam);
 
   for (int i = 0; i < r->opaque.n; i++) draw_item(r, &r->opaque.items[i], cam);
   if (r->backpass.n) {

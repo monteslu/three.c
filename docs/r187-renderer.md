@@ -507,7 +507,10 @@ For an embedder that composes three.c's drawing with its own:
   depth-only first, from the render's own sorted list and in its own pass, so
   there is no second walk, sort or pass of the scene. A game's big occluders
   (a city's buildings) on a layer of their own give most of a prepass's saving
-  in shading for little of its cost. `test/test_prepass_depth.c`.
+  in shading for little of its cost. `test/test_prepass_depth.c`. GLES does
+  the same since 0.187.38 (`T3_PREPASS_LAYERS_GL`), with the colour programs
+  and colour writes off, except for an ArrayCamera's views;
+  `test/test_prepass_layers_gl.c`.
 - Texture update ranges (`t3_texture_add_update_range`, r187's
   `Texture.addUpdateRange`, in components): the next upload after a version
   bump sends only the texels they cover, on GLES and WebGPU, when the GPU

@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.38 (2026-12-03)
+
+### Added
+- **The depth prepass inside the colour render on GLES too** (`t3_renderer_set_prepass_layers`, `T3_PREPASS_LAYERS_GL`): before the opaque list, the opaque meshes on the prepass layers are drawn depth-only from the render's own sorted list, as WebGPU has done since 0.187.33, so an embedder no longer pays a second walk, sort and render of the scene for a prepass of some layers on GL. The colour programs draw it with colour writes off (GL's separate prepass draws the same), so each pixel's depth is the colour pass's to the bit. Not for an ArrayCamera's views, which draw as before. test/test_prepass_layers_gl.c: the picture with the prepass is the one without it byte for byte over three frames, with one draw more for each mesh on the layer; its control (`T3_TEST_PREPASS_NEAR=1`: the prepass drawn nearer) must change the picture.
+
 ## v0.187.37 (2026-12-03)
 
 ### Added
