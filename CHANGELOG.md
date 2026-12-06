@@ -5,6 +5,15 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.49 (2026-12-06)
+
+### Fixed
+- **Triangle culling in a cart drew wrong triangles, and cost more the longer it ran** (`src/gen_wgpu_cull.inc`): the culling's bind groups were cached by their buffers' handles, and a cart's handles (emdawnwebgpu's) are addresses in its own memory, handed to the next object as soon as one is let go. When a scratch buffer grew, the new one could get the old one's handle and find the old bind group: the compute wrote its lists and indirect arguments into the old buffer while the draws read the new one, so they drew stale ranges with other draws' first index and base vertex. Erosion's canyon came out as shards and its frame on a Radeon 780M at fixed clocks (WebGPU through romdev) went to 15.85 ms against 12.52 with culling off, windows of 120 frames up to 24.8 ms (every triangle kept but drawn indirectly: 24.3 ms); native runs were never wrong (there a bind group keeps its buffer alive). Each cached bind group now holds a reference to every buffer of its key, let go when the entry is dropped. With the fix Erosion's frames are byte for byte the ones culling off draws, and its culled draws cost the 780M nothing measurable (12.91 / 12.54 ms against 12.91 / 12.88, two rounds). `T3_TEST_TRICULL_REGROW=1` makes the scratch buffers again at every run (a cart then hands their handles out again), `T3_TEST_TRICULL_UNHELD=1` holds no reference (the control, which must fail): cartwheel-engine's `tests/triangle-cull-cart.mjs` runs both as a cart through romdev; `test/run.sh` runs the regrow natively (the same pictures).
+
+### Changed
+- **A render culls only when it holds enough to cull** (`tc_prepare`): by default a render's draws of 2,048 triangles or more must hold 524,288 triangles in all (`T3_TRIANGLE_CULL_RENDER_DEFAULT`, `T3_TRIANGLE_CULL_RENDER` in the environment) before the compute pass runs; below that every draw is drawn as before. The pass, its job table and the indirect draws cost the CPU 0.13 to 0.16 ms a frame of their own: Erosion's culled draws (about 300,000 triangles a frame, 60 to 80% of them left out) gained an RX 7600M XT 0.04 ms of GPU and the 780M nothing, while Slop New York's (about a million a frame, 60% left out) gain 0.40 ms on the 7600M XT (GPU 7.29 to 6.89 ms, frame 7.98 to 7.60 ms at fixed clocks) and 0.34 ms on the 780M (GPU 23.21 to 22.87 ms, frame 24.03 to 23.70 ms). A threshold set with `t3_renderer_set_triangle_culling`, or `T3_TRIANGLE_CULL`, culls every render as before.
+- `T3_TEST_TRICULL_MODE` 7 and 8 (timing): every triangle kept and drawn directly from the compacted list, or indirectly with the original indices.
+
 ## v0.187.48 (2026-12-06)
 
 ### Fixed

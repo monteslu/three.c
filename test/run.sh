@@ -420,6 +420,11 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_WGPU_COMPAT=1 ./build/test/test_triangle_cull_wgpu > build/test/test_triangle_cull_wgpu_compat.log 2>&1; st=$?; set -e
   if [ $st = 0 ]; then echo "ok    test_triangle_cull_wgpu_compat"; elif [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_compat (no WebGPU adapter)"
   else echo "FAIL  test_triangle_cull_wgpu_compat"; grep -v '^Warning' build/test/test_triangle_cull_wgpu_compat.log; fail=1; fi
+  # the scratch buffers made again at every run (a cart's handles come back: tests/triangle-cull-cart.mjs in the
+  # engine runs it as a cart, with its control); natively the same pictures
+  set +e; T3_TEST_TRICULL_REGROW=1 ./build/test/test_triangle_cull_wgpu > build/test/test_triangle_cull_wgpu_regrow.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_triangle_cull_wgpu_regrow"; elif [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_regrow (no WebGPU adapter)"
+  else echo "FAIL  test_triangle_cull_wgpu_regrow"; grep -v '^Warning' build/test/test_triangle_cull_wgpu_regrow.log; fail=1; fi
   set +e; T3_TEST_TRICULL_WRONG=1 ./build/test/test_triangle_cull_wgpu > /dev/null 2>&1; st=$?; set -e
   if [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_control (no WebGPU adapter)"
   elif [ $st != 0 ]; then echo "ok    test_triangle_cull_wgpu_control"; else echo "FAIL  test_triangle_cull_wgpu_control (the control passed)"; fail=1; fi

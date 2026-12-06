@@ -644,11 +644,26 @@ static void caster_of(t3_material *state, const t3_material *src) {
 #ifndef T3_TRIANGLE_CULL_DEFAULT
 #define T3_TRIANGLE_CULL_DEFAULT 2048
 #endif
+/* the default's second rule: a render culls only when its draws that could be culled hold this many triangles in
+ * all (the compute pass, its job table and the indirect draws are a cost of their own that a few hundred thousand
+ * triangles do not repay: Erosion's 300,000 cost a 780M 0.14 to 0.28 ms at fixed clocks and gained an RX 7600M XT
+ * 0.04; Slop New York's million gained the 7600M XT 0.40). A threshold the embedder or T3_TRIANGLE_CULL sets is
+ * taken alone; T3_TRIANGLE_CULL_RENDER sets this one. */
+#ifndef T3_TRIANGLE_CULL_RENDER_DEFAULT
+#define T3_TRIANGLE_CULL_RENDER_DEFAULT 524288
+#endif
 extern int t3__tricull_mode;   /* (renderer.c t3__triangle_cull_mode: 6 is the same control at run time) */
+static int tc_env = -2, tc_env_render = -1;
+static int tc_render_min(const t3_renderer *r) {
+  if (tc_env >= 0 || r->tc_min >= 0) return 0;
+  return tc_env_render >= 0 ? tc_env_render : T3_TRIANGLE_CULL_RENDER_DEFAULT;
+}
 static int tc_min(const t3_renderer *r) {
   static int env = -2;
   if (env == -2) {
     const char *e = getenv("T3_TRIANGLE_CULL"); env = e && *e ? atoi(e) : -1;
+    tc_env = env;
+    const char *rm = getenv("T3_TRIANGLE_CULL_RENDER"); tc_env_render = rm && *rm ? atoi(rm) : -1;
     const char *m = getenv("T3_TEST_TRICULL_MODE");   /* (timing experiments: t3__triangle_cull_mode) */
     if (m && *m) t3__tricull_mode = atoi(m);
   }
@@ -708,6 +723,28 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
     r->tc_job = realloc(r->tc_job, sizeof *r->tc_job * (size_t)r->tc_cap);
     r->tc_cull = realloc(r->tc_cull, (size_t)r->tc_cap);
     T3_CHECK_ALLOC(r->tc_job); T3_CHECK_ALLOC(r->tc_cull);
+  }
+  /* the render's triangles that could be culled (the cheap tests of the loop below), against the render minimum */
+  int rmin = tc_render_min(r);
+  if (rmin > 0) {
+    int64_t sum = 0;
+    for (int i = 0; i < r->opaque.n && sum < rmin; i++) {
+      const render_item *it = &r->opaque.items[i];
+      const t3_geometry *g = it->geometry;
+      if (it->batch_count || it->object->type != T3_MESH || g->morph_count || it->material->wireframe) continue;
+      const t3_attribute *pos = g->attributes[T3_ATTR_POSITION];
+      if (!pos || pos->item_size != 3) continue;
+      int total = g->index ? g->index->count : pos->count;
+      int start = g->draw_start, end = g->draw_count < 0 ? total : g->draw_start + g->draw_count;
+      if (it->group) {
+        if (it->group->start > start) start = it->group->start;
+        if (it->group->start + it->group->count < end) end = it->group->start + it->group->count;
+      }
+      if (start < 0) start = 0;
+      if (end > total) end = total;
+      if ((end - start) / 3 >= min) sum += (end - start) / 3;
+    }
+    if (sum < rmin) return;
   }
   t3_wgpu *w = r->wgpu;
   bool any = false;

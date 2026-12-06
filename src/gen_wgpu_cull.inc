@@ -200,7 +200,7 @@ static const char cull_scan_wgsl[] =
   "    workgroupBarrier();\n"
   "  }\n"
   "  if (lid == 0u) {\n"
-  "    ind[jn * 5u] = run * 3u; ind[jn * 5u + 1u] = 1u; ind[jn * 5u + 2u] = j.b.w; ind[jn * 5u + 3u] = j.c.y; ind[jn * 5u + 4u] = 0u;\n"
+  "    ind[jn * 5u] = run * 3u; ind[jn * 5u + 1u] = 1u; ind[jn * 5u + 2u] = select(j.b.w, j.a.x, (j.b.y & 128u) != 0u); ind[jn * 5u + 3u] = j.c.y; ind[jn * 5u + 4u] = 0u;\n"
   "  }\n"
   "}\n";
 
@@ -392,6 +392,25 @@ static bool cull_grow(t3_wgpu *w, WGPUBuffer *b, uint64_t *size, uint64_t need, 
   *size = s;
   return *b != NULL;
 }
+/* a cached bind group holds a reference to each buffer of its key, so no buffer of a key is freed while the entry
+ * lives and its handle cannot come back as another buffer (a wasm cart's handles are addresses in its own memory,
+ * reused as soon as the last reference to an object goes: a released scratch buffer's handle given to the next one
+ * found the old buffer's bind group, and the draws read indirect arguments the compute never wrote) */
+/* (tests: T3_TEST_TRICULL_REGROW=1 makes the scratch buffers again at every run, so a cart hands their handles out
+ * again; T3_TEST_TRICULL_UNHELD=1, the control, holds no buffer as before 0.187.49) */
+static int cull_env(const char *name) { const char *e = getenv(name); return e && atoi(e) == 1; }
+static void cull_bg_hold(struct cull_bg *e, bool hold) {
+  static int unheld = -1;
+  if (unheld < 0) unheld = cull_env("T3_TEST_TRICULL_UNHELD");
+  if (unheld) return;
+  WGPUBuffer b[6] = { e->stream, e->ib, e->vb, e->scr, e->out, e->ind };
+  for (int k = 0; k < 6; k++) if (b[k]) { if (hold) wgpuBufferAddRef(b[k]); else wgpuBufferRelease(b[k]); }
+}
+static void cull_bg_drop(struct cull_bg *e) {
+  for (int q = 0; q < 3; q++) if (e->g[q]) wgpuBindGroupRelease(e->g[q]);
+  if (e->used) cull_bg_hold(e, false);
+  memset(e, 0, sizeof *e);
+}
 static WGPUBindGroup cull_bind(t3_wgpu *w, int p, WGPUBuffer ib, uint64_t ioff, uint64_t isz, WGPUBuffer vb, uint64_t voff, uint64_t vsz) {
   struct t3_wgpu_cull *c = w->cull;
   struct cull_bg key = { .stream = w->stream, .stream_gen = w->stream_gen, .scr = c->scr, .out = c->out, .ind = c->ind,
@@ -405,9 +424,10 @@ static WGPUBindGroup cull_bind(t3_wgpu *w, int p, WGPUBuffer ib, uint64_t ioff, 
   if (!e) {
     for (int k = 0; k < 16 && !e; k++) if (!c->bgs[k].used) e = &c->bgs[k];
     if (!e) { e = &c->bgs[0]; for (int k = 1; k < 16; k++) if (c->bgs[k].frame < e->frame) e = &c->bgs[k]; }
-    for (int q = 0; q < 3; q++) if (e->g[q]) wgpuBindGroupRelease(e->g[q]);
+    cull_bg_drop(e);
     *e = key;
     e->used = true;
+    cull_bg_hold(e, true);
   }
 #undef CULL_SAME
   e->frame = c->frame;
@@ -437,10 +457,7 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
   /* bind groups not used for a while let go of their buffers (an arena that has moved on) */
   for (int k = 0; k < 16; k++) {
     struct cull_bg *e = &c->bgs[k];
-    if (e->used && c->frame - e->frame > 8) {
-      for (int q = 0; q < 3; q++) if (e->g[q]) wgpuBindGroupRelease(e->g[q]);
-      memset(e, 0, sizeof *e);
-    }
+    if (e->used && c->frame - e->frame > 8) cull_bg_drop(e);
   }
   /* the jobs grouped by their buffers (one dispatch a group), each group's ranges within one binding */
   int n = c->n;
@@ -480,7 +497,7 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
     memcpy(f, J->in.mvp, 64);
     u[16] = J->in.first;
     u[17] = J->in.ntri; u[18] = J->in.vbase; u[19] = 0;
-    u[20] = 0; u[21] = (uint32_t)J->in.cull | (J->in.ibuf && J->in.u16 ? 4u : 0u) | (J->in.ibuf ? 0u : 8u) | (t3__tricull_mode == 2 ? 16u : 0u) | (t3__tricull_mode == 4 ? 32u : 0u) | (t3__tricull_mode == 5 ? 64u : 0u);
+    u[20] = 0; u[21] = (uint32_t)J->in.cull | (J->in.ibuf && J->in.u16 ? 4u : 0u) | (J->in.ibuf ? 0u : 8u) | (t3__tricull_mode == 2 || t3__tricull_mode == 7 || t3__tricull_mode == 8 ? 16u : 0u) | (t3__tricull_mode == 8 ? 128u : 0u) | (t3__tricull_mode == 4 ? 32u : 0u) | (t3__tricull_mode == 5 ? 64u : 0u);
     u[22] = tiles; u[23] = outn;
     memcpy(&u[24], &J->in.u, 4);
     memcpy(&u[25], &J->in.base_vertex, 4);
@@ -493,6 +510,13 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
   /* jobs left out of every group (a range past the binding limit) keep their place in the table with nothing to cull:
    * the scan skips them by the dispatch's job count being for the whole table; they are drawn as before */
   if (!ng || !tiles) return false;
+  static int regrow = -1;
+  if (regrow < 0) regrow = cull_env("T3_TEST_TRICULL_REGROW");
+  if (regrow) {
+    WGPUBuffer *bs[3] = { &c->scr, &c->out, &c->ind };
+    uint64_t *ss[3] = { &c->scr_size, &c->out_size, &c->ind_size };
+    for (int k = 2; k >= 0; k--) if (*bs[k]) { release_buffer(*bs[k]); *bs[k] = NULL; *ss[k] = 0; }   /* (last made, first let go: a cart's allocator hands each handle back to its own buffer) */
+  }
   if (!cull_grow(w, &c->scr, &c->scr_size, (uint64_t)tiles * 6 * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc)) return false;
   if (!cull_grow(w, &c->out, &c->out_size, (uint64_t)outn * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_Index)) return false;
   if (!cull_grow(w, &c->ind, &c->ind_size, (uint64_t)n * 20, WGPUBufferUsage_Storage | WGPUBufferUsage_Indirect | WGPUBufferUsage_CopySrc)) return false;
@@ -548,8 +572,18 @@ bool t3_wgpu_cull_draw(t3_wgpu *w, int id) {
   struct t3_wgpu_cull *c = w->cull;
   if (!c || !c->ran || id < 0 || id >= c->n || c->slot[id] < 0 || !w->pass || t3__tricull_mode == 1 || (t3__tricull_mode >= 3 && t3__tricull_mode <= 5)) return false;
   int s = c->slot[id];
-  t3_wgpu_set_index_buffer(w, c->out, WGPUIndexFormat_Uint32);
-  wgpuRenderPassEncoderDrawIndexedIndirect(w->pass, c->ind, (uint64_t)s * 20);
+  const struct cull_job *J = &c->jobs[s];
+  if (t3__tricull_mode == 7) {   /* (timing: the compacted list drawn directly, every triangle kept) */
+    t3_wgpu_set_index_buffer(w, c->out, WGPUIndexFormat_Uint32);
+    wgpuRenderPassEncoderDrawIndexed(w->pass, 3 * J->in.ntri, 1, J->in.out0_, J->in.base_vertex, 0);
+  } else if (t3__tricull_mode == 8) {   /* (timing: indirect arguments from the compute, the original indices) */
+    if (!J->in.ibuf) return false;
+    t3_wgpu_set_index_buffer(w, J->in.ibuf, J->in.u16 ? WGPUIndexFormat_Uint16 : WGPUIndexFormat_Uint32);
+    wgpuRenderPassEncoderDrawIndexedIndirect(w->pass, c->ind, (uint64_t)s * 20);
+  } else {
+    t3_wgpu_set_index_buffer(w, c->out, WGPUIndexFormat_Uint32);
+    wgpuRenderPassEncoderDrawIndexedIndirect(w->pass, c->ind, (uint64_t)s * 20);
+  }
   c->stats[2]++;
   return true;
 }
@@ -605,7 +639,7 @@ bool t3_wgpu_cull_kept(t3_wgpu *w, uint64_t *kept, uint64_t *tested, uint32_t ti
 static void cull_free(t3_wgpu *w) {
   struct t3_wgpu_cull *c = w->cull;
   if (!c) return;
-  for (int k = 0; k < 16; k++) for (int q = 0; q < 3; q++) if (c->bgs[k].g[q]) wgpuBindGroupRelease(c->bgs[k].g[q]);
+  for (int k = 0; k < 16; k++) cull_bg_drop(&c->bgs[k]);
   for (int p = 0; p < 3; p++) {
     if (c->pipe[p]) wgpuComputePipelineRelease(c->pipe[p]);
     if (c->lay[p]) wgpuBindGroupLayoutRelease(c->lay[p]);

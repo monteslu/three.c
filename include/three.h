@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.48"
+#define T3_VERSION "0.187.49"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1449,8 +1449,11 @@ void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on);
  * same picture to the bit (a triangle near any test's edge is drawn). A Vulkan driver that culls no triangles in its
  * vertex stage (RADV on RDNA3) otherwise sets up every triangle. Opaque draws of a single camera's render whose
  * vertex program places the vertex as r187's standard transform does (no displacement, skinning or morphing);
- * an ArrayCamera's views draw as before. 0: off. The default: T3_TRIANGLE_CULL_DEFAULT (the environment's
- * T3_TRIANGLE_CULL, when set, wins: 0 turns it off for a test's reference); -1 sets the default back. GLES: no effect. */
+ * an ArrayCamera's views draw as before. 0: off. The default: T3_TRIANGLE_CULL_DEFAULT (2,048) triangles a draw,
+ * and only in a render whose draws of that size hold T3_TRIANGLE_CULL_RENDER_DEFAULT (524,288) triangles in all (the
+ * pass is a cost of its own that fewer do not repay; T3_TRIANGLE_CULL_RENDER sets it); a threshold set here or by
+ * the environment's T3_TRIANGLE_CULL (which wins: 0 turns it off for a test's reference) culls every render.
+ * -1 sets the default back. GLES: no effect. */
 void t3_renderer_set_triangle_culling(t3_renderer *r, int min_triangles);
 #define T3_TRIANGLE_CULL 1
 /* renderer.compile( scene, camera ): builds the programs the scene's

@@ -713,8 +713,16 @@ What else it does:
   camera whose vertex program places vertices as r187's standard transform
   does (no displacement, skinning or morphing). A Vulkan driver that does not
   cull triangles in its vertex stage (RADV on RDNA3) otherwise sets up every
-  one. `renderer.info.triangle_cull_draws` and `triangle_cull_tested` count
-  them. `test/test_triangle_cull.c` holds the picture to the one every
+  one. By default a render culls only when its draws of that size hold
+  524,288 triangles in all (`T3_TRIANGLE_CULL_RENDER` sets it): the pass, its
+  job table and the indirect draws cost something of their own that a few
+  hundred thousand triangles do not repay. A threshold set with
+  `t3_renderer_set_triangle_culling` or `T3_TRIANGLE_CULL` culls every
+  render. The culling's cached bind groups hold a reference to each of their
+  buffers, so a buffer's handle never comes back as another buffer while one
+  is cached (a cart's handles are addresses in its memory, reused as soon as
+  an object is let go). `renderer.info.triangle_cull_draws` and
+  `triangle_cull_tested` count them. `test/test_triangle_cull.c` holds the picture to the one every
   triangle draws (one and four samples, with and without the prepass, a
   BackSide and a double-sided mesh, a mirrored one, 16-bit, 32-bit and no
   indices, groups and a draw range, a camera 6 km from the origin);

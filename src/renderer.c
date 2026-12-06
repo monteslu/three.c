@@ -3244,7 +3244,9 @@ static bool pp_drawn(const t3_renderer *r, const render_item *it) {
 }
 void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on) { if (r) r->pp_loaded = on; }
 /* (timing experiments and checks, t3__triangle_cull_mode: 1 the compute runs and every draw draws as before; 2 every
- * triangle kept; 3 the cull dispatch alone; 4 and 5 parts of it; 6 the faces the pipeline keeps culled, the control) */
+ * triangle kept; 3 the cull dispatch alone; 4 and 5 parts of it; 6 the faces the pipeline keeps culled, the control; 7 every
+ * triangle kept, drawn directly from the compacted list; 8 every triangle kept, the indirect arguments read with the
+ * original indices) */
 int t3__tricull_mode;
 void t3__triangle_cull_mode(int mode);
 void t3__triangle_cull_mode(int mode) { t3__tricull_mode = mode; }
