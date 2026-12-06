@@ -122,7 +122,16 @@ static const char cull_pass_wgsl[] =
   "  workgroupBarrier();\n"
   "  let j = J.j[find_job(tile)];\n"
   "  let t = (tile - j.b.z) * 128u + lid;\n"
-  "  if (lid == 0u) { var sk = 0u; if (j.c.z != 0xffffffffu && (j.b.y & 16u) == 0u && sphere_out(j, vtx[j.c.z + (tile - j.b.z) - G.b.y])) { sk = 1u; } skip_w = sk; }\n"
+  /* (the job's tile spans the geometry's tiles g0 and g1, its triangles in one or the other: skipped when both are out) */
+  "  if (lid == 0u) {\n"
+  "    var sk = 0u;\n"
+  "    if (j.c.z != 0xffffffffu && (j.b.y & 16u) == 0u) {\n"
+  "      let f0 = j.c.w + (tile - j.b.z) * 128u; let f1 = j.c.w + min((tile - j.b.z) * 128u + 127u, j.a.y - 1u);\n"
+  "      let g0 = f0 / 128u; let g1 = f1 / 128u;\n"
+  "      if (sphere_out(j, vtx[j.c.z + g0 - G.b.y]) && (g1 == g0 || sphere_out(j, vtx[j.c.z + g1 - G.b.y]))) { sk = 1u; }\n"
+  "    }\n"
+  "    skip_w = sk;\n"
+  "  }\n"
   "  if (workgroupUniformLoad(&skip_w) != 0u) {\n"
   "    if (lid < 4u) { scr[tile * 4u + lid] = 0u; }\n"
   "    if (lid == 0u) { scr[G.b.z * 4u + tile] = 0u; }\n"
@@ -221,8 +230,6 @@ struct cull_job {
   uint32_t vwin_b, iwin_b;   /* (the job's byte ranges: vertex, index) */
   uint64_t vlo, vhi, ilo, ihi;
 };
-struct cull_tiles { uint32_t key, iver, pver, gen, base, n; int start, ntri; bool used; };
-#define CULL_TILE_SLOTS 2048
 struct cull_bg { WGPUBuffer stream, ib, vb, scr, out, ind; uint64_t ioff, isz, voff, vsz; uint32_t stream_gen; WGPUBindGroup g[3]; uint32_t frame; bool used; };
 struct t3_wgpu_cull {
   bool failed;
@@ -239,8 +246,6 @@ struct t3_wgpu_cull {
   bool ran;
   int last_n; uint64_t last_tested; uint32_t last_tiles;   /* (the last run's jobs, triangles and tiles: t3_wgpu_cull_kept) */
   unsigned stats[4];         /* jobs run, triangles tested, draws made indirect, - */
-  struct cull_tiles *tiles;  /* (t3_wgpu_cull_tiles: open addressing, CULL_TILE_SLOTS) */
-  int n_tiles;
 };
 
 static void cull_layouts(t3_wgpu *w, struct t3_wgpu_cull *c) {
@@ -286,57 +291,45 @@ static void cull_layouts(t3_wgpu *w, struct t3_wgpu_cull *c) {
   c->dummy = wgpuDeviceCreateBuffer(w->dev, &d);
 }
 
-static void tiles_clear(t3_wgpu *w, struct t3_wgpu_cull *c) {
-  for (int k = 0; k < CULL_TILE_SLOTS; k++)
-    if (c->tiles[k].used) { if (c->tiles[k].gen) arena_leave(w, c->tiles[k].gen, c->tiles[k].n); c->tiles[k].used = false; }
-  c->n_tiles = 0;
-}
-uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, int start, int ntri, int *budget, WGPUBuffer *buf) {
-  struct t3_wgpu_cull *c = w->cull;
+/* the spheres of a geometry's tiles of 128 triangles, counted from its first triangle (whatever a draw's range): kept on
+ * the index attribute (the positions' when not indexed) while it and the positions are the same, so a draw range that
+ * moves (a chunk's level of detail) finds them made */
+uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, int *budget, WGPUBuffer *buf) {
   *buf = NULL;
-  if (!c || ntri <= 0 || !pos->array || pos->type != T3_FLOAT32 || pos->item_size != 3) return UINT32_MAX;
+  if (!pos->array || pos->type != T3_FLOAT32 || pos->item_size != 3 || arenas_off()) return UINT32_MAX;
   if (index && (!index->array || (index->type != T3_UINT16 && index->type != T3_UINT32))) return UINT32_MAX;
-  if (!c->tiles) { c->tiles = calloc(CULL_TILE_SLOTS, sizeof *c->tiles); T3_CHECK_ALLOC(c->tiles); }
-  uint32_t key = attr_serial(index ? index : pos);
-  uint32_t h = (key * 2654435761u ^ (uint32_t)start * 40503u ^ (uint32_t)ntri) & (CULL_TILE_SLOTS - 1);
-  struct cull_tiles *e = NULL;
-  for (int p = 0; p < CULL_TILE_SLOTS; p++) {
-    struct cull_tiles *x = &c->tiles[(h + (uint32_t)p) & (CULL_TILE_SLOTS - 1)];
-    if (!x->used) { e = x; break; }
-    if (x->key == key && x->start == start && x->ntri == ntri) { e = x; break; }
-  }
-  if (!e) { tiles_clear(w, c); e = &c->tiles[h]; }
+  t3_attribute *ka = index ? index : pos;
+  struct vbuf *v = ka->_wgpu;
+  if (!v) { v = calloc(1, sizeof *v); T3_CHECK_ALLOC(v); ka->_wgpu = v; }
   uint32_t iver = index ? index->version : 0;
-  struct rarena *A = e->used && e->gen ? arena_by_gen(w, e->gen) : NULL;
-  if (e->used && A && e->iver == iver && e->pver == pos->version) { *buf = A->vb->current->b; return e->base; }
-  /* (made again: the room it had is left) */
-  if (e->used && e->gen) arena_leave(w, e->gen, e->n);
-  if (!e->used) c->n_tiles++;
-  e->used = true; e->key = key; e->start = start; e->ntri = ntri; e->gen = 0;
-  if (c->n_tiles > CULL_TILE_SLOTS * 3 / 4) { tiles_clear(w, c); return UINT32_MAX; }
-  if (*budget < ntri) { e->used = false; c->n_tiles--; return UINT32_MAX; }
-  *budget -= ntri;
-  uint32_t nt = ((uint32_t)ntri + CULL_TILE - 1) / CULL_TILE;
+  struct rarena *A = v->tw == w && v->tmade ? arena_by_gen(w, v->tgen) : NULL;
+  if (A && v->tiver == iver && v->tpver == pos->version) { *buf = A->vb->current->b; return v->tbase; }
+  uint32_t ntri = (uint32_t)((index ? index->count : pos->count) / 3);
+  if (!ntri || *budget < (int)ntri) return UINT32_MAX;
+  *budget -= (int)ntri;
+  if (v->tgen) arena_leave(v->tw, v->tgen, v->tn);
+  v->tgen = 0; v->tmade = false;
+  uint32_t nt = (ntri + CULL_TILE - 1) / CULL_TILE;
   A = arena_of(w, 16, false);
-  if (!A) { e->used = false; c->n_tiles--; return UINT32_MAX; }
+  if (!A) return UINT32_MAX;
   uint32_t at = arena_take(w, A, nt);
-  if (at == UINT32_MAX) { e->used = false; c->n_tiles--; return UINT32_MAX; }
+  if (at == UINT32_MAX) return UINT32_MAX;
   float *d = malloc((size_t)nt * 16);
   T3_CHECK_ALLOC(d);
   const float *P = pos->array;
   for (uint32_t k = 0; k < nt; k++) {
     double lo[3] = { 1e300, 1e300, 1e300 }, hi[3] = { -1e300, -1e300, -1e300 };
-    uint32_t t0 = k * CULL_TILE, t1 = t0 + CULL_TILE < (uint32_t)ntri ? t0 + CULL_TILE : (uint32_t)ntri;
-    for (uint32_t e3 = (uint32_t)start + 3 * t0; e3 < (uint32_t)start + 3 * t1; e3++) {
-      uint32_t v = !index ? e3 : index->type == T3_UINT16 ? ((const uint16_t *)index->array)[e3] : ((const uint32_t *)index->array)[e3];
-      if ((int)v >= pos->count) { v = 0; }
-      for (int a = 0; a < 3; a++) { double q = P[(size_t)v * 3 + a]; if (q < lo[a]) lo[a] = q; if (q > hi[a]) hi[a] = q; }
+    uint32_t t0 = k * CULL_TILE, t1 = t0 + CULL_TILE < ntri ? t0 + CULL_TILE : ntri;
+    for (uint32_t e3 = 3 * t0; e3 < 3 * t1; e3++) {
+      uint32_t vi = !index ? e3 : index->type == T3_UINT16 ? ((const uint16_t *)index->array)[e3] : ((const uint32_t *)index->array)[e3];
+      if ((int)vi >= pos->count) vi = 0;
+      for (int a = 0; a < 3; a++) { double q = P[(size_t)vi * 3 + a]; if (q < lo[a]) lo[a] = q; if (q > hi[a]) hi[a] = q; }
     }
     double cx = (lo[0] + hi[0]) * 0.5, cy = (lo[1] + hi[1]) * 0.5, cz = (lo[2] + hi[2]) * 0.5, r2 = 0;
-    for (uint32_t e3 = (uint32_t)start + 3 * t0; e3 < (uint32_t)start + 3 * t1; e3++) {
-      uint32_t v = !index ? e3 : index->type == T3_UINT16 ? ((const uint16_t *)index->array)[e3] : ((const uint32_t *)index->array)[e3];
-      if ((int)v >= pos->count) v = 0;
-      double dx = P[(size_t)v * 3] - cx, dy = P[(size_t)v * 3 + 1] - cy, dz = P[(size_t)v * 3 + 2] - cz, q = dx * dx + dy * dy + dz * dz;
+    for (uint32_t e3 = 3 * t0; e3 < 3 * t1; e3++) {
+      uint32_t vi = !index ? e3 : index->type == T3_UINT16 ? ((const uint16_t *)index->array)[e3] : ((const uint32_t *)index->array)[e3];
+      if ((int)vi >= pos->count) vi = 0;
+      double dx = P[(size_t)vi * 3] - cx, dy = P[(size_t)vi * 3 + 1] - cy, dz = P[(size_t)vi * 3 + 2] - cz, q = dx * dx + dy * dy + dz * dz;
       if (q > r2) r2 = q;
     }
     /* (the sphere a little larger than its vertices: its centre is rounded to float) */
@@ -345,7 +338,7 @@ uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, 
   }
   wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * 16, d, (size_t)nt * 16);
   free(d);
-  e->gen = A->gen; e->base = at; e->n = nt; e->iver = iver; e->pver = pos->version;
+  v->tw = w; v->tgen = A->gen; v->tbase = at; v->tn = nt; v->tiver = iver; v->tpver = pos->version; v->tmade = true;
   *buf = A->vb->current->b;
   return at;
 }
@@ -369,7 +362,7 @@ int t3_wgpu_cull_add(t3_wgpu *w, const t3_wgpu_cull_job *j) {
   J->vlo = (uint64_t)j->vbase * 16;
   J->vhi = J->vlo + (uint64_t)j->nverts * 16;
   if (j->tbase != UINT32_MAX) {
-    uint64_t tlo = (uint64_t)j->tbase * 16, thi = tlo + (uint64_t)((j->ntri + CULL_TILE - 1) / CULL_TILE) * 16;
+    uint64_t tlo = (uint64_t)(j->tbase + j->ttile0 / CULL_TILE) * 16, thi = (uint64_t)(j->tbase + (j->ttile0 + j->ntri - 1) / CULL_TILE + 1) * 16;
     if (tlo < J->vlo) J->vlo = tlo;
     if (thi > J->vhi) J->vhi = thi;
   }
@@ -492,6 +485,7 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
     memcpy(&u[24], &J->in.u, 4);
     memcpy(&u[25], &J->in.base_vertex, 4);
     u[26] = J->in.tbase == UINT32_MAX ? 0xffffffffu : J->in.tbase;
+    u[27] = J->in.ttile0;   /* (the draw's first triangle in the geometry's tiles: tile i spans two of them) */
     J->in.out0_ = outn;
     tiles += nt;
     outn += 3 * J->in.ntri;
@@ -620,8 +614,6 @@ static void cull_free(t3_wgpu *w) {
   if (c->out) release_buffer(c->out);
   if (c->ind) release_buffer(c->ind);
   if (c->dummy) wgpuBufferRelease(c->dummy);
-  if (c->tiles) tiles_clear(w, c);
-  free(c->tiles);
   free(c->jobs); free(c->slot);
   free(c);
   w->cull = NULL;

@@ -80,7 +80,9 @@ struct vbuf { struct vbstore *current, *pool; uint32_t version; bool uint; uint3
               t3_wgpu *iw; uint32_t igen, ibase, in, iver; int iremakes; bool imade, iown;
               /* a position attribute's copy for triangle culling (t3_wgpu_cull_positions): xyz and a pad a vertex, in a
                * 16-byte arena, the same fields as the index's */
-              t3_wgpu *cw; uint32_t cgen, cbase, cn, cver; bool cmade; };
+              t3_wgpu *cw; uint32_t cgen, cbase, cn, cver; bool cmade;
+              /* the tile spheres of triangle culling (t3_wgpu_cull_tiles), on the index (or the unindexed positions) */
+              t3_wgpu *tw; uint32_t tgen, tbase, tn, tiver, tpver; bool tmade; };
 static void arena_leave(t3_wgpu *w, uint32_t gen, uint32_t n);
 static void irec_free(struct irec *R);
 struct sampler_entry { uint32_t key; WGPUSampler s; };
@@ -301,6 +303,7 @@ static void vb_drop(struct vbuf *v) {
   if (v->rec) irec_free(v->rec);
   if (v->igen) arena_leave(v->iw, v->igen, v->in);
   if (v->cgen) arena_leave(v->cw, v->cgen, v->cn);
+  if (v->tgen) arena_leave(v->tw, v->tgen, v->tn);
   for (struct vbstore *b = v->pool, *next; b; b = next) {
     next = b->pool_next;
     b->orphan = true;

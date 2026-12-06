@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.48 (2026-12-06)
+
+### Fixed
+- **Triangle culling's tile spheres are a geometry's, not a draw's** (`t3_wgpu_cull_tiles`): the spheres of each 128 triangles are made once for the whole index (counted from its first triangle) and kept on it while it and the positions are the same; a draw's tile reads the one or two geometry tiles it spans and is skipped only when both are wholly outside a clip plane. 0.187.47 made them for each draw range and kept them in a table that filled and was cleared when ranges kept changing (a chunk's level of detail), making them again on the CPU and in the vertex arena. The same pictures (`test/test_triangle_cull.c`: a draw range that starts mid-tile). `T3_TEST_TRICULL_MODE` sets the culling's timing modes from the environment (1 the compute alone, 2 every triangle kept, 3 the cull dispatch alone).
+
 ## v0.187.47 (2026-12-06)
 
 ### Added

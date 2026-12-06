@@ -644,14 +644,18 @@ static void caster_of(t3_material *state, const t3_material *src) {
 #ifndef T3_TRIANGLE_CULL_DEFAULT
 #define T3_TRIANGLE_CULL_DEFAULT 2048
 #endif
+extern int t3__tricull_mode;   /* (renderer.c t3__triangle_cull_mode: 6 is the same control at run time) */
 static int tc_min(const t3_renderer *r) {
   static int env = -2;
-  if (env == -2) { const char *e = getenv("T3_TRIANGLE_CULL"); env = e && *e ? atoi(e) : -1; }
+  if (env == -2) {
+    const char *e = getenv("T3_TRIANGLE_CULL"); env = e && *e ? atoi(e) : -1;
+    const char *m = getenv("T3_TEST_TRICULL_MODE");   /* (timing experiments: t3__triangle_cull_mode) */
+    if (m && *m) t3__tricull_mode = atoi(m);
+  }
   if (env >= 0) return env;
   return r->tc_min >= 0 ? r->tc_min : T3_TRIANGLE_CULL_DEFAULT;
 }
 /* T3_TEST_TRICULL_WRONG=1 (test_triangle_cull's control, must fail): the compute culls the faces the pipeline keeps */
-extern int t3__tricull_mode;   /* (renderer.c t3__triangle_cull_mode: 6 is the same control at run time) */
 static bool tc_wrong(void) { static int v = -1; if (v < 0) { const char *e = getenv("T3_TEST_TRICULL_WRONG"); v = e && atoi(e) == 1; } return v || t3__tricull_mode == 6; }
 static int text_count(const char *s, const char *what) {
   int n = 0;
@@ -764,8 +768,9 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
     J.vbase = cbase; J.nverts = (uint32_t)pos->count;
     /* the tiles' spheres (made on the CPU, at most TC_TILE_BUDGET triangles' worth a render) */
     WGPUBuffer tb = NULL;
-    J.tbase = t3_wgpu_cull_tiles(w, g->index, pos, start, ntri, &budget, &tb);
+    J.tbase = start % 3 ? UINT32_MAX : t3_wgpu_cull_tiles(w, g->index, pos, &budget, &tb);
     if (J.tbase != UINT32_MAX && tb != J.vbuf) J.tbase = UINT32_MAX;
+    J.ttile0 = (uint32_t)(start / 3);
     double M[16], MVP[16];
     for (int k = 0; k < 16; k++) M[k] = o->matrix_world.e[k];
     m4d_mul(MVP, PV, M);
