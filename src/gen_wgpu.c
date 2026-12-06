@@ -491,9 +491,13 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
   if (!vt) return NULL;
   char *fsrc = t3_gen_source(src, true, err, errcap);
   if (!fsrc) { free(vt); return NULL; }
-  char *ft = t3_gen_apply_templates(fsrc, src, params, err, errcap);
+  char *ftt = t3_gen_apply_templates(fsrc, src, params, err, errcap);
   free(fsrc);
-  if (!ft) { free(vt); return NULL; }
+  if (!ftt) { free(vt); return NULL; }
+  /* fewer values held across the light loop (t3_gen_sink_statements) */
+  char *ft = t3_gen_sink_statements(ftt, true, NULL);
+  free(ftt);
+  if (!ft) { snprintf(err, errcap, "%s: out of memory", src->state); free(vt); return NULL; }
   t3_gen_gl *g = calloc(1, sizeof *g);
   struct gen_wgpu_prog *wg = calloc(1, sizeof *wg);
   T3_CHECK_ALLOC(g); T3_CHECK_ALLOC(wg);

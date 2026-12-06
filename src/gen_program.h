@@ -222,6 +222,21 @@ char *t3_gen_wgsl_invariant_position(const char *text, const char *state, char *
  * (after every #extension and declaration). GL has the prepass too, and WebGL in a browser on a Mac runs on Metal
  * through ANGLE. NULL with err set when the text has no single `void main` at the start of a line. */
 char *t3_gen_glsl_invariant_position(const char *text, const char *state, char *err, size_t errcap);
+/* A fragment program with the statements of its main moved past the blocks (loops, ifs) that do not need them, to just
+ * after them (src/gen_sink.inc): r187 computes values where their nodes are built, so the lighting model's indirect
+ * terms are computed before the lights' loop and held in registers through it. A statement moves only when nothing
+ * it passes depends on it or is depended on by it, and only when every value it reads is either written by a
+ * statement that moves with it or still needed after the block: the same operations on the same operands, with fewer
+ * values held across the blocks. Never into or out of a block, never across discard, return, break, continue or a case
+ * label; a statement that takes derivatives stays. malloc'd (NULL only when out of memory); moved, if not NULL, gets
+ * how many statement moves it made. wgsl: WGSL, else GLSL ES 3.00. T3_TEST_SINK_OFF=1 returns the text unchanged.
+ * The WebGPU backend builds every fragment program through it (gen_wgpu.c); the picture is the same to the bit there,
+ * as WGSL goes to the driver as a graph of operations. The GLES backend does not: Mesa's GLSL compiler grafts a value
+ * into its one use within a basic block and then folds constants and rebalances the expression it made (inexact), so
+ * a value moved next to its use rounds differently (a few pixels of a city's frame, up to 60/255, on radeonsi). */
+char *t3_gen_sink_statements(const char *text, bool wgsl, int *moved);
+/* how many programs t3_gen_sink_statements has changed in this process (tests) */
+extern unsigned t3_gen_sink_programs;
 /* an op's bytes in its group mirror (marks the group dirty) */
 static inline uint8_t *t3_gen_gl_op(t3_gen_gl *g, const struct t3_gen_op *op) {
   g->dirty[op->group] = true;

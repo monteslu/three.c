@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.43 (2026-12-05)
+
+### Changed
+- **WebGPU fragment programs move statements past the loops and ifs that do not need them** (every table, project tables included): when a WebGPU program is built, `t3_gen_sink_statements` (`src/gen_sink.inc`) moves a statement of `main` to just after a block when nothing in between, the block included, depends on it or is depended on by it, and only when every variable it reads is either written by a statement that moves with it or still needed after the block. r187 computes the lighting model's indirect terms (the dielectric single and multiple scattering, the ambient and hemisphere irradiance) before the direct lights and reads them only after, so a loop over lights ran with them held in registers. The same operations run on the same operands: the same picture to the bit. Statements move inside every block's bodies too, never into or out of a block, never across `discard`, `return`, `break`, `continue` or a case label, and a statement that takes derivatives stays where it is. On an RX 7600 (RDNA3, RADV) a clustered-lights road and sidewalk program go from 96 registers to 80 (10 to 12 waves a SIMD); of a city's 1,083 fragment programs 387 need fewer registers, 2 more (a small GI-buffer program, 56 to 64), and none spills. GLES keeps r187's order: Mesa's GLSL compiler grafts a value into its one use within a basic block, then folds constants and rebalances the expression it made, so a value moved next to its use rounds differently there (a few pixels of the city's frames, up to 60/255, on radeonsi). The program tables keep r187's text.
+- Tests: `test/test_sink.c` (new): known WGSL and GLSL programs moved as expected (a value read only after the loop moves with what computes only it; one whose move would hold an operand longer, one the block reads, one taking a derivative and one past a discard stay), every fragment program of the base GL and WebGPU tables with the same lines and the text outside `main` unchanged, the GLES backend changing no program; built for WebGPU, every changed program of the WebGPU table compiles and a lit scene with a shadow-casting sun draws byte for byte against r187's programs (`T3_TEST_SINK_OFF=1`) over two frames. Its control (`T3_TEST_SINK_WRONG=1`: a statement may move past a block that reads it) must fail.
+
 ## v0.187.42 (2026-12-05)
 
 ### Changed

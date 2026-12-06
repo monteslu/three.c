@@ -423,6 +423,35 @@ origin (merged world-space chunks, instanced scenery) needs for front to
 back order to hold. Render order, transparent objects and skinned meshes keep
 r187's order. `test/test_scene_sort.c` checks it.
 
+When a WebGPU program is built, its fragment program goes through
+`t3_gen_sink_statements` (`src/gen_sink.inc`, since 0.187.43).
+r187 writes each value where the node that makes it is first built, not where
+it is used: a lit program computes its indirect terms (the dielectric single
+and multiple scattering, the ambient and hemisphere irradiance) before its
+lights and only reads them after, so a loop over lights (an extension's
+clustered lights) or a shadow branch runs with them held in registers. The
+pass moves a statement of `main` to just after a block (a loop or an if)
+when nothing it passes, the block included, reads what it writes or writes
+what it reads, and only when every variable it reads is written by a
+statement that moves with it or is needed after the block anyway, so the
+move holds nothing else longer. It does the same inside every block's
+bodies, never moves a statement into or out of a block or across a
+`discard`, `return`, `break` or `continue`, and leaves a statement that
+takes derivatives (`textureSample`, `dpdx`, `fwidth`, `texture`, `dFdx`, or
+a function that does) where it is. The same operations on the same operands
+run, so the picture is the same to the bit; the tables keep r187's text. On
+an RX 7600 (RDNA3) a clustered-lights road program went from 96 registers
+(10 waves a SIMD) to 80 (12). GLES keeps r187's order: Mesa's GLSL compiler
+grafts a value into its one use inside a basic block, then folds constants
+and rebalances the expression it made, so a value moved next to its use can
+round differently there (WGSL reaches the driver as a graph of operations,
+where the order of statements does not change the arithmetic).
+`test/test_sink.c` checks known programs, every fragment program of the
+base tables (the same lines, the text outside `main` unchanged; on WebGPU
+every changed one still compiling) and a lit scene on WebGPU byte for byte
+against r187's programs (`T3_TEST_SINK_OFF=1`); its control
+`T3_TEST_SINK_WRONG=1` must fail.
+
 `src/gen_program.c` reads the manifest into a list of fill operations, one
 per property, and splits them into per-frame operations (camera, lights, fog)
 and per-draw ones (matrices, material values). Per-draw uniform blocks for

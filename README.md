@@ -122,7 +122,11 @@ pipeline, the state names, how to add a state and how an application builds
 its own table (`tools/gen-project-table.mjs`, `t3_register_program_table`,
 three.c built with `T3_TABLE=core`). Built with `T3_BUILDER=1`, three.c also
 carries three.js itself in an embedded QuickJS and builds a state no table
-has on first use, the same program the tables would hold.
+has on first use, the same program the tables would hold. When it builds a
+WebGPU program, three.c moves the fragment program's statements whose
+results are only read after a loop or an if to after it
+(`t3_gen_sink_statements`): the same operations, the same picture, fewer
+values held in registers across a light loop.
 
 ## Same pixels as three.js r187
 

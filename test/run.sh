@@ -23,6 +23,12 @@ run test_prepass_mask ./build/test/test_prepass_mask
   build/native/libthree.a -lGLESv2 -lz -lm -o build/test/test_invariant_position
 run test_invariant_position ./build/test/test_invariant_position
 run test_invariant_position_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_invariant_position >/dev/null 2>&1"
+# fragment programs with statements moved past the blocks that do not need them (t3_gen_sink_statements): known programs,
+# every base-table fragment program, and a lit scene byte for byte against r187's programs; the control lets a statement
+# move past a block that reads it and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_sink.c src/gen/programs_wgpu.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_sink
+run test_sink env EGL_PLATFORM=surfaceless ./build/test/test_sink
+run test_sink_control sh -c "! T3_TEST_SINK_WRONG=1 EGL_PLATFORM=surfaceless ./build/test/test_sink >/dev/null 2>&1"
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -ffunction-sections -fdata-sections -I include -I src \
   test/test_scene_sort.c build/native/libthree.a -Wl,--gc-sections -lGLESv2 -lm -o build/test/test_scene_sort
 run test_scene_sort ./build/test/test_scene_sort
@@ -374,6 +380,16 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_DEPTH_VIEWS_STALE=1 ./build/test/test_depth_views_wgpu > /dev/null 2>&1; st=$?; set -e
   if [ $st = 77 ]; then echo "skip  test_depth_views_wgpu_control (no WebGPU adapter)"
   elif [ $st != 0 ]; then echo "ok    test_depth_views_wgpu_control"; else echo "FAIL  test_depth_views_wgpu_control (the control passed)"; fail=1; fi
+  # WebGPU programs with statements moved past the blocks that do not need them: every changed one compiles, a lit scene
+  # byte for byte against r187's programs; the control lets a statement move past a block that reads it and must fail
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_sink.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_sink_wgpu
+  set +e; ./build/test/test_sink_wgpu > build/test/test_sink_wgpu.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_sink_wgpu"; elif [ $st = 77 ]; then echo "skip  test_sink_wgpu (no WebGPU adapter)"
+  else echo "FAIL  test_sink_wgpu"; grep -v '^Warning' build/test/test_sink_wgpu.log; fail=1; fi
+  set +e; T3_TEST_SINK_WRONG=1 ./build/test/test_sink_wgpu > /dev/null 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_sink_wgpu_control (no WebGPU adapter)"
+  elif [ $st != 0 ]; then echo "ok    test_sink_wgpu_control"; else echo "FAIL  test_sink_wgpu_control (the control passed)"; fail=1; fi
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_ranges.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_ranges_wgpu
   set +e; ./build/test/test_texture_ranges_wgpu > build/test/test_texture_ranges_wgpu.log 2>&1; st=$?; set -e

@@ -447,6 +447,7 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
   if (!v) return NULL;
   char *fsrc = t3_gen_source(src, true, err, errcap);
   if (!fsrc) { glDeleteShader(v); return NULL; }
+  /* (GLES keeps r187's statement order: t3_gen_sink_statements in gen_program.h says why) */
   char *ft = apply_templates(fsrc, src, params, err, errcap);
   free(fsrc);
   if (!ft) { glDeleteShader(v); return NULL; }
@@ -672,6 +673,8 @@ void t3_gen_common(t3_gen_gl *g) {
 char *t3_gen_apply_templates(const char *text, const t3_gen_program *src, t3_gen_params p, char *err, size_t errcap) {
   return apply_templates(text, src, p, err, errcap);
 }
+
+#include "gen_sink.inc"
 
 char *t3_gen_wgsl_invariant_position(const char *text, const char *state, char *err, size_t errcap) {
   static const char decl[] = "@builtin( position ) builtinClipSpace", inv[] = "@invariant ";
