@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.44"
+#define T3_VERSION "0.187.45"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -752,6 +752,12 @@ typedef struct t3_instanced_mesh {
   int _isph_count;
   const void *_isph_geometry;
   bool _isph_fixed; /* set by t3_instanced_mesh_set_bounding_sphere */
+  /* internal (WebGPU): the spheres of each block of T3__IBLOCK consecutive instances in the mesh's space, kept as
+   * _isph is, so a draw of the mesh leaves out the runs of blocks out of view (t3__instance_runs) */
+  float *_iblk;
+  int _iblk_n, _iblk_count;
+  uint32_t _iblk_ver, _iblk_bounds;
+  const void *_iblk_geometry;
 } t3_instanced_mesh;
 
 typedef struct t3_camera {
@@ -1248,6 +1254,8 @@ typedef struct t3_render_info {
   unsigned prepass_depth;
   /* colour draws of the last render made over the prepass's depth with no depth written (t3_renderer_set_prepass_loaded) */
   unsigned prepass_loaded;
+  /* WebGPU: instances of InstancedMeshes partly in view that the last render left out, out of view (t3__instance_runs) */
+  unsigned instances_culled;
 } t3_render_info;
 
 typedef struct t3_renderer t3_renderer;

@@ -1089,6 +1089,7 @@ static void object_free(t3_object *o) {
       if (t3__gl_release && (im->_gl || im->_cull)) t3__gl_release(T3_KIND_OBJECT, im);
       t3_release(im->instance_matrix);
       t3_release(im->instance_color);
+      free(im->_iblk);
     }
     t3_mesh *m = (t3_mesh *)o;
     t3_release(m->geometry);
@@ -1332,6 +1333,98 @@ static void instanced_sphere(t3_instanced_mesh *im, const t3_geometry *g) {
   im->_isph_bounds = t3__bounds_epoch;
 }
 
+/* an InstancedMesh's instances in blocks of consecutive ones (one when the mesh holds few): the spheres of
+ * each block's instances (the geometry's sphere through each instance matrix) bounded by one sphere, in the
+ * mesh's space, kept until instance_matrix's version, the count, the geometry or bounds change */
+static int iblock_size(int n) { return n < 128 ? 1 : n < 2048 ? 8 : 32; }
+static void instance_blocks(t3_instanced_mesh *im, const t3_geometry *g, int n) {
+  int B = iblock_size(n), nb = (n + B - 1) / B;
+  if (im->_iblk && im->_iblk_ver == im->instance_matrix->version && im->_iblk_count == n && im->_iblk_geometry == g &&
+      im->_iblk_bounds == t3__bounds_epoch)
+    return;
+  if (im->_iblk_n < nb) {
+    free(im->_iblk);
+    im->_iblk = malloc(sizeof(float) * 4 * (size_t)nb);
+    T3_CHECK_ALLOC(im->_iblk);
+    im->_iblk_n = nb;
+  }
+  const t3_vec3 c = g->bounding_sphere.center;
+  const float R = g->bounding_sphere.radius;
+  const float *M = (const float *)im->instance_matrix->array;
+  for (int b = 0; b < nb; b++) {
+    int i0 = b * B, i1 = i0 + B < n ? i0 + B : n;
+    float lo[3] = { INFINITY, INFINITY, INFINITY }, hi[3] = { -INFINITY, -INFINITY, -INFINITY };
+    float cs[32][4];
+    for (int i = i0; i < i1; i++) {
+      const float *e = M + 16 * (size_t)i;
+      float *q = cs[i - i0];
+      q[0] = e[0] * c.x + e[4] * c.y + e[8] * c.z + e[12];
+      q[1] = e[1] * c.x + e[5] * c.y + e[9] * c.z + e[13];
+      q[2] = e[2] * c.x + e[6] * c.y + e[10] * c.z + e[14];
+      q[3] = R * t3_mat4_max_scale_on_axis((const t3_mat4 *)e);
+      for (int k = 0; k < 3; k++) { if (q[k] - q[3] < lo[k]) lo[k] = q[k] - q[3]; if (q[k] + q[3] > hi[k]) hi[k] = q[k] + q[3]; }
+    }
+    float *o = im->_iblk + 4 * b, rad = 0;
+    for (int k = 0; k < 3; k++) o[k] = (lo[k] + hi[k]) * 0.5f;
+    for (int i = i0; i < i1; i++) {
+      const float *q = cs[i - i0];
+      float dx = q[0] - o[0], dy = q[1] - o[1], dz = q[2] - o[2], d = sqrtf(dx * dx + dy * dy + dz * dz) + q[3];
+      if (d > rad) rad = d;
+    }
+    o[3] = rad;
+  }
+  im->_iblk_ver = im->instance_matrix->version;
+  im->_iblk_count = n;
+  im->_iblk_geometry = g;
+  im->_iblk_bounds = t3__bounds_epoch;
+}
+/* T3_TEST_INSTANCE_RUNS=0: every instance drawn (a test's reference); =2: the blocks' spheres shrunk to a third, so
+ * instances in view are left out (the control a test must see fail) */
+static int instance_runs_m = -1;
+static int instance_runs_mode(void) {
+  if (instance_runs_m < 0) { const char *e = getenv("T3_TEST_INSTANCE_RUNS"); instance_runs_m = e ? atoi(e) : 1; }
+  return instance_runs_m;
+}
+void t3__instance_runs_test(int mode) { instance_runs_m = mode; }
+int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f, bool (*hidden)(void *user, const float c[3], float rad),
+                      void *user, int *runs, int cap) {
+  int mode = instance_runs_mode();
+  t3_object *o = &im->mesh.base;
+  int n = im->count < im->instance_matrix->count ? im->count : im->instance_matrix->count;
+  if (!mode || !f || !o->frustum_culled || im->_isph_fixed || n < 2 || cap < 1) return -1;
+  if (!g->has_bounding_sphere) t3_geometry_compute_bounding_sphere(g);
+  if (g->bounding_sphere.radius < 0) return -1;
+  /* the whole mesh in view: every instance */
+  const float *ws = t3__world_sphere(o, g);
+  bool inside = true;
+  for (int k = 0; k < 6 && inside; k++) {
+    const t3_plane *p = &f->planes[k];
+    inside = p->normal.x * ws[0] + p->normal.y * ws[1] + p->normal.z * ws[2] + p->constant >= ws[3];
+  }
+  /* (the occlusion depth tests blocks of many instances only: a mesh of few is tested whole, by the renderer's walk) */
+  if (iblock_size(n) == 1) hidden = NULL;
+  if (inside && !hidden) return -1;
+  instance_blocks(im, g, n);
+  int B = iblock_size(n), nb = (n + B - 1) / B, nr = 0, last = -2;
+  const t3_mat4 *W = &o->matrix_world;
+  /* the sphere grows by a tenth: a vertex program may move its vertices a little past the geometry's own bounds
+   * (wind in foliage), as it may past the mesh's sphere when the mesh is culled as a whole */
+  float sc = t3_mat4_max_scale_on_axis(W) * (mode == 2 ? 0.33f : 1.1f);
+  for (int b = 0; b < nb; b++) {
+    const float *q = im->_iblk + 4 * b;
+    t3_sphere s = { t3_vec3_apply_mat4(t3_v3(q[0], q[1], q[2]), W), q[3] * sc };
+    if (!inside && !t3_frustum_intersects_sphere(f, s)) continue;
+    if (hidden && mode != 2) {
+      float wc[3] = { s.center.x, s.center.y, s.center.z };
+      if (hidden(user, wc, s.radius)) continue;
+    }
+    int i0 = b * B, i1 = i0 + B < n ? i0 + B : n;
+    if (nr && (b - last <= 2 || nr == cap)) runs[nr * 2 - 1] = i1 - runs[nr * 2 - 2];   /* (one block out of view between two in it: drawn) */
+    else { runs[nr * 2] = i0; runs[nr * 2 + 1] = i1 - i0; nr++; }
+    last = b;
+  }
+  return nr;
+}
 const float *t3__world_sphere(t3_object *o, t3_geometry *g) {
   if (!g->has_bounding_sphere) t3_geometry_compute_bounding_sphere(g);
   t3_instanced_mesh *im = o->type == T3_INSTANCED_MESH ? (t3_instanced_mesh *)o : NULL;

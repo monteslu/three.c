@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.45 (2026-12-06)
+
+### Changed
+- **WebGPU: an InstancedMesh partly in view draws only its instances in view** (`t3__instance_runs`, `src/core.c`; the colour, prepass and shadow passes): its instances are tested in blocks of consecutive ones (one instance when the mesh holds fewer than 128, 8 up to 2,047, 32 past that) by a sphere around their spheres grown by a tenth, against the view's frustum (a depth render's cull box) and, for blocks of 8 or more, the occlusion depth (`t3_renderer_set_occlusion`); the blocks in view are drawn as runs, each a draw whose first instance is the run's start, so every instance keeps its place, order and `instance_index`. A block out of view between two in view is drawn with them; a mesh wholly in view, with `frustum_culled` off or with a bounding sphere set by hand is drawn whole. Instances out of view draw nothing, so the picture is the same to the bit; their vertex work goes, which RDNA3's Vulkan driver does not cull in the shader as its GL driver does. A city seen from above (Slop New York's route, an RX 7600M XT at fixed clocks): 10 to 23% fewer triangles a frame. `renderer.info.instances_culled` counts the instances left out. GLES draws every instance as before (GLES 3.0 has no first instance for a draw).
+- Tests: `test/test_instance_runs.c` (new, WebGPU): a grid of 1,600 boxes and a row of 40 spheres partly in view under a shadow-casting sun, four frames (the camera turned and the matrices changed half way): the picture with the runs is the one every instance draws (`T3_TEST_INSTANCE_RUNS=0`) byte for byte, with instances left out each frame; the control (`T3_TEST_CONTROL=1`, the tested spheres shrunk) must fail.
+
 ## v0.187.44 (2026-12-06)
 
 ### Added

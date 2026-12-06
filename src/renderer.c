@@ -2497,6 +2497,31 @@ static bool occl_box_hidden(const t3_occlusion *oc, const t3_object *o, const t3
   return occl_hidden(oc, x0, y0, x1, y1, zmin);
 }
 
+/* a world sphere wholly behind what the occlusion depth holds (rad already grown by the depth's grow) */
+static bool occl_sphere_hidden(const t3_occlusion *oc, float cx, float cy, float cz, float rad) {
+  const float *m = oc->view_proj.e;
+  float wc = m[3] * cx + m[7] * cy + m[11] * cz + m[15];
+  if (wc - rad <= 0.5f) return false;   /* reaching the eye or behind it */
+  float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+  for (int c = 0; c < 8; c++) {
+    float px = cx + (c & 1 ? rad : -rad), py = cy + (c & 2 ? rad : -rad), pz = cz + (c & 4 ? rad : -rad);
+    float w = m[3] * px + m[7] * py + m[11] * pz + m[15];
+    if (w <= 1e-4f) return false;
+    float sx = (m[0] * px + m[4] * py + m[8] * pz + m[12]) / w, sy = (m[1] * px + m[5] * py + m[9] * pz + m[13]) / w;
+    x0 = sx < x0 ? sx : x0, x1 = sx > x1 ? sx : x1, y0 = sy < y0 ? sy : y0, y1 = sy > y1 ? sy : y1;
+  }
+  return occl_hidden(oc, x0, y0, x1, y1, wc - rad);
+}
+/* (t3__instance_runs: a block of instances the occlusion depth hides, for the camera that depth was drawn from) */
+bool t3__occl_block_hidden(void *user, const float c[3], float rad);
+bool t3__occl_block_hidden(void *user, const float c[3], float rad) {
+  t3_renderer *r = user;
+  const t3_occlusion *oc = r->occl;
+  r->occl_tested++;
+  bool h = occl_sphere_hidden(oc, c[0], c[1], c[2], rad + oc->grow);
+  r->occl_culled += h;
+  return h;
+}
 /* the spheres in view that the occlusion depth says are hidden: vis cleared (t3_renderer_set_occlusion); a plain mesh
  * whose sphere is not, tested again by its box */
 static void occlude_flat(t3_renderer *r, scene_flat *f) {
@@ -3236,7 +3261,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->hook_casts = 0;
   r->stamp++;
   r->info.frame++;
-  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = 0;
+  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = r->info.instances_culled = 0;
   r->pp_inline = false;
 
   r->environment = scene->environment;

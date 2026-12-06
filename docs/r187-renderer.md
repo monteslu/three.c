@@ -671,6 +671,27 @@ What else it does:
   is linear, as r187's WebGPUTextureUtils), so a grazing floor is as sharp as
   on GLES. On GLES, a texture's wrap, filters and anisotropy changed after its
   upload apply at the next bind.
+- **Instances in view:** an InstancedMesh partly in view draws only the runs
+  of its instances in view (`t3__instance_runs`), the colour, prepass and
+  shadow passes alike, each run a draw whose first instance is the run's
+  start, so every instance keeps its place and its `instance_index`. The
+  instances are tested in blocks of consecutive ones (one instance when the
+  mesh holds fewer than 128, 8 up to 2,047, 32 past that) by a sphere around
+  their spheres (the geometry's sphere through each instance matrix) grown by
+  a tenth, against the view's frustum (a shadow or depth render's: its cull
+  box), and blocks of 8 or more also against the occlusion depth
+  (`t3_renderer_set_occlusion`) for the camera it was drawn from. A block out
+  of view between two in view is drawn with them, a mesh wholly in view is one
+  draw, and a mesh with `frustum_culled` off or a bounding sphere set by hand
+  is drawn whole. Instances out of view draw nothing, so the picture is the
+  same to the bit; what goes is their vertex work, which RDNA3's Vulkan driver
+  does not cull in the shader as its GL driver does (a city's trees and
+  buildings seen from above: about a fifth of the triangles of a 1080p frame).
+  `renderer.info.instances_culled` counts the instances left out.
+  `test/test_instance_runs.c` holds the picture to the one every instance
+  draws; `T3_TEST_INSTANCE_RUNS=0` draws every instance (the reference), `=2`
+  shrinks the spheres (the control, which must fail). GLES draws every
+  instance as before (GLES 3.0 has no first instance for a draw).
 - **Bottom-up targets:** a `flip_y` draw (an embedder's bottom-up target)
   negates the fragment program's screen y derivatives (`dpdy`), so a normal
   map on geometry without tangents is lit as on GLES.

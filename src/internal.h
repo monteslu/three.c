@@ -76,6 +76,17 @@ const float *t3__world_sphere(t3_object *o, t3_geometry *g);
 /* a BatchedMesh's draws for a frustum (NULL: no culling) and, for a transparent material, a view matrix to sort by
  * (NULL: buffer order): index ranges as (start, count) pairs, consecutive visible instances merged. Returns how many. */
 int t3__batched_runs(t3_batched_mesh *b, const t3_frustum *f, const t3_mat4 *sort_view, const int **ranges);
+/* an InstancedMesh's instances in view of f, as runs of consecutive ones ((start, count) pairs into runs, at most cap):
+ * -1 when every instance is drawn (the mesh wholly in view, not frustum culled, a bounding sphere set by hand, or too
+ * few instances), else the number of runs (0: none in view). Blocks of consecutive instances are tested by their
+ * spheres (grown by a tenth), and by hidden (when given) for the ones in view; a block out of view between two in view
+ * is drawn with them */
+int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f, bool (*hidden)(void *user, const float c[3], float rad),
+                      void *user, int *runs, int cap);
+/* (renderer.c: hidden for t3__instance_runs, the renderer as user: a block the occlusion depth hides) */
+bool t3__occl_block_hidden(void *user, const float c[3], float rad);
+/* (tests: the mode T3_TEST_INSTANCE_RUNS sets, 0 off, 1 on, 2 the control) */
+void t3__instance_runs_test(int mode);
 #define T3_CHECK_ALLOC(p) do { if (!(p)) t3__fatal("out of memory"); } while (0)
 /* extension names (core.c): a process-wide id per name (1..), 0 for
  * NULL, for a name that is not [a-z0-9_]{1,31} or when the ids run out; and

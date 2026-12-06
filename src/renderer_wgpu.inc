@@ -718,6 +718,30 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
     }
     return;
   }
+  /* an InstancedMesh partly in view: the runs of its instances in view, each a draw (the same instances, in the
+   * same order, with the instance index each had: firstInstance carries the run's start) */
+  if (o->type == T3_INSTANCED_MESH && !batched) {
+    int runs[2 * 32];
+    bool occl = !r->rendering_shadows && r->occl && r->occl->depth && r->occl->camera == r->camera;
+    int nr = t3__instance_runs((t3_instanced_mesh *)o, g, r->rendering_shadows ? &r->shadow_frustum : &r->frustum,
+                               occl ? t3__occl_block_hidden : NULL, r, runs, 32);
+    if (nr >= 0) {
+      if (g->index) t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
+      int drawn = 0;
+      for (int k = 0; k < nr; k++) {
+        drawn += runs[k * 2 + 1];
+        if (g->index)
+          wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)runs[k * 2 + 1], P->ifirst + (uint32_t)start, (int32_t)base_vertex,
+                                           first_instance + (uint32_t)runs[k * 2]);
+        else
+          wgpuRenderPassEncoderDraw(pass, (uint32_t)count, (uint32_t)runs[k * 2 + 1], (uint32_t)start + base_vertex, first_instance + (uint32_t)runs[k * 2]);
+        r->info.calls++;
+        if (P->topology == 0) r->info.triangles += (unsigned)(count / 3 * runs[k * 2 + 1]);
+      }
+      r->info.instances_culled += (unsigned)(instances - drawn);
+      return;
+    }
+  }
   if (g->index) {
     t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
     wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, P->ifirst + (uint32_t)start, (int32_t)base_vertex, first_instance);
