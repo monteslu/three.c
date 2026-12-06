@@ -43,6 +43,30 @@ static void gen_reversed_projection(const t3_camera *cam, float *p) {
   }
   p[10] = (float)(1 / (f - n)); p[14] = (float)(f / (f - n));
 }
+#ifdef T3_WGPU
+/* the projection matrix a WebGPU program gets for cam (the clip position's: triangle culling uses the same) */
+static void wgpu_projection(const t3_renderer *r, const t3_camera *cam, float *out) {
+  /* WebGPU clip z is [0, 1]: z' = 0.5 z + 0.5 w (three.js builds this
+   * matrix for WebGPUCoordinateSystem) */
+  float p[16];
+  memcpy(p, cam->projection_matrix.e, 64);
+  double n = cam->near, f = cam->far;
+  if (cam->base.type == T3_PERSPECTIVE_CAMERA) {
+    /* a projection the application edited (an oblique near plane:
+     * r187's ReflectorNode replaces the third row) is not the one
+     * near / far build: remap its z row as clip space does instead,
+     * z' = 0.5 z + 0.5 w, which keeps the edit */
+    if (p[2] == 0 && p[6] == 0 && p[10] == (float)(-(f + n) / (f - n)) && p[14] == (float)(-2 * f * n / (f - n))) {
+      p[10] = (float)(-f / (f - n)); p[14] = (float)(-f * n / (f - n));
+    } else {
+      for (int c = 0; c < 4; c++) p[c * 4 + 2] = 0.5f * p[c * 4 + 2] + 0.5f * p[c * 4 + 3];
+    }
+  }
+  else { p[10] = (float)(-1 / (f - n)); p[14] = (float)(-n / (f - n)); }
+  if (r->reversed_depth) { memcpy(p, cam->projection_matrix.e, 64); gen_reversed_projection(cam, p); }
+  memcpy(out, p, 64);
+}
+#endif
 /* the kinds with a lighting model: their states carry a light vector and may receive shadows */
 static bool gen_lit(t3_gen_kind kind) { return (kind >= T3_GEN_LAMBERT && kind <= T3_GEN_PHYSICAL) || kind == T3_GEN_TOON; }
 /* a state's name in the generator's syntax (kind+features+lDPSH+sDPS) */
@@ -616,27 +640,7 @@ static void gen_fill_frame(t3_renderer *r, t3_gen_gl *gl, const t3_camera *cam) 
         memcpy(b, cam->projection_matrix.e, 64);
         if (r->reversed_depth && !r->wgpu) gen_reversed_projection(cam, (float *)b);
 #ifdef T3_WGPU
-        if (r->wgpu) {
-          /* WebGPU clip z is [0, 1]: z' = 0.5 z + 0.5 w (three.js builds this
-           * matrix for WebGPUCoordinateSystem) */
-          float p[16];
-          memcpy(p, cam->projection_matrix.e, 64);
-          double n = cam->near, f = cam->far;
-          if (cam->base.type == T3_PERSPECTIVE_CAMERA) {
-            /* a projection the application edited (an oblique near plane:
-             * r187's ReflectorNode replaces the third row) is not the one
-             * near / far build: remap its z row as clip space does instead,
-             * z' = 0.5 z + 0.5 w, which keeps the edit */
-            if (p[2] == 0 && p[6] == 0 && p[10] == (float)(-(f + n) / (f - n)) && p[14] == (float)(-2 * f * n / (f - n))) {
-              p[10] = (float)(-f / (f - n)); p[14] = (float)(-f * n / (f - n));
-            } else {
-              for (int c = 0; c < 4; c++) p[c * 4 + 2] = 0.5f * p[c * 4 + 2] + 0.5f * p[c * 4 + 3];
-            }
-          }
-          else { p[10] = (float)(-1 / (f - n)); p[14] = (float)(-n / (f - n)); }
-          if (r->reversed_depth) { memcpy(p, cam->projection_matrix.e, 64); gen_reversed_projection(cam, p); }
-          memcpy(b, p, 64);
-        }
+        if (r->wgpu) wgpu_projection(r, cam, (float *)b);
 #endif
       }
       break;

@@ -211,6 +211,37 @@ void t3_wgpu_set_reversed_depth(t3_wgpu *w, bool on);
 void t3_wgpu_set_forward_shadows(t3_wgpu *w, bool on);
 WGPUTextureFormat t3_wgpu_depth_format(const t3_wgpu *w);
 
+/* Triangle culling before rasterisation (gen_wgpu_cull.inc): a draw of many triangles gets the list of those that can
+ * draw a sample, made by a compute pass before its render pass, and draws it indirectly. */
+typedef struct {
+  float mvp[16];          /* the clip position's matrix (projection x view x model, made in double), column-major */
+  WGPUBuffer vbuf;        /* the positions: vbuf's vec4s at vbase + index (t3_wgpu_cull_positions) */
+  uint32_t vbase, nverts;
+  WGPUBuffer ibuf;        /* the indices (NULL: not indexed), from element first (the draw's start included) */
+  uint32_t first;
+  bool u16;
+  uint32_t ntri;
+  uint8_t cull;           /* the pipeline's cull mode: 0 none, 1 back, 2 front */
+  float u;                /* a bound on the clip position's difference from the vertex program's, clip units */
+  int32_t base_vertex;    /* the draw's base vertex */
+  uint32_t tbase;         /* the tiles' spheres in vbuf (t3_wgpu_cull_tiles), UINT32_MAX: none */
+  int id_; uint32_t out0_;   /* (internal) */
+} t3_wgpu_cull_job;
+bool t3_wgpu_index_in_arena(t3_wgpu *w, const t3_attribute *a);
+WGPUBuffer t3_wgpu_cull_positions(t3_wgpu *w, t3_attribute *a, uint32_t *base);
+/* the model-space spheres of each 128 triangles of a draw (from start, ntri triangles), in the positions' arena: their
+ * first vec4, made on the CPU when *budget (triangles) allows and kept while the index and positions are the same;
+ * UINT32_MAX: none yet. buf: the arena's buffer */
+uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, int start, int ntri, int *budget, WGPUBuffer *buf);
+void t3_wgpu_cull_begin(t3_wgpu *w);
+int t3_wgpu_cull_add(t3_wgpu *w, const t3_wgpu_cull_job *j);   /* the job's id, or -1: draw it as before */
+bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int samples);
+bool t3_wgpu_cull_draw(t3_wgpu *w, int id);
+int32_t t3_wgpu_cull_base_vertex(t3_wgpu *w, int id);
+void t3_wgpu_cull_end(t3_wgpu *w);
+void t3_wgpu_cull_stats(const t3_wgpu *w, unsigned out[3]);
+bool t3_wgpu_cull_kept(t3_wgpu *w, uint64_t *kept, uint64_t *tested, uint32_t tiles[2]);   /* tiles: with none kept, all */   /* jobs culled, triangles tested, draws made indirect */
+
 /* Internal diagnostics and owned stream cleanup. */
 unsigned t3_wgpu_vertex_buffer_creates(const t3_wgpu *w);
 /* the frames begun (any renderer's) and the times a vertex buffer three.c made may have moved (an arena grown or

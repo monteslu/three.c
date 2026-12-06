@@ -389,6 +389,11 @@ struct t3_renderer {
   uint64_t *pp_keys;
   uint32_t pp_cap, pp_n;
   bool pp_loaded, pp_inline, pp_nowrite;   /* pp_nowrite: the draw being made writes no depth (GLES) */
+  /* triangle culling (WebGPU, renderer_wgpu.inc tc_prepare): the least triangles a culled draw has (0 off, -1 the
+   * default), and each opaque item's culling job in the render being drawn (-1: none) with its cull mode */
+  int tc_min;
+  int *tc_job; uint8_t *tc_cull; int tc_cap;
+  bool tc_live;
   /* the hooks that fill extension programs (t3_renderer_set_extension), by extension id */
   /* (and whether its meshes may be auto-instanced, t3_renderer_set_extension_batching); the list grows with the ids */
   struct ext_hook { t3_extension_fill fill; void *user; bool batch; t3_extension_fill render_fill; void *render_user; } *ext_hooks;
@@ -480,6 +485,7 @@ static void gl_release(uint32_t kind, void *thing) {
 t3_renderer *t3_renderer_new(int width, int height) {
   t3_renderer *r = calloc(1, sizeof *r);
   T3_CHECK_ALLOC(r);
+  r->tc_min = -1;
   /* what the texture units hold is tracked per process: a renderer before this one may have deleted textures whose
    * names the driver hands out again (its shadow maps, its DFG table), and a unit believed to hold such a name
    * was then never bound again: a second renderer in one process drew its lit materials white */
@@ -525,6 +531,7 @@ void t3_renderer_destroy(t3_renderer *r) {
   t3_wgpu_floats_free(&r->wg_cast_inst);
   t3_wgpu_floats_free(&r->wg_quad);
   free(r->ro);
+  free(r->tc_job); free(r->tc_cull);
   free(r->ro_slots);
   t3_wgpu_destroy(r->wgpu);
 #else
@@ -2432,7 +2439,89 @@ static void cull_flat_to(const t3_frustum *fr, scene_flat *f, uint8_t *vis) {
 }
 static void cull_flat(t3_renderer *r, scene_flat *f) { cull_flat_to(&r->frustum, f, f->vis); }
 
-void t3_renderer_set_occlusion(t3_renderer *r, const t3_occlusion *o) { r->occl = o; }
+/* the depth's max and min pyramids (level k: each texel the farthest / nearest of a 2^k square of the grid), made
+ * again on the first test after each t3_renderer_set_occlusion (the embedder sets it each frame, the grid refilled
+ * in place): a rectangle's farthest and nearest depth over a square of at most 2 x 2 coarse texels around it, a
+ * bound that decides most tests without reading their texels (occl_hidden) */
+static uint32_t occl_gen;
+static struct { const float *depth; int w, h, levels; uint32_t gen; float *mx[16], *mn[16]; int lw[16], lh[16]; } occl_pyr;
+static int occl_pyr_mode = -1;   /* T3_TEST_OCCL_PYRAMID: 0 the texel loops alone (the reference), 2 the sweep left out of the bound (a control) */
+static bool occl_pyr_off(void) { if (occl_pyr_mode < 0) { const char *e = getenv("T3_TEST_OCCL_PYRAMID"); occl_pyr_mode = e ? atoi(e) : 1; } return occl_pyr_mode == 0; }
+static bool occl_pyramid(const t3_occlusion *oc) {
+  if (occl_pyr_off() || oc->w <= 0 || oc->h <= 0) return false;
+  if (occl_pyr.depth == oc->depth && occl_pyr.gen == occl_gen && occl_pyr.w == oc->w && occl_pyr.h == oc->h) return occl_pyr.levels > 0;
+  for (int k = 0; k < 16; k++) { free(occl_pyr.mx[k]); free(occl_pyr.mn[k]); occl_pyr.mx[k] = occl_pyr.mn[k] = NULL; }
+  occl_pyr.depth = oc->depth; occl_pyr.gen = occl_gen; occl_pyr.w = oc->w; occl_pyr.h = oc->h; occl_pyr.levels = 0;
+  int w = oc->w, h = oc->h;
+  const float *pmx = oc->depth, *pmn = oc->depth;
+  for (int k = 1; k < 16 && (w > 1 || h > 1); k++) {
+    int nw = (w + 1) / 2, nh = (h + 1) / 2;
+    float *mx = malloc(sizeof(float) * (size_t)(nw * nh)), *mn = malloc(sizeof(float) * (size_t)(nw * nh));
+    T3_CHECK_ALLOC(mx); T3_CHECK_ALLOC(mn);
+    for (int y = 0; y < nh; y++)
+      for (int x = 0; x < nw; x++) {
+        float a = -1e38f, b = 1e38f;
+        for (int dy = 0; dy < 2; dy++)
+          for (int dx = 0; dx < 2; dx++) {
+            int sx = 2 * x + dx, sy = 2 * y + dy;
+            if (sx >= w || sy >= h) continue;
+            float u = pmx[sy * w + sx], v = pmn[sy * w + sx];
+            if (u > a) a = u;
+            if (v < b) b = v;
+          }
+        mx[y * nw + x] = a; mn[y * nw + x] = b;
+      }
+    occl_pyr.mx[k] = mx; occl_pyr.mn[k] = mn; occl_pyr.lw[k] = nw; occl_pyr.lh[k] = nh;
+    occl_pyr.levels = k;
+    pmx = mx; pmn = mn; w = nw; h = nh;
+  }
+  return occl_pyr.levels > 0;
+}
+/* a square of the pyramid: level k's texel (bx, by), the grid's texels [bx << k, (bx + 1) << k) on each axis */
+static inline float occl_pyr_at(int k, int bx, int by, bool far) {
+  return k ? (far ? occl_pyr.mx[k] : occl_pyr.mn[k])[by * occl_pyr.lw[k] + bx] : occl_pyr.depth[by * occl_pyr.w + bx];
+}
+/* the farthest (or nearest) depth over a superset of texels [x0, x1] x [y0, y1] (x0 <= x1, y0 <= y1, inside the grid):
+ * the pyramid's level where the rectangle spans at most 2 x 2 texels */
+static float occl_pyr_range(int x0, int y0, int x1, int y1, bool far) {
+  int k = 0;
+  while (k < occl_pyr.levels && ((x1 >> k) - (x0 >> k) > 1 || (y1 >> k) - (y0 >> k) > 1)) k++;
+  float v = far ? -1e38f : 1e38f;
+  for (int y = y0 >> k; y <= y1 >> k; y++)
+    for (int x = x0 >> k; x <= x1 >> k; x++) { float z = occl_pyr_at(k, x, y, far); v = far ? (z > v ? z : v) : (z < v ? z : v); }
+  return v;
+}
+/* a texel of [x0, x1] x [y0, y1] within the square as far as zmin allows (depth x grow no nearer than zmin) */
+static bool occl_pyr_seen(int k, int bx, int by, int x0, int y0, int x1, int y1, float zmin, float grow) {
+  int sx0 = bx << k, sy0 = by << k, sx1 = ((bx + 1) << k) - 1, sy1 = ((by + 1) << k) - 1;
+  if (sx0 > x1 || sy0 > y1 || sx1 < x0 || sy1 < y0) return false;
+  if (!(occl_pyr_at(k, bx, by, true) * grow >= zmin)) return false;
+  if (!k || (sx0 >= x0 && sy0 >= y0 && sx1 <= x1 && sy1 <= y1)) return true;
+  int lw = k - 1 ? occl_pyr.lw[k - 1] : occl_pyr.w, lh = k - 1 ? occl_pyr.lh[k - 1] : occl_pyr.h;
+  for (int dy = 0; dy < 2; dy++)
+    for (int dx = 0; dx < 2; dx++)
+      if (2 * bx + dx < lw && 2 * by + dy < lh && occl_pyr_seen(k - 1, 2 * bx + dx, 2 * by + dy, x0, y0, x1, y1, zmin, grow)) return true;
+  return false;
+}
+/* occl_pyr_seen over the rectangle, from the level where it spans at most 2 x 2 squares */
+static bool occl_pyr_seen_rect(int x0, int y0, int x1, int y1, float zmin, float grow) {
+  int k = 0;
+  while (k < occl_pyr.levels && ((x1 >> k) - (x0 >> k) > 1 || (y1 >> k) - (y0 >> k) > 1)) k++;
+  for (int y = y0 >> k; y <= y1 >> k; y++)
+    for (int x = x0 >> k; x <= x1 >> k; x++)
+      if (occl_pyr_seen(k, x, y, x0, y0, x1, y1, zmin, grow)) return true;
+  return false;
+}
+void t3_renderer_set_occlusion(t3_renderer *r, const t3_occlusion *o) { r->occl = o; occl_gen++; }
+static bool occl_hidden(const t3_occlusion *oc, float x0, float y0, float x1, float y1, float zmin);
+/* (test/test_occl_pyramid.c: one test with the pyramids (mode 1), without (0), or the control (2); the grid's contents
+ * changed since the last call: changed true) */
+bool t3__occl_hidden_test(const t3_occlusion *oc, float x0, float y0, float x1, float y1, float zmin, int mode, bool changed);
+bool t3__occl_hidden_test(const t3_occlusion *oc, float x0, float y0, float x1, float y1, float zmin, int mode, bool changed) {
+  occl_pyr_mode = mode;
+  if (changed) occl_gen++;
+  return occl_hidden(oc, x0, y0, x1, y1, zmin);
+}
 void t3_renderer_occlusion_stats(const t3_renderer *r, unsigned *tested, unsigned *occluded) {
   if (tested) *tested = r->occl_tested;
   if (occluded) *occluded = r->occl_culled;
@@ -2447,6 +2536,43 @@ static bool occl_hidden(const t3_occlusion *oc, float x0, float y0, float x1, fl
   int tx0 = (int)floorf((x0 * 0.5f + 0.5f) * W), tx1 = (int)floorf((x1 * 0.5f + 0.5f) * W);
   int ty0 = (int)floorf((0.5f - y1 * 0.5f) * H), ty1 = (int)floorf((0.5f - y0 * 0.5f) * H);
   int d = oc->dilate;
+  /* the same answer as the texel loops below, from the depth's pyramids: the nearest depth of the rectangle and
+   * whether any texel of the widened one is as far as zmin allows, each by walking the pyramid down from its top and
+   * leaving out every square that cannot change the answer (one nearer than the nearest found so far; one wholly nearer
+   * than zmin allows) */
+  int ax0 = tx0 < 0 ? 0 : tx0, ay0 = ty0 < 0 ? 0 : ty0, ax1 = tx1 >= W ? W - 1 : tx1, ay1 = ty1 >= H ? H - 1 : ty1;
+  if (ax0 <= ax1 && ay0 <= ay1 && occl_pyramid(oc)) {
+    float grow = 1 + oc->margin;
+    /* seen: the rectangle's middle texel, or any texel of the rectangle widened by the least dilation (both inside the
+     * rectangle the loops below read, however far the sweep widens it), as far as zmin allows */
+    if (oc->depth[((ay0 + ay1) / 2) * W + (ax0 + ax1) / 2] * grow >= zmin) return false;
+    int bx0 = tx0 - d, by0 = ty0 - d, bx1 = tx1 + d, by1 = ty1 + d;
+    bx0 = bx0 < 0 ? 0 : bx0, by0 = by0 < 0 ? 0 : by0, bx1 = bx1 >= W ? W - 1 : bx1, by1 = by1 >= H ? H - 1 : by1;
+    if (occl_pyr_seen_rect(bx0, by0, bx1, by1, zmin, grow)) return false;
+    /* hidden: no such texel in the rectangle widened by a sweep at least as wide as the loops' (from the pyramid's
+     * nearest depth over a superset of the rectangle, no farther than its own), which is no smaller than theirs */
+    int dc = d;
+    if (oc->sweep > 0 && occl_pyr_mode != 2) {
+      float zn = occl_pyr_range(ax0, ay0, ax1, ay1, false);
+      int ds = zn < 1e29f ? (int)ceilf(oc->sweep / (zn > 0.5f ? zn : 0.5f)) : 0;
+      if (ds > dc) dc = ds;
+    }
+    bx0 = tx0 - dc, by0 = ty0 - dc, bx1 = tx1 + dc, by1 = ty1 + dc;
+    bx0 = bx0 < 0 ? 0 : bx0, by0 = by0 < 0 ? 0 : by0, bx1 = bx1 >= W ? W - 1 : bx1, by1 = by1 >= H ? H - 1 : by1;
+    if ((bx1 - bx0 + 1) * (by1 - by0 + 1) * 4 <= W * H && !occl_pyr_seen_rect(bx0, by0, bx1, by1, zmin, grow)) return true;
+    /* else the rectangle's own nearest depth (its texels read, as below) and the rectangle it widens to */
+    if (oc->sweep > 0 && occl_pyr_mode != 2 && dc > d) {
+      float zn = 1e30f;
+      for (int y = ay0; y <= ay1; y++)
+        for (int x = ax0; x <= ax1; x++) { float z = oc->depth[y * W + x]; if (z < zn) zn = z; }
+      int ds = zn < 1e29f ? (int)ceilf(oc->sweep / (zn > 0.5f ? zn : 0.5f)) : 0;
+      if (ds > d) d = ds;
+    } else d = dc;
+    tx0 -= d, ty0 -= d, tx1 += d, ty1 += d;
+    tx0 = tx0 < 0 ? 0 : tx0, ty0 = ty0 < 0 ? 0 : ty0, tx1 = tx1 >= W ? W - 1 : tx1, ty1 = ty1 >= H ? H - 1 : ty1;
+    if ((tx1 - tx0 + 1) * (ty1 - ty0 + 1) * 4 > W * H) return false;
+    return !occl_pyr_seen_rect(tx0, ty0, tx1, ty1, zmin, grow);
+  }
   if (oc->sweep > 0) {
     /* the nearest depth the rectangle holds sets how far its occluders' edges may have moved */
     int ax0 = tx0 < 0 ? 0 : tx0, ay0 = ty0 < 0 ? 0 : ty0, ax1 = tx1 >= W ? W - 1 : tx1, ay1 = ty1 >= H ? H - 1 : ty1;
@@ -3117,6 +3243,12 @@ static bool pp_drawn(const t3_renderer *r, const render_item *it) {
   return false;
 }
 void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on) { if (r) r->pp_loaded = on; }
+/* (timing experiments and checks, t3__triangle_cull_mode: 1 the compute runs and every draw draws as before; 2 every
+ * triangle kept; 3 the cull dispatch alone; 4 and 5 parts of it; 6 the faces the pipeline keeps culled, the control) */
+int t3__tricull_mode;
+void t3__triangle_cull_mode(int mode);
+void t3__triangle_cull_mode(int mode) { t3__tricull_mode = mode; }
+void t3_renderer_set_triangle_culling(t3_renderer *r, int min_triangles) { if (r) r->tc_min = min_triangles < 0 ? -1 : min_triangles; }
 /* GLES: the opaque meshes on the prepass layers drawn depth-only first, in the colour render and from its own sorted list
  * (as WebGPU's wgpu_inline_prepass): the depth programs where they draw the same depth, no colour written; the colour
  * draws after them shade each of their pixels once. No second walk, sort or render of the scene */
@@ -3263,7 +3395,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->hook_casts = 0;
   r->stamp++;
   r->info.frame++;
-  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = r->info.instances_culled = 0;
+  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = r->info.instances_culled = r->info.triangle_cull_draws = r->info.triangle_cull_tested = 0;
   r->pp_inline = false;
 
   r->environment = scene->environment;

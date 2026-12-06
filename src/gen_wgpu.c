@@ -77,7 +77,10 @@ struct vbuf { struct vbstore *current, *pool; uint32_t version; bool uint; uint3
               struct irec *rec; /* an instance matrix attribute's: its mesh's instance record buffer (t3_wgpu_instance_record) */
               /* an index attribute's place in an index arena (t3_wgpu_index): its renderer, generation, first index,
                * indices, version, how often it was made again, and whether it moved to a buffer of its own */
-              t3_wgpu *iw; uint32_t igen, ibase, in, iver; int iremakes; bool imade, iown; };
+              t3_wgpu *iw; uint32_t igen, ibase, in, iver; int iremakes; bool imade, iown;
+              /* a position attribute's copy for triangle culling (t3_wgpu_cull_positions): xyz and a pad a vertex, in a
+               * 16-byte arena, the same fields as the index's */
+              t3_wgpu *cw; uint32_t cgen, cbase, cn, cver; bool cmade; };
 static void arena_leave(t3_wgpu *w, uint32_t gen, uint32_t n);
 static void irec_free(struct irec *R);
 struct sampler_entry { uint32_t key; WGPUSampler s; };
@@ -146,7 +149,9 @@ struct t3_wgpu {
   WGPUBuffer mip_noflip, mip_flip;
   struct { WGPUTextureFormat fmt; bool array; WGPURenderPipeline p; } mip_pipes[8];
   int n_mip_pipes;
+  struct t3_wgpu_cull *cull;   /* triangle culling (gen_wgpu_cull.inc), made on first use */
 };
+static void cull_free(t3_wgpu *w);
 
 WGPUDevice t3_wgpu_device(t3_wgpu *w) { return w->dev; }
 void t3_wgpu_set_reversed_depth(t3_wgpu *w, bool on) { w->reversed = on; }
@@ -295,6 +300,7 @@ static void vb_drop(struct vbuf *v) {
   if (!v) return;
   if (v->rec) irec_free(v->rec);
   if (v->igen) arena_leave(v->iw, v->igen, v->in);
+  if (v->cgen) arena_leave(v->cw, v->cgen, v->cn);
   for (struct vbstore *b = v->pool, *next; b; b = next) {
     next = b->pool_next;
     b->orphan = true;
@@ -337,6 +343,7 @@ void t3_wgpu_destroy(t3_wgpu *w) {
   if (w->mip_noflip) wgpuBufferRelease(w->mip_noflip);
   if (w->mip_flip) wgpuBufferRelease(w->mip_flip);
   for (int i = 0; i < w->n_arenas; i++) vb_drop(w->arenas[i].vb);
+  cull_free(w);
   free(w->stage);
   free(w);
 }
@@ -1386,7 +1393,8 @@ static uint32_t arena_take(t3_wgpu *w, struct rarena *A, uint32_t n) {
     if (getenv("T3_TEST_ARENA_UNCAPPED")) lim_units = 0x80000000u;   /* the test's control: arenas grow past the limit */
     if (n > lim_units || (A->vb && A->live + n > lim_units && A->top + n > lim_units)) return UINT32_MAX;
     buf_moves++;
-    WGPUBufferUsage use = (A->index ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) | WGPUBufferUsage_CopySrc;
+    /* (Storage: triangle culling reads the positions and indices, gen_wgpu_cull.inc) */
+    WGPUBufferUsage use = (A->index ? WGPUBufferUsage_Index : WGPUBufferUsage_Vertex) | WGPUBufferUsage_CopySrc | WGPUBufferUsage_Storage;
     bool restart = !A->vb || (A->top > 4 * (A->live + n) && A->cap >= (1u << 20)) || A->top + n > lim_units;
     uint32_t keep = restart ? 0 : A->top;
     uint64_t cap = 4096;
@@ -1431,6 +1439,38 @@ static bool arenas_off(void) {
 
 /* an index attribute in its size's index arena (see the arenas above): the arena and the attribute's first index in
  * it (a draw adds it to its firstIndex), or its own buffer and 0 once it keeps changing */
+/* a float32 xyz position attribute's positions for triangle culling: four floats a vertex (x, y, z, 0) in a 16-byte
+ * arena, so the compute reads 16 bytes a vertex in one load where the draw's interleaved vertex has every attribute;
+ * made again when the attribute's version moves. NULL: none (draw as before) */
+WGPUBuffer t3_wgpu_cull_positions(t3_wgpu *w, t3_attribute *a, uint32_t *base) {
+  if (a->type != T3_FLOAT32 || a->item_size != 3 || !a->array || a->count <= 0 || arenas_off()) return NULL;
+  struct vbuf *v = a->_wgpu;
+  if (!v) { v = calloc(1, sizeof *v); T3_CHECK_ALLOC(v); a->_wgpu = v; }
+  struct rarena *A = v->cw == w ? arena_by_gen(w, v->cgen) : NULL;
+  if (!(v->cmade && A && v->cver == a->version)) {
+    if (v->cgen) arena_leave(v->cw, v->cgen, v->cn);
+    v->cgen = 0; v->cmade = false;
+    uint32_t n = (uint32_t)a->count;
+    A = arena_of(w, 16, false);
+    if (!A) return NULL;
+    uint32_t at = arena_take(w, A, n);
+    if (at == UINT32_MAX) return NULL;
+    float *d = malloc((size_t)n * 16);
+    T3_CHECK_ALLOC(d);
+    const float *s = a->array;
+    for (uint32_t i = 0; i < n; i++) { d[i * 4] = s[i * 3]; d[i * 4 + 1] = s[i * 3 + 1]; d[i * 4 + 2] = s[i * 3 + 2]; d[i * 4 + 3] = 0; }
+    wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * 16, d, (size_t)n * 16);
+    free(d);
+    v->cw = w; v->cgen = A->gen; v->cbase = at; v->cn = n; v->cver = a->version; v->cmade = true;
+  }
+  *base = v->cbase;
+  return A->vb->current->b;
+}
+/* the index attribute lives in an index arena of w (whose buffers triangle culling can read) */
+bool t3_wgpu_index_in_arena(t3_wgpu *w, const t3_attribute *a) {
+  const struct vbuf *v = a->_wgpu;
+  return v && !v->iown && v->imade && v->iw == w && v->igen;
+}
 WGPUBuffer t3_wgpu_index(t3_wgpu *w, t3_attribute *a, uint32_t *index_format, uint32_t *first) {
   *first = 0;
   bool u16 = a->type == T3_UINT16;
@@ -2428,4 +2468,5 @@ bool t3_wgpu_read_rgba8(t3_wgpu *w, void *slot, int width, int height, uint8_t *
   return done > 0;
 #endif
 }
+#include "gen_wgpu_cull.inc"
 #endif

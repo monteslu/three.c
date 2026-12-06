@@ -169,6 +169,7 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
   return true;
 }
 
+
 /* one draw with program gl; state: the material whose render state (side,
  * depth, blending) applies (a shadow caster's is a copy with r187's shadow
  * side) */
@@ -639,6 +640,175 @@ static void caster_of(t3_material *state, const t3_material *src) {
   state->depth_test = state->depth_write = true;
   state->color_write = true;
 }
+/* ── triangle culling (t3_renderer_set_triangle_culling; gen_wgpu_cull.inc) ── */
+#ifndef T3_TRIANGLE_CULL_DEFAULT
+#define T3_TRIANGLE_CULL_DEFAULT 2048
+#endif
+static int tc_min(const t3_renderer *r) {
+  static int env = -2;
+  if (env == -2) { const char *e = getenv("T3_TRIANGLE_CULL"); env = e && *e ? atoi(e) : -1; }
+  if (env >= 0) return env;
+  return r->tc_min >= 0 ? r->tc_min : T3_TRIANGLE_CULL_DEFAULT;
+}
+/* T3_TEST_TRICULL_WRONG=1 (test_triangle_cull's control, must fail): the compute culls the faces the pipeline keeps */
+extern int t3__tricull_mode;   /* (renderer.c t3__triangle_cull_mode: 6 is the same control at run time) */
+static bool tc_wrong(void) { static int v = -1; if (v < 0) { const char *e = getenv("T3_TEST_TRICULL_WRONG"); v = e && atoi(e) == 1; } return v || t3__tricull_mode == 6; }
+static int text_count(const char *s, const char *what) {
+  int n = 0;
+  for (const char *p = s; (p = strstr(p, what)); p += strlen(what)) n++;
+  return n;
+}
+/* the vertex program places the vertex as r187's standard transform does: the clip position is
+ * cameraProjectionMatrix * ( ( cameraViewMatrix * modelWorldMatrix ) * vec4( position, 1 ) ), each step assigned once
+ * from the one before (no displacement, skinning, morphing or extension node between them) */
+static bool wgsl_plain_position(const char *v) {
+  if (text_count(v, "positionLocal = ") != 1 || !strstr(v, "\tpositionLocal = position;\n")) return false;
+  if (text_count(v, "modelViewMatrix = ") != 1 || !strstr(v, "\tmodelViewMatrix = ( render.cameraViewMatrix * object.nodeUniform")) return false;
+  if (text_count(v, "v_positionView = ") != 1 || !strstr(v, "v_positionView = ( modelViewMatrix * vec4<f32>( positionLocal, 1.0 ) ).xyz;\n")) return false;
+  static const char proj[] = " = ( render.cameraProjectionMatrix * vec4<f32>( ";
+  const char *c = strstr(v, proj);
+  if (!c || text_count(v, proj) != 1) return false;
+  const char *arg = c + sizeof proj - 1;
+  if (strncmp(arg, "varyings.v_positionView, 1.0 ) );\n", 34) && strncmp(arg, "v_positionView, 1.0 ) );\n", 25)) return false;
+  /* "\tlet VERTEX_nodeConstN = ( ... );" then "VERTEX_v_modelViewProjection = VERTEX_nodeConstN;" then the clip position */
+  const char *l = c;
+  while (l > v && l[-1] != '\n') l--;
+  char name[64];
+  if (sscanf(l, " let %63[A-Za-z0-9_]", name) != 1) return false;
+  char want[128];
+  snprintf(want, sizeof want, "\tVERTEX_v_modelViewProjection = %s;\n", name);
+  if (text_count(v, "VERTEX_v_modelViewProjection = ") != 1 || !strstr(v, want)) return false;
+  return text_count(v, "builtinClipSpace = ") == 1 && strstr(v, "\tvaryings.builtinClipSpace = VERTEX_v_modelViewProjection;\n");
+}
+static bool gl_plain_position(t3_gen_gl *gl) {
+  if (!gl->pos_plain) {
+    char err[160];
+    char *v = t3_gen_source(gl->src, false, err, sizeof err);
+    gl->pos_plain = v && wgsl_plain_position(v) ? 1 : -1;
+    free(v);
+  }
+  return gl->pos_plain > 0;
+}
+static void m4d_mul(double *o, const double *a, const double *b) {   /* column-major a x b */
+  for (int c = 0; c < 4; c++)
+    for (int rr = 0; rr < 4; rr++)
+      o[c * 4 + rr] = a[rr] * b[c * 4] + a[4 + rr] * b[c * 4 + 1] + a[8 + rr] * b[c * 4 + 2] + a[12 + rr] * b[c * 4 + 3];
+}
+/* the render's opaque plain meshes over the threshold culled for this camera and viewport, before its pass begins */
+static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int vw, int vh) {
+  r->tc_live = false;
+  int min = tc_min(r);
+  if (min <= 0 || !cam || r->mv_n || r->transparent_only || r->rendering_shadows || !r->opaque.n || vw <= 0 || vh <= 0) return;
+  if (r->tc_cap < r->opaque.n) {
+    r->tc_cap = r->opaque.n * 2;
+    r->tc_job = realloc(r->tc_job, sizeof *r->tc_job * (size_t)r->tc_cap);
+    r->tc_cull = realloc(r->tc_cull, (size_t)r->tc_cap);
+    T3_CHECK_ALLOC(r->tc_job); T3_CHECK_ALLOC(r->tc_cull);
+  }
+  t3_wgpu *w = r->wgpu;
+  bool any = false;
+  int budget = 400000;
+  unsigned tested0 = r->info.triangle_cull_tested;
+  double P[16], V[16], PV[16];
+  float pf[16];
+  wgpu_projection(r, cam, pf);
+  for (int k = 0; k < 16; k++) { P[k] = pf[k]; V[k] = cam->matrix_world_inverse.e[k]; }
+  m4d_mul(PV, P, V);
+  /* the projection's largest row (its 3 x 3 part's, on view positions) and the view's translation */
+  double pn = 0;
+  for (int rr = 0; rr < 4; rr++) { double s = fabs(P[rr]) + fabs(P[4 + rr]) + fabs(P[8 + rr]); if (s > pn) pn = s; }
+  double tv = fabs(V[12]) + fabs(V[13]) + fabs(V[14]);
+  /* again when a buffer moved while the jobs were made (an arena grown for a later job: an earlier one holds the old
+   * buffer); the second time every buffer is made and none moves */
+  for (int pass = 0; pass < 2; pass++) {
+  uint32_t moves = t3_wgpu_buf_moves();
+  t3_wgpu_cull_begin(w);
+  any = false;
+  r->info.triangle_cull_tested = tested0;
+  for (int i = 0; i < r->opaque.n; i++) {
+    r->tc_job[i] = -1;
+    const render_item *it = &r->opaque.items[i];
+    t3_object *o = it->object;
+    t3_geometry *g = it->geometry;
+    const t3_material *m = it->material;
+    if (it->batch_count || o->type != T3_MESH || g->morph_count || m->wireframe) continue;
+    t3_attribute *pos = g->attributes[T3_ATTR_POSITION];
+    if (!pos || pos->item_size != 3) continue;
+    int total = g->index ? g->index->count : pos->count;
+    int start = g->draw_start, end = g->draw_count < 0 ? total : g->draw_start + g->draw_count;
+    if (it->group) {
+      if (it->group->start > start) start = it->group->start;
+      if (it->group->start + it->group->count < end) end = it->group->start + it->group->count;
+    }
+    if (start < 0) start = 0;
+    if (end > total) end = total;
+    int ntri = (end - start) / 3;
+    if (ntri < min) continue;
+    uint8_t ioff[T3_WGPU_INTER_SLOTS], istride = 0;
+    const t3_attribute *inamed[T3_WGPU_INTER_SLOTS - T3_ATTR_COUNT];
+    uint32_t ibase = 0;
+    WGPUBuffer vb = t3_wgpu_geometry_interleaved(w, g, ioff, &istride, &ibase, inamed);
+    if (!vb || ioff[T3_ATTR_POSITION] == 255) continue;
+    t3_wgpu_cull_job J;
+    memset(&J, 0, sizeof J);
+    if (g->index) {
+      uint32_t fmt = 0, first = 0;
+      J.ibuf = t3_wgpu_index(w, g->index, &fmt, &first);
+      if (!J.ibuf || !t3_wgpu_index_in_arena(w, g->index)) continue;
+      J.u16 = fmt == WGPUIndexFormat_Uint16;
+      J.first = first + (uint32_t)start;
+    } else J.first = (uint32_t)start;
+    uint32_t cbase = 0;
+    J.vbuf = t3_wgpu_cull_positions(w, pos, &cbase);
+    if (!J.vbuf) continue;
+    J.vbase = cbase; J.nverts = (uint32_t)pos->count;
+    /* the tiles' spheres (made on the CPU, at most TC_TILE_BUDGET triangles' worth a render) */
+    WGPUBuffer tb = NULL;
+    J.tbase = t3_wgpu_cull_tiles(w, g->index, pos, start, ntri, &budget, &tb);
+    if (J.tbase != UINT32_MAX && tb != J.vbuf) J.tbase = UINT32_MAX;
+    double M[16], MVP[16];
+    for (int k = 0; k < 16; k++) M[k] = o->matrix_world.e[k];
+    m4d_mul(MVP, PV, M);
+    for (int k = 0; k < 16; k++) J.mvp[k] = (float)MVP[k];
+    J.ntri = (uint32_t)ntri;
+    uint8_t cm = m->side == T3_DOUBLE_SIDE ? 0 : m->side == T3_BACK_SIDE ? 2 : 1;
+    J.cull = tc_wrong() ? (cm ? (uint8_t)(3 - cm) : 1) : cm;   /* (the test's control: the faces the pipeline keeps) */
+    J.base_vertex = (int32_t)ibase;
+    /* the bound on the clip position's difference (clip units): the vertex program rounds the model-view matrix's
+     * translation (the model's and the view's, which cancel), the view position and the projection in float, this
+     * compute a model-view-projection rounded once; 1.5e-6 is some 25 float roundings of the largest term */
+    if (!g->has_bounding_sphere) t3_geometry_compute_bounding_sphere(g);
+    double sc = 0;
+    for (int c = 0; c < 3; c++) { double s = fabs(M[c * 4]) + fabs(M[c * 4 + 1]) + fabs(M[c * 4 + 2]); if (s > sc) sc = s; }
+    double ext = fabs(g->bounding_sphere.center.x) + fabs(g->bounding_sphere.center.y) + fabs(g->bounding_sphere.center.z) + 2 * g->bounding_sphere.radius;
+    double K = fabs(M[12]) + fabs(M[13]) + fabs(M[14]) + tv + sc * ext;
+    J.u = (float)(1.5e-6 * (pn + 1) * K);
+    int id = t3_wgpu_cull_add(w, &J);
+    if (id < 0) continue;
+    r->tc_job[i] = id;
+    r->tc_cull[i] = cm;
+    r->info.triangle_cull_tested += (unsigned)ntri;
+    any = true;
+  }
+  if (t3_wgpu_buf_moves() == moves) break;
+  }
+  if (any) r->tc_live = t3_wgpu_cull_run(w, (float)vx, (float)vy, (float)vw, (float)vh, r->wg_samples);
+}
+/* draw item it from its culled list when it has one and this draw is the one culled for (its cull mode, base vertex,
+ * a program that places vertices as the compute did) */
+static bool tc_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl, const t3_material *state, const struct wgpu_plan *P,
+                    int instances, uint32_t first_instance, int count) {
+  if (!r->tc_live || r->rendering_shadows || P->topology != 0 || instances != 1 || first_instance) return false;
+  ptrdiff_t i = it - r->opaque.items;
+  if (i < 0 || i >= r->opaque.n || r->tc_job[i] < 0) return false;
+  uint8_t cull = state->side == T3_DOUBLE_SIDE ? 0 : state->side == T3_BACK_SIDE ? 2 : 1;
+  if (cull != r->tc_cull[i] || (int32_t)P->base_vertex != t3_wgpu_cull_base_vertex(r->wgpu, r->tc_job[i]) || !gl_plain_position(gl)) return false;
+  if (!t3_wgpu_cull_draw(r->wgpu, r->tc_job[i])) return false;
+  r->info.calls++;
+  r->info.triangles += (unsigned)(count / 3);
+  r->info.triangle_cull_draws++;
+  return true;
+}
 /* one draw with program gl; state: the material whose render state (side, depth, blending) applies, or NULL for a
  * shadow caster's (caster_of the item's material, copied only when the draw plans) */
 static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camera *cam, t3_gen_gl *gl, const t3_material *state,
@@ -745,6 +915,7 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
       return;
     }
   }
+  if (tc_draw(r, it, gl, state, P, instances, first_instance, count)) return;
   if (g->index) {
     t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
     wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, P->ifirst + (uint32_t)start, (int32_t)base_vertex, first_instance);
@@ -1025,6 +1196,12 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
     P.vx = r->view_x; P.vy = r->view_y; P.vw = r->view_w; P.vh = r->view_h;
     P.scissor = r->scissor_test; P.sx = r->sc_x; P.sy = r->sc_y; P.sw = r->sc_w; P.sh = r->sc_h;
   }
+  {
+    /* triangle culling for this pass's camera and viewport (a compute pass, recorded before the render pass) */
+    int tw = rt ? rt->width : D.ext ? r->width : r->width, th = rt ? rt->height : r->height;
+    if (P.vw > 0) tc_prepare(r, cam, P.vx, P.vy, P.vw, P.vh);
+    else tc_prepare(r, cam, 0, 0, tw, th);
+  }
   t3_wgpu_begin_pass(w, &P);
   backpass_side(r, T3_FRONT_SIDE);   /* (after the shadow maps, which see DoubleSide as r187's do) */
   /* what transmission copies: the colour drawn into (the resolve target when multisampled) */
@@ -1062,6 +1239,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   }
   backpass_side(r, T3_DOUBLE_SIDE);
   t3_wgpu_end_pass(w);
+  if (r->tc_live) { r->tc_live = false; t3_wgpu_cull_end(w); }
   if (!D.direct && !r->depth_prepass) wgpu_output_pass(r, D.color, D.out);
   if (!rt && !r->depth_prepass) count_output_pass(r);
   t3_wgpu_end_frame(w);
@@ -1136,6 +1314,9 @@ unsigned t3__wgpu_msaa_discards(t3_renderer *r) { return r->wgpu ? t3_wgpu_msaa_
 void t3__wgpu_counters(t3_renderer *r, unsigned out[3]);
 void t3__wgpu_counters(t3_renderer *r, unsigned out[3]) { if (r->wgpu) t3_wgpu_counters(r->wgpu, out); else out[0] = out[1] = out[2] = 0; }
 void t3_renderer_wgpu_submit(t3_renderer *r) { if (r->wgpu) t3_wgpu_submitted(r->wgpu); }
+/* (tests: the triangles the last culling pass kept of those it tested, read back; false: none ran) */
+bool t3__triangle_cull_kept(t3_renderer *r, uint64_t *kept, uint64_t *tested, uint32_t tiles[2]);
+bool t3__triangle_cull_kept(t3_renderer *r, uint64_t *kept, uint64_t *tested, uint32_t tiles[2]) { return r->wgpu && t3_wgpu_cull_kept(r->wgpu, kept, tested, tiles); }
 void t3_renderer_wgpu_set_encoder(t3_renderer *r, void *encoder) { if (r->wgpu) t3_wgpu_set_encoder(r->wgpu, (WGPUCommandEncoder)encoder); }
 void t3_renderer_wgpu_set_output(t3_renderer *r, void *view, int format) {
   r->wg_ext_out = view;

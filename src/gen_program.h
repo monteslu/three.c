@@ -142,6 +142,7 @@ typedef struct t3_gen_gl {
   char unsupported[128];         /* the first property path with no op (or binding nothing fills), or "" */
   bool complete;
   bool encode;
+  int8_t pos_plain;   /* WebGPU: the vertex program places the vertex as r187's standard transform (1), not (-1), unknown (0) */
   /* the one group every per-draw op writes (and no frame op does), streamed
    * per draw from the renderer's frame buffer; -1 = per-draw upload instead */
   int draw_group;

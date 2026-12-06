@@ -36,6 +36,11 @@ run test_scene_sort ./build/test/test_scene_sort
 run test_attr_locations ./build/test/test_attr_locations
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_no_gl.c build/native/libthree.a -lz -lm -o build/test/test_no_gl
 run test_no_gl ./build/test/test_no_gl
+# occlusion tests decided by the depth's pyramids answer as the texel loops do; the control leaves the sweep out of the
+# bound and must disagree
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_occl_pyramid.c build/native/libthree.a -lGLESv2 -lz -lm -o build/test/test_occl_pyramid
+run test_occl_pyramid ./build/test/test_occl_pyramid
+run test_occl_pyramid_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_occl_pyramid >/dev/null"
 # t3_graph_version moves on adds, removes, reparents and the layers setter, not on moves; the control must fail
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_graph_version.c build/native/libthree.a -lz -lm -o build/test/test_graph_version
 run test_graph_version ./build/test/test_graph_version
@@ -405,6 +410,19 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_CONTROL=1 ./build/test/test_instance_runs_wgpu > /dev/null 2>&1; st=$?; set -e
   if [ $st = 77 ]; then echo "skip  test_instance_runs_wgpu_control (no WebGPU adapter)"
   elif [ $st != 0 ]; then echo "ok    test_instance_runs_wgpu_control"; else echo "FAIL  test_instance_runs_wgpu_control (the control passed)"; fail=1; fi
+  # triangles culled before rasterisation (a compute pass, drawn indirectly): the picture every triangle draws, byte for
+  # byte, with triangles left out; the control culls the faces the pipeline keeps and must fail
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_triangle_cull.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_triangle_cull_wgpu
+  set +e; ./build/test/test_triangle_cull_wgpu > build/test/test_triangle_cull_wgpu.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_triangle_cull_wgpu"; elif [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu (no WebGPU adapter)"
+  else echo "FAIL  test_triangle_cull_wgpu"; grep -v '^Warning' build/test/test_triangle_cull_wgpu.log; fail=1; fi
+  set +e; T3_TEST_WGPU_COMPAT=1 ./build/test/test_triangle_cull_wgpu > build/test/test_triangle_cull_wgpu_compat.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_triangle_cull_wgpu_compat"; elif [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_compat (no WebGPU adapter)"
+  else echo "FAIL  test_triangle_cull_wgpu_compat"; grep -v '^Warning' build/test/test_triangle_cull_wgpu_compat.log; fail=1; fi
+  set +e; T3_TEST_TRICULL_WRONG=1 ./build/test/test_triangle_cull_wgpu > /dev/null 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_control (no WebGPU adapter)"
+  elif [ $st != 0 ]; then echo "ok    test_triangle_cull_wgpu_control"; else echo "FAIL  test_triangle_cull_wgpu_control (the control passed)"; fail=1; fi
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_ranges.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_ranges_wgpu
   set +e; ./build/test/test_texture_ranges_wgpu > build/test/test_texture_ranges_wgpu.log 2>&1; st=$?; set -e

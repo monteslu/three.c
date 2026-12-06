@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.46"
+#define T3_VERSION "0.187.47"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1266,6 +1266,10 @@ typedef struct t3_render_info {
   unsigned prepass_loaded;
   /* WebGPU: instances of InstancedMeshes partly in view that the last render left out, out of view (t3__instance_runs) */
   unsigned instances_culled;
+  /* WebGPU: draws of the last render made from the triangles a compute pass kept (t3_renderer_set_triangle_culling) */
+  unsigned triangle_cull_draws;
+  /* WebGPU: the triangles the last render's culling pass tested */
+  unsigned triangle_cull_tested;
 } t3_render_info;
 
 typedef struct t3_renderer t3_renderer;
@@ -1438,6 +1442,17 @@ uint32_t t3_renderer_get_prepass_layers(const t3_renderer *r);
  * kept until the next prepass. T3_TEST_PREPASS_DEPTH_WRITE=1: the colour draws write depth as before (the control). */
 void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on);
 #define T3_PREPASS_LOADED 1
+/* WebGPU: a plain mesh drawn with min_triangles or more (its draw range or group) has its triangles that cannot draw
+ * a sample left out before rasterisation: a compute pass before the render's pass tests each triangle against the
+ * view (outside a clip plane, facing away under the material's side, covering no sample of the pass's pattern) with
+ * a margin for rounding, and writes the others' indices in their order; the draw reads that list indirectly. The
+ * same picture to the bit (a triangle near any test's edge is drawn). A Vulkan driver that culls no triangles in its
+ * vertex stage (RADV on RDNA3) otherwise sets up every triangle. Opaque draws of a single camera's render whose
+ * vertex program places the vertex as r187's standard transform does (no displacement, skinning or morphing);
+ * an ArrayCamera's views draw as before. 0: off. The default: T3_TRIANGLE_CULL_DEFAULT (the environment's
+ * T3_TRIANGLE_CULL, when set, wins: 0 turns it off for a test's reference); -1 sets the default back. GLES: no effect. */
+void t3_renderer_set_triangle_culling(t3_renderer *r, int min_triangles);
+#define T3_TRIANGLE_CULL 1
 /* renderer.compile( scene, camera ): builds the programs the scene's
  * materials need, without drawing */
 void t3_renderer_compile(t3_renderer *r, t3_scene *scene, t3_camera *camera);

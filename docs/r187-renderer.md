@@ -696,6 +696,30 @@ What else it does:
   draws; `T3_TEST_INSTANCE_RUNS=0` draws every instance (the reference), `=2`
   shrinks the spheres (the control, which must fail). GLES draws every
   instance as before (GLES 3.0 has no first instance for a draw).
+- **Triangles culled before rasterisation:** on WebGPU a plain mesh drawn
+  with many triangles (`t3_renderer_set_triangle_culling`, by default 2,048 or
+  more in its draw range or group) gets, before the render's pass, a compute
+  pass that leaves out its triangles that cannot draw a sample: outside a clip
+  plane, facing away under the material's side, or covering no sample of the
+  pass's pattern (the pixel centre, or the standard four). Each test keeps a
+  margin for rounding (the vertex program's float matrices against a
+  model-view-projection made in double, the rasteriser's sub-pixel snapping),
+  and a triangle within it is drawn. The kept triangles keep their order and
+  their indices (count, scan, write), and the draw reads them with
+  `drawIndexedIndirect`, so the picture is the same to the bit. The pass reads
+  the positions from a copy of four floats a vertex and skips a tile of 128
+  triangles whose sphere is wholly outside a clip plane. It serves the colour
+  pass and the depth prepass inside the render, for opaque draws of a single
+  camera whose vertex program places vertices as r187's standard transform
+  does (no displacement, skinning or morphing). A Vulkan driver that does not
+  cull triangles in its vertex stage (RADV on RDNA3) otherwise sets up every
+  one. `renderer.info.triangle_cull_draws` and `triangle_cull_tested` count
+  them. `test/test_triangle_cull.c` holds the picture to the one every
+  triangle draws (one and four samples, with and without the prepass, a
+  BackSide and a double-sided mesh, a mirrored one, 16-bit, 32-bit and no
+  indices, groups and a draw range, a camera 6 km from the origin);
+  `T3_TRIANGLE_CULL=0` turns it off, `T3_TEST_TRICULL_WRONG=1` culls the
+  faces the pipeline keeps (the control, which must fail). GLES is unchanged.
 - **Bottom-up targets:** a `flip_y` draw (an embedder's bottom-up target)
   negates the fragment program's screen y derivatives (`dpdy`), so a normal
   map on geometry without tangents is lit as on GLES.
