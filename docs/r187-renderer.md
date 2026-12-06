@@ -510,7 +510,20 @@ For an embedder that composes three.c's drawing with its own:
   in shading for little of its cost. `test/test_prepass_depth.c`. GLES does
   the same since 0.187.38 (`T3_PREPASS_LAYERS_GL`), with the colour programs
   and colour writes off, except for an ArrayCamera's views;
-  `test/test_prepass_layers_gl.c`.
+  `test/test_prepass_layers_gl.c`. A GLES prepass of its own
+  (`t3_renderer_render_prepass`) draws with the depth programs too since
+  0.187.42.
+- Since 0.187.42 the colour draws over a prepass write no depth for the meshes
+  the prepass drew (the same object, material and group): the depth there is
+  the prepass's to the bit, and a draw that writes no depth may be depth tested
+  before its fragment program runs even when that program discards (an
+  alpha-tested leaf card), so what lies behind the nearest surface is not
+  shaded. Inside the colour render this is automatic; after a prepass of its
+  own, the embedder brackets the colour render that loads its depth with
+  `t3_renderer_set_prepass_loaded(r, true)` and `(r, false)`
+  (`T3_PREPASS_LOADED`). `t3_render_info.prepass_loaded` counts those draws.
+  `T3_TEST_PREPASS_DEPTH_WRITE=1` writes depth from every colour draw, as
+  before.
 - Texture update ranges (`t3_texture_add_update_range`, r187's
   `Texture.addUpdateRange`, in components): the next upload after a version
   bump sends only the texels they cover, on GLES and WebGPU, when the GPU

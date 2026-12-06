@@ -1344,6 +1344,16 @@ static t3_gen_gl *gen_prepass_program(t3_renderer *r, const t3_object *o, const 
   memo->key = mkey; memo->gl = gl;
   return gl;
 }
+/* GLES: the program an item draws with in this render: in a depth prepass of its own (t3_renderer_render_prepass) the
+ * depth program where it draws the colour program's depth (gen_prepass_program, as WebGPU's prepass_pick), else the
+ * colour program. The colour program with its colour masked off ran its whole vertex stage (every varying the
+ * fragment stage reads) and, unless the driver drops what writes no colour, its fragment work for nothing.
+ * (The prepass inside the colour render, t3_renderer_set_prepass_layers, draws the colour program's prepared item.) */
+static t3_gen_gl *gl_pass_pick(t3_renderer *r, const render_item *it) {
+  t3_gen_gl *gl = r->depth_prepass ? gen_prepass_program(r, it->object, it->geometry, it->material, it->batch_count > 0) : NULL;
+  if (gl) { r->info.prepass_depth++; return gl; }
+  return gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+}
 /* T3_GEN_DUMP (debug: every draw block on stderr), read once rather than per item and per draw */
 static bool gen_dump(void) {
   static int on = -1;
@@ -1911,7 +1921,7 @@ static void gen_prepare_list(t3_renderer *r, render_list *l, const t3_camera *ca
     it->gen_gl = NULL;
     it->gen_off = -1;
     it->buf_at = 0;
-    t3_gen_gl *gl = gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+    t3_gen_gl *gl = gl_pass_pick(r, it);
     if (!gl) continue;
     it->gen_gl = gl;
     it->buf_at = gen_stage_bufs(r, &r->gen_stage, &r->gen_stage_n, &r->gen_stage_cap, gl, it->object, it->geometry, &prev_at, &prev_bn);
@@ -1962,8 +1972,11 @@ static void gen_prepare(t3_renderer *r, const t3_camera *cam) {
 }
 
 static void gen_draw(t3_renderer *r, const render_item *it, const t3_camera *cam) {
-  t3_gen_gl *gl = it->gen_gl ? it->gen_gl : gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
-  if (gl) gen_draw_gl(r, it, cam, gl, it->material);
+  t3_gen_gl *gl = it->gen_gl ? it->gen_gl : gl_pass_pick(r, it);
+  if (!gl) return;
+  r->pp_nowrite = pp_drawn(r, it);   /* (a mesh the prepass drew: its depth is there already) */
+  gen_draw_gl(r, it, cam, gl, it->material);
+  r->pp_nowrite = false;
 }
 /* state: the material whose render state (side, depth, blending) applies:
  * the item's own, or for a shadow caster a copy with r187's shadow side */
@@ -2112,6 +2125,7 @@ static void gen_draw_gl(t3_renderer *r, const render_item *it, const t3_camera *
     }
   } else if (it->batch_count) use_batch_geometry(r, o, g, it->batch_offset);
   else use_geometry(r, o, g);
+  if (r->depth_prepass && !r->rendering_shadows) pp_add(r, it);
   issue_draw(r, it, o, g);
 }
 

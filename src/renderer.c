@@ -383,6 +383,11 @@ struct t3_renderer {
   struct cast_memo prepass_memo[256];
   unsigned prepass_memo_serial;
   uint32_t prepass_layers;
+  /* the draws the last depth prepass made (object, material, group hashed; open addressing, 0 empty), and whether the
+   * colour draws now load its depth (t3_renderer_set_prepass_loaded, or the prepass inside the colour render) */
+  uint64_t *pp_keys;
+  uint32_t pp_cap, pp_n;
+  bool pp_loaded, pp_inline, pp_nowrite;   /* pp_nowrite: the draw being made writes no depth (GLES) */
   /* the hooks that fill extension programs (t3_renderer_set_extension), by extension id */
   /* (and whether its meshes may be auto-instanced, t3_renderer_set_extension_batching); the list grows with the ids */
   struct ext_hook { t3_extension_fill fill; void *user; bool batch; t3_extension_fill render_fill; void *render_user; } *ext_hooks;
@@ -504,6 +509,7 @@ t3_renderer *t3_renderer_new(int width, int height) {
 static void gl_ring_free(struct gl_ring *g);   /* (renderer_gen.inc) */
 void t3_renderer_destroy(t3_renderer *r) {
   if (!r) return;
+  free(r->pp_keys);
   tu_forget_all();
   if (r->info.gpu_timer_supported == 1) glDeleteQueries(4, r->gq);
   t3_release(r->bg_sphere);
@@ -2014,7 +2020,7 @@ static void set_material_state(t3_renderer *r, const t3_material *m) {
     }
     r->cur_depth_test = dt;
   }
-  int dw = m->depth_write;
+  int dw = m->depth_write && !r->pp_nowrite;
   if (dw != r->cur_depth_write) {
     glDepthMask(dw ? GL_TRUE : GL_FALSE);
     r->cur_depth_write = dw;
@@ -2884,6 +2890,10 @@ static void issue_draw(t3_renderer *r, const render_item *it, t3_object *o, t3_g
 }
 
 static const t3_camera *mv_enter(t3_renderer *r, int k);
+/* the prepass's draws (below, t3_renderer_set_prepass_loaded) */
+static void pp_add(t3_renderer *r, const render_item *it);
+static bool pp_drawn(const t3_renderer *r, const render_item *it);
+static void pp_reset(t3_renderer *r);
 #include "renderer_gen.inc"
 static void count_output_pass(t3_renderer *r);
 #include "renderer_wgpu.inc"
@@ -3025,6 +3035,60 @@ void t3_renderer_init_texture(t3_renderer *r, t3_texture *t) {
 }
 
 void t3_renderer_set_prepass_layers(t3_renderer *r, uint32_t layers) { if (r) r->prepass_layers = layers; }
+/* ── the prepass's draws, for the colour draws over its depth (t3_renderer_set_prepass_loaded) ── */
+static uint64_t pp_key(const render_item *it) {
+  uint64_t h = (uint64_t)(uintptr_t)it->object * 0x9E3779B97F4A7C15ull;
+  h ^= (uint64_t)(uintptr_t)it->material * 0xC2B2AE3D27D4EB4Full;
+  h ^= (uint64_t)(uintptr_t)it->group * 0x165667B19E3779F9ull;
+  h ^= h >> 29;
+  return h | 1;   /* (never 0, the empty slot) */
+}
+static void pp_reset(t3_renderer *r) {
+  if (r->pp_n && r->pp_keys) memset(r->pp_keys, 0, sizeof *r->pp_keys * r->pp_cap);
+  r->pp_n = 0;
+}
+static void pp_add(t3_renderer *r, const render_item *it) {
+  if (it->batch_count > 0) return;   /* (an auto-instanced batch: its members may differ between renders) */
+  if ((r->pp_n + 1) * 2 > r->pp_cap) {
+    uint32_t oc = r->pp_cap, nc = oc ? oc * 2 : 1024;
+    uint64_t *old = r->pp_keys, *k = calloc(nc, sizeof *k);
+    T3_CHECK_ALLOC(k);
+    r->pp_keys = k, r->pp_cap = nc, r->pp_n = 0;
+    for (uint32_t i = 0; i < oc; i++)
+      if (old[i]) { uint32_t j = (uint32_t)(old[i] >> 32) & (nc - 1); while (k[j]) j = (j + 1) & (nc - 1); k[j] = old[i]; r->pp_n++; }
+    free(old);
+  }
+  uint64_t key = pp_key(it);
+  uint32_t j = (uint32_t)(key >> 32) & (r->pp_cap - 1);
+  while (r->pp_keys[j]) { if (r->pp_keys[j] == key) return; j = (j + 1) & (r->pp_cap - 1); }
+  r->pp_keys[j] = key;
+  r->pp_n++;
+}
+/* T3_TEST_PREPASS_DEPTH_WRITE=1: the colour draws over a prepass write depth, as before (the control) */
+static bool pp_write_test(void) {
+  static int on = -1;
+  if (on < 0) { const char *e = getenv("T3_TEST_PREPASS_DEPTH_WRITE"); on = e && atoi(e); }
+  return on;
+}
+/* T3_TEST_PREPASS_LOADED_ALL=1: every opaque colour draw over a prepass writes no depth, drawn by the prepass or not (a
+ * test's control: a mesh the prepass left out then loses its depth, and the picture changes) */
+static bool pp_all_test(void) {
+  static int on = -1;
+  if (on < 0) { const char *e = getenv("T3_TEST_PREPASS_LOADED_ALL"); on = e && atoi(e); }
+  return on;
+}
+/* a colour draw over the prepass's depth of a mesh the prepass drew: no depth written */
+static bool pp_drawn(const t3_renderer *r, const render_item *it) {
+  if (!(r->pp_loaded || r->pp_inline) || r->depth_prepass || r->rendering_shadows || !r->pp_n || it->batch_count > 0 ||
+      !it->material->depth_write || it->material->transparent || pp_write_test())
+    return false;
+  if (pp_all_test()) { ((t3_renderer *)r)->info.prepass_loaded++; return true; }
+  uint64_t key = pp_key(it);
+  uint32_t j = (uint32_t)(key >> 32) & (r->pp_cap - 1);
+  while (r->pp_keys[j]) { if (r->pp_keys[j] == key) { ((t3_renderer *)r)->info.prepass_loaded++; return true; } j = (j + 1) & (r->pp_cap - 1); }
+  return false;
+}
+void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on) { if (r) r->pp_loaded = on; }
 /* GLES: the opaque meshes on the prepass layers drawn depth-only first, in the colour render and from its own sorted list
  * (as WebGPU's wgpu_inline_prepass): the depth programs where they draw the same depth, no colour written; the colour
  * draws after them shade each of their pixels once. No second walk, sort or render of the scene */
@@ -3036,18 +3100,21 @@ static void gl_inline_prepass(t3_renderer *r, const t3_camera *cam) {
   if (near < 0) { const char *e = getenv("T3_TEST_PREPASS_NEAR"); near = e && atoi(e); }
   if (near) { glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(0, -4000); }
   r->depth_prepass = true;
+  pp_reset(r);
   for (int i = 0; i < r->opaque.n; i++) {
     const render_item *it = &r->opaque.items[i];
     if (!(it->object->layers & r->prepass_layers) || !it->material->depth_write || !it->material->depth_test) continue;
     draw_item(r, it, cam);
   }
   r->depth_prepass = false;
+  r->pp_inline = !near;   /* (the control's nearer depth is not the colour draws': they write their own) */
   if (near) glDisable(GL_POLYGON_OFFSET_FILL);
 }
 uint32_t t3_renderer_get_prepass_layers(const t3_renderer *r) { return r ? r->prepass_layers : 0; }
 
 void t3_renderer_render_prepass(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   bool previous = r->depth_prepass;
+  pp_reset(r);
   r->depth_prepass = true;
   t3_renderer_render_opaque(r, scene, cam);
   r->depth_prepass = previous;
@@ -3168,7 +3235,8 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->hook_casts = 0;
   r->stamp++;
   r->info.frame++;
-  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = 0;
+  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = 0;
+  r->pp_inline = false;
 
   r->environment = scene->environment;
   if (r->gpu_timing) gpu_timer_begin(r);
@@ -3218,6 +3286,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   if (r->wgpu) {
     r->gen_direct = false;
     wgpu_render(r, scene, cam);
+    r->pp_inline = false;
     return;
   }
 #endif
@@ -3298,5 +3367,6 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
     msaa_resolve(r);
   }
   set_color_mask(r, 1); /* colour writes back on for the next clear */
+  r->pp_inline = false;
   gpu_timer_end(r);
 }

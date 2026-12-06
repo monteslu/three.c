@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.41"
+#define T3_VERSION "0.187.42"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1234,6 +1234,8 @@ typedef struct t3_render_info {
   int gpu_timer_supported;
   /* draws of the last render's depth prepass made with a depth program (T3_PREPASS_DEPTH_PROGRAMS) */
   unsigned prepass_depth;
+  /* colour draws of the last render made over the prepass's depth with no depth written (t3_renderer_set_prepass_loaded) */
+  unsigned prepass_loaded;
 } t3_render_info;
 
 typedef struct t3_renderer t3_renderer;
@@ -1396,6 +1398,16 @@ void t3_renderer_set_prepass_layers(t3_renderer *r, uint32_t layers);
 uint32_t t3_renderer_get_prepass_layers(const t3_renderer *r);
 #define T3_PREPASS_LAYERS 1
 #define T3_PREPASS_LAYERS_GL 1
+/* The colour render after a depth prepass draws each opaque mesh the prepass drew (the same object, material and group)
+ * with no depth written: the depth there is already the prepass's to the bit, so the picture and the depth are the same.
+ * A draw that writes no depth may have its depth tested before its fragment program runs although that program
+ * discards (an alpha-tested leaf card): the pixels behind the nearest surface are not shaded. Inside the colour render
+ * (t3_renderer_set_prepass_layers) this is always so. For a prepass of its own (t3_renderer_render_prepass), the
+ * embedder says which colour renders draw over that prepass's depth: on between the prepass and the render that loads
+ * its depth, off after it (another render in between, into another target, must not set it). The prepass's list is
+ * kept until the next prepass. T3_TEST_PREPASS_DEPTH_WRITE=1: the colour draws write depth as before (the control). */
+void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on);
+#define T3_PREPASS_LOADED 1
 /* renderer.compile( scene, camera ): builds the programs the scene's
  * materials need, without drawing */
 void t3_renderer_compile(t3_renderer *r, t3_scene *scene, t3_camera *camera);

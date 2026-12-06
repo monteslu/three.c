@@ -5,8 +5,14 @@
  * programs' depth to the bit (@invariant clip position), and the colour draws after them keep every pixel. The
  * prepass must have drawn the six opaque meshes that qualify with depth programs (t3_render_info.prepass_depth), and
  * none on a frame with it off.
+ * The colour draws of the meshes the prepass drew write no depth (t3_render_info.prepass_loaded: the six opaque
+ * meshes it drew; three.c's own tables have no depth program for the alpha-tested box, whose prepass draw is skipped), so their depth may be tested before their fragment programs run; with the InstancedMesh off the prepass's
+ * layers (the prepass on layer 2, every other mesh on layers 1 and 2) it writes its own depth and the picture is still the one without a prepass.
  * The control (T3_TEST_PREPASS_PLAIN_CASTER=1) draws every mesh's prepass with the plain depth program, the
  * InstancedMesh's too, whose depth then lands where its instances are not: the picture must change.
+ * T3_TEST_PREPASS_LOADED_ALL=1 (a control) leaves the depth unwritten by every opaque colour draw, the InstancedMesh's
+ * off the prepass too: the picture must change. T3_TEST_PREPASS_DEPTH_WRITE=1 (a control) writes depth as before: no
+ * draw counted as loaded, and the test fails.
  *
  * WebGPU: cc -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I <dawn>/include test/test_prepass_depth.c \
  *           build/native-wgpu/libthree.a -L<dawn>/lib -lwebgpu_dawn -lEGL -lGLESv2 -lz -lm
@@ -141,6 +147,23 @@ int main(void) {
     CHECK(d == 0, "frame %d: the prepass draws %d bytes apart from no prepass", f, d);
     unsigned n = t3_renderer_info(r)->prepass_depth;
     CHECK(n == 6, "frame %d: %u prepass draws with depth programs (the floor, four boxes and the InstancedMesh: 6)", f, n);
+    unsigned l = t3_renderer_info(r)->prepass_loaded;
+    CHECK(l == 6, "frame %d: %u colour draws wrote no depth over the prepass (the six the prepass drew)", f, l);
+  }
+  /* the InstancedMesh off the prepass's layers: it draws its own depth in the colour pass */
+  {
+    t3_object **kids = scene->base.children;
+    for (int i = 0; i < scene->base.child_count; i++) if (kids[i]->type != T3_INSTANCED_MESH) kids[i]->layers |= 2;
+    t3_renderer_set_prepass_layers(r, 2);
+    static uint8_t off[W * H * 4];
+    render(r, off);
+    render(r, off);
+    int d = differ(off, ref[0]);
+    CHECK(d == 0, "the InstancedMesh off the prepass: %d bytes apart from no prepass", d);
+    unsigned l = t3_renderer_info(r)->prepass_loaded;
+    CHECK(l == 5 || getenv("T3_TEST_PREPASS_LOADED_ALL"), "the InstancedMesh off the prepass: %u colour draws wrote no depth, 5 expected", l);
+    for (int i = 0; i < scene->base.child_count; i++) kids[i]->layers = 1;
+    t3_renderer_set_prepass_layers(r, 1);
   }
   CHECK(differ(ref[0], ref[1]) == 0, "the reference changes between frames");
   CHECK(!wgpu_errors, "%d WebGPU errors", wgpu_errors);

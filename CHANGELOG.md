@@ -5,6 +5,13 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.42 (2026-12-05)
+
+### Changed
+- **The colour draws over a depth prepass write no depth for the meshes the prepass drew** (GLES and WebGPU): their depth there is already the prepass's to the bit, so the picture and the depth are the same, and a draw that writes no depth may have its depth tested before its fragment program runs although that program discards (an alpha-tested leaf card): the pixels behind the nearest surface are no longer shaded. Inside the colour render (`t3_renderer_set_prepass_layers`) this is always so. For a prepass of its own (`t3_renderer_render_prepass`) the embedder says which colour render draws over it with `t3_renderer_set_prepass_loaded` (`T3_PREPASS_LOADED`); `t3_render_info.prepass_loaded` counts the draws. A mesh the prepass did not draw (off its layers, hidden for it, an auto-instanced batch) writes its own depth as before.
+- **GLES: a depth prepass of its own draws with the depth programs** where they draw the colour programs' depth (as WebGPU's prepass has since 0.187.33): before, it drew each mesh's colour program with colour writes off, running the whole vertex stage for every varying the fragment stage reads.
+- Tests: `test/test_prepass_depth_gl.c` (new, GLES: the prepass of its own then the colour render over it draws the colour render's picture byte for byte, with six draws loaded and a mesh hidden from the prepass writing its own depth; controls `T3_TEST_CONTROL=1`, `T3_TEST_PREPASS_DEPTH_WRITE=1` and `T3_TEST_PREPASS_LOADED_ALL=1` must fail), `test/test_prepass_depth.c` (WebGPU: six draws loaded, the InstancedMesh off the prepass's layers still the picture without a prepass; the same two controls must fail) and `test/test_prepass_layers_gl.c` (control `T3_TEST_PREPASS_LOADED_ALL=1` must fail).
+
 ## v0.187.41 (2026-12-04)
 
 ### Changed

@@ -304,6 +304,18 @@ run test_vao_successor_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfacele
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_prepass_layers_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_layers_gl
 run test_prepass_layers_gl env EGL_PLATFORM=surfaceless ./build/test/test_prepass_layers_gl
 run test_prepass_layers_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_layers_gl >/dev/null 2>&1"
+# its colour draws of the meshes the prepass drew write no depth; the control leaves every opaque draw's depth unwritten
+# (the meshes off the prepass's layer too) and must fail
+run test_prepass_layers_gl_loaded_control sh -c "! T3_TEST_PREPASS_LOADED_ALL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_layers_gl >/dev/null 2>&1"
+# the GLES depth prepass of its own (t3_renderer_render_prepass) with the depth programs, then the colour render over it,
+# draws the colour render's picture byte for byte; the control draws every prepass with the plain caster and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_prepass_depth_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_depth_gl
+run test_prepass_depth_gl env EGL_PLATFORM=surfaceless ./build/test/test_prepass_depth_gl
+run test_prepass_depth_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_depth_gl >/dev/null 2>&1"
+# (t3_renderer_set_prepass_loaded: the colour draws of the meshes the prepass drew write no depth; the controls write
+# depth from every draw, counted as none loaded, and leave every opaque draw's depth unwritten: both must fail)
+run test_prepass_depth_gl_write_control sh -c "! T3_TEST_PREPASS_DEPTH_WRITE=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_depth_gl >/dev/null 2>&1"
+run test_prepass_depth_gl_loaded_control sh -c "! T3_TEST_PREPASS_LOADED_ALL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_depth_gl >/dev/null 2>&1"
 # a project's own program table with three.c's core table: the same picture as the full table
 if [ -d build/gen-programs ] && ls build/gen-programs/standard+map+nearest.gl.json >/dev/null 2>&1; then
   T3_TABLE=core ./build.sh >/dev/null 2>&1
@@ -635,6 +647,11 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     set +e; T3_TEST_PREPASS_PLAIN_CASTER=1 ./build/test/test_prepass_depth_wgpu > /dev/null 2>&1; st=$?; set -e
     if [ $st = 77 ]; then echo "skip  test_prepass_depth_wgpu_control (no WebGPU adapter)"
     elif [ $st != 0 ]; then echo "ok    test_prepass_depth_wgpu_control"; else echo "FAIL  test_prepass_depth_wgpu_control (the control passed)"; fail=1; fi
+    for c in LOADED_ALL DEPTH_WRITE; do
+      set +e; env T3_TEST_PREPASS_$c=1 ./build/test/test_prepass_depth_wgpu > /dev/null 2>&1; st=$?; set -e
+      if [ $st = 77 ]; then echo "skip  test_prepass_depth_wgpu_$c (no WebGPU adapter)"
+      elif [ $st != 0 ]; then echo "ok    test_prepass_depth_wgpu_$c (control)"; else echo "FAIL  test_prepass_depth_wgpu_$c (the control passed)"; fail=1; fi
+    done
     "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_cast_batch.c \
       build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_cast_batch_wgpu
     set +e; ./build/test/test_cast_batch_wgpu > build/test/test_cast_batch_wgpu.log 2>&1; st=$?; set -e

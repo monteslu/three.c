@@ -410,7 +410,7 @@ static struct wgpu_ro *ro_of(t3_renderer *r, const render_item *it, uint8_t pass
   const t3_material *m = it->material;
   /* (the object remembers where its last render object of the pass was, a colour pass's and a depth-only one's apart:
    * tried first, by its key) */
-  int hs = (pass & 1) * 2 + (!r->wg_pass_format || r->depth_prepass);
+  int hs = (pass == 1) * 2 + (!r->wg_pass_format || r->depth_prepass);
   uint32_t hint = o->_ro_hint[hs];
   if (hint && hint <= r->ro_n) {
     struct wgpu_ro *e = &r->ro[hint - 1];
@@ -689,6 +689,7 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
       ro->planned = true;
     } else if (ro) ro->planned = false;
   }
+  if (r->depth_prepass && !r->rendering_shadows) pp_add(r, it);
   t3_wgpu_set_pipeline(w, P->pipe);
   for (int k = 0; k < P->nvb; k++) t3_wgpu_set_vertex_buffer(w, k, vbs[k], voffs[k]);
   uint32_t base_vertex = P->base_vertex, first_instance = P->first_instance;
@@ -764,13 +765,22 @@ static void wgpu_cast_one(t3_renderer *r, t3_object *o, t3_geometry *g, const t3
 static void wgpu_draw_item(t3_renderer *r, const render_item *it, const t3_camera *cam) {
   /* a depth prepass draws with the depth programs where they draw the same depth (pass 2: gen_prepass_program) */
   uint8_t pass = r->depth_prepass ? 2 : 0;
+  /* pass 3: a colour draw over the prepass's depth of a mesh the prepass drew, with no depth written (pp_drawn) */
+  t3_material nowrite;
+  const t3_material *state = it->material;
+  if (!pass && pp_drawn(r, it)) {
+    pass = 3;
+    nowrite = *it->material;
+    nowrite.depth_write = false;
+    state = &nowrite;
+  }
   uint64_t dsig = 0, ctx = 0, sig = ro_test_off() ? 0 : ro_signature(r, it, pass, &dsig, &ctx);
   struct wgpu_ro *ro = sig ? ro_of(r, it, pass, ctx) : NULL;
   if (ro) ro->dsig_now = dsig;
   t3_gen_gl *gl = ro_program(r, it, ro, pass, sig);
   if (!gl) return;
   if (pass == 2 && gl->src->kind == T3_GEN_DEPTH) r->info.prepass_depth++;
-  wgpu_draw_prog(r, it, cam, gl, it->material, ro);
+  wgpu_draw_prog(r, it, cam, gl, state, ro);
 }
 /* t3_renderer_set_prepass_layers: the opaque meshes of [o0, o1) on those layers drawn depth-only first, in the colour
  * render's own pass and from its own sorted list (no second walk, sort or pass): the colour draws after them shade each
@@ -778,12 +788,14 @@ static void wgpu_draw_item(t3_renderer *r, const render_item *it, const t3_camer
 static void wgpu_inline_prepass(t3_renderer *r, const t3_camera *cam, int o0, int o1) {
   if (!r->prepass_layers || r->depth_prepass || r->transparent_only || !r->wg_depth_format) return;
   r->depth_prepass = true;
+  pp_reset(r);
   for (int i = o0; i < o1; i++) {
     const render_item *it = &r->opaque.items[i];
     if (!(it->object->layers & r->prepass_layers) || !it->material->depth_write || !it->material->depth_test) continue;
     wgpu_draw_item(r, it, cam);
   }
   r->depth_prepass = false;
+  r->pp_inline = true;
 }
 
 /* r187's shadow pass on WebGPU (ShadowNode / PointShadowNode with the
