@@ -681,9 +681,13 @@ What else it does:
   a tenth, against the view's frustum (a shadow or depth render's: its cull
   box), and blocks of 8 or more also against the occlusion depth
   (`t3_renderer_set_occlusion`) for the camera it was drawn from. A block out
-  of view between two in view is drawn with them, a mesh wholly in view is one
-  draw, and a mesh with `frustum_culled` off or a bounding sphere set by hand
-  is drawn whole. Instances out of view draw nothing, so the picture is the
+  of view between two runs is drawn with them unless it holds more than 32,768
+  triangles (a draw costs more to submit than that many triangles cost the
+  GPU), so a mesh partly in view is nearly always one draw; a mesh wholly in
+  view is one draw, and a mesh with `frustum_culled` off or a bounding sphere
+  set by hand is drawn whole. The runs a render finds for a mesh are kept for
+  its other passes and groups in that render, and a block covering more than
+  16 x 16 texels of the occlusion depth is not tested against it. Instances out of view draw nothing, so the picture is the
   same to the bit; what goes is their vertex work, which RDNA3's Vulkan driver
   does not cull in the shader as its GL driver does (a city's trees and
   buildings seen from above: about a fifth of the triangles of a 1080p frame).

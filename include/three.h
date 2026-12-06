@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.45"
+#define T3_VERSION "0.187.46"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -758,6 +758,16 @@ typedef struct t3_instanced_mesh {
   int _iblk_n, _iblk_count;
   uint32_t _iblk_ver, _iblk_bounds;
   const void *_iblk_geometry;
+  /* the blocks' spheres in the world (kept while the world matrix and the blocks are the same), and the runs found for
+   * the last view (a key a render gives: its prepass and colour pass, and a mesh's groups, test once) */
+  float *_iblkw;
+  int _iblkw_n, _iblkw_count;
+  uint32_t _iblkw_world, _iblkw_ver, _iblkw_bounds;
+  const void *_iblkw_geometry;
+  int *_iruns;
+  int _iruns_nr, _iruns_count;
+  uint32_t _iruns_key, _iruns_world, _iruns_ver;
+  const void *_iruns_geometry;
 } t3_instanced_mesh;
 
 typedef struct t3_camera {

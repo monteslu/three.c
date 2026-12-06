@@ -721,10 +721,13 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   /* an InstancedMesh partly in view: the runs of its instances in view, each a draw (the same instances, in the
    * same order, with the instance index each had: firstInstance carries the run's start) */
   if (o->type == T3_INSTANCED_MESH && !batched) {
-    int runs[2 * 32];
+    const int *runs;
     bool occl = !r->rendering_shadows && r->occl && r->occl->depth && r->occl->camera == r->camera;
+    /* (a view's runs are kept by the renderer and its render's stamp: its prepass and colour pass test once; a point
+     * light's faces share a stamp, so shadow passes are not kept) */
     int nr = t3__instance_runs((t3_instanced_mesh *)o, g, r->rendering_shadows ? &r->shadow_frustum : &r->frustum,
-                               occl ? t3__occl_block_hidden : NULL, r, runs, 32);
+                               occl ? t3__occl_block_hidden : NULL, r, r->rendering_shadows ? 0 : ((uint32_t)((uintptr_t)r >> 4) * 2654435761u ^ r->stamp) | 1u,
+                               P->topology == 0 ? count / 3 : count, &runs);
     if (nr >= 0) {
       if (g->index) t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
       int drawn = 0;

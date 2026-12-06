@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.46 (2026-12-06)
+
+### Changed
+- **WebGPU instance runs cost less to find and to draw** (`t3__instance_runs`): instances out of view between two runs are drawn with them unless they hold more than 32,768 triangles, so a mesh partly in view is almost always one draw with fewer instances (0.187.45 drew a run per gap: Slop New York's route had 1,060 draws a frame against 780, and a browser pays for each draw on its main thread); the runs a render finds for a mesh are kept for its other passes and groups in that render (its prepass and colour pass test once); the blocks' spheres in the world are kept while the mesh's world matrix and instances are the same; a block over more than 16 x 16 texels of the occlusion depth is not tested against it. The same picture to the bit (`test/test_instance_runs.c`, Slop New York's route frames 300 to 4150 on WebGPU). Slop New York on an RX 7600M XT at fixed clocks, in Chromium: 780 to 758 draws a frame, GPU 7.40 to 7.29 ms, frame 8.09 to 8.03 ms.
+
 ## v0.187.45 (2026-12-06)
 
 ### Changed

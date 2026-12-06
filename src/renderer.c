@@ -2510,6 +2510,8 @@ static bool occl_sphere_hidden(const t3_occlusion *oc, float cx, float cy, float
     float sx = (m[0] * px + m[4] * py + m[8] * pz + m[12]) / w, sy = (m[1] * px + m[5] * py + m[9] * pz + m[13]) / w;
     x0 = sx < x0 ? sx : x0, x1 = sx > x1 ? sx : x1, y0 = sy < y0 ? sy : y0, y1 = sy > y1 ? sy : y1;
   }
+  /* (a block over more than 16 x 16 texels is kept untested: few that large are hidden, and each costs its texels) */
+  if ((x1 - x0) * (y1 - y0) * 0.25f * (float)oc->w * (float)oc->h > 256) return false;
   return occl_hidden(oc, x0, y0, x1, y1, wc - rad);
 }
 /* (t3__instance_runs: a block of instances the occlusion depth hides, for the camera that depth was drawn from) */

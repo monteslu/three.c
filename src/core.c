@@ -1090,6 +1090,8 @@ static void object_free(t3_object *o) {
       t3_release(im->instance_matrix);
       t3_release(im->instance_color);
       free(im->_iblk);
+      free(im->_iblkw);
+      free(im->_iruns);
     }
     t3_mesh *m = (t3_mesh *)o;
     t3_release(m->geometry);
@@ -1386,14 +1388,22 @@ static int instance_runs_mode(void) {
   return instance_runs_m;
 }
 void t3__instance_runs_test(int mode) { instance_runs_m = mode; }
+#define T3__IRUNS_MAX 32
+#define T3__IRUNS_SPLIT 32768.0   /* triangles: a run is split only around more than this many out of view */
 int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f, bool (*hidden)(void *user, const float c[3], float rad),
-                      void *user, int *runs, int cap) {
+                      void *user, uint32_t key, int tris, const int **runs) {
   int mode = instance_runs_mode();
   t3_object *o = &im->mesh.base;
   int n = im->count < im->instance_matrix->count ? im->count : im->instance_matrix->count;
-  if (!mode || !f || !o->frustum_culled || im->_isph_fixed || n < 2 || cap < 1) return -1;
+  if (!mode || !f || !o->frustum_culled || im->_isph_fixed || n < 2) return -1;
   if (!g->has_bounding_sphere) t3_geometry_compute_bounding_sphere(g);
   if (g->bounding_sphere.radius < 0) return -1;
+  /* the same view again (the prepass and the colour pass of one render, a mesh's groups): the runs found for it */
+  if (key && im->_iruns_key == key && im->_iruns_geometry == g && im->_iruns_count == n && im->_iruns_world == o->_world_version &&
+      im->_iruns_ver == im->instance_matrix->version) {
+    *runs = im->_iruns;
+    return im->_iruns_nr;
+  }
   /* the whole mesh in view: every instance */
   const float *ws = t3__world_sphere(o, g);
   bool inside = true;
@@ -1403,26 +1413,57 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
   }
   /* (the occlusion depth tests blocks of many instances only: a mesh of few is tested whole, by the renderer's walk) */
   if (iblock_size(n) == 1) hidden = NULL;
-  if (inside && !hidden) return -1;
-  instance_blocks(im, g, n);
-  int B = iblock_size(n), nb = (n + B - 1) / B, nr = 0, last = -2;
-  const t3_mat4 *W = &o->matrix_world;
-  /* the sphere grows by a tenth: a vertex program may move its vertices a little past the geometry's own bounds
-   * (wind in foliage), as it may past the mesh's sphere when the mesh is culled as a whole */
-  float sc = t3_mat4_max_scale_on_axis(W) * (mode == 2 ? 0.33f : 1.1f);
-  for (int b = 0; b < nb; b++) {
-    const float *q = im->_iblk + 4 * b;
-    t3_sphere s = { t3_vec3_apply_mat4(t3_v3(q[0], q[1], q[2]), W), q[3] * sc };
-    if (!inside && !t3_frustum_intersects_sphere(f, s)) continue;
-    if (hidden && mode != 2) {
-      float wc[3] = { s.center.x, s.center.y, s.center.z };
-      if (hidden(user, wc, s.radius)) continue;
+  int nr = -1;
+  if (!inside || hidden) {
+    instance_blocks(im, g, n);
+    int B = iblock_size(n), nb = (n + B - 1) / B;
+    nr = 0;
+    /* the blocks' spheres in the world, kept while the mesh's world matrix and the blocks are the same */
+    if (im->_iblkw_n < nb || im->_iblkw_world != o->_world_version || im->_iblkw_ver != im->_iblk_ver || im->_iblkw_count != n ||
+        im->_iblkw_geometry != g || im->_iblkw_bounds != im->_iblk_bounds || !o->_world_version) {
+      if (im->_iblkw_n < nb) {
+        free(im->_iblkw);
+        im->_iblkw = malloc(sizeof(float) * 4 * (size_t)nb);
+        T3_CHECK_ALLOC(im->_iblkw);
+        im->_iblkw_n = nb;
+      }
+      const float *e = o->matrix_world.e;
+      float sc = t3_mat4_max_scale_on_axis(&o->matrix_world);
+      for (int b = 0; b < nb; b++) {
+        const float *q = im->_iblk + 4 * b;
+        float *w = im->_iblkw + 4 * b;
+        w[0] = e[0] * q[0] + e[4] * q[1] + e[8] * q[2] + e[12];
+        w[1] = e[1] * q[0] + e[5] * q[1] + e[9] * q[2] + e[13];
+        w[2] = e[2] * q[0] + e[6] * q[1] + e[10] * q[2] + e[14];
+        w[3] = q[3] * sc;
+      }
+      im->_iblkw_world = o->_world_version, im->_iblkw_ver = im->_iblk_ver, im->_iblkw_count = n, im->_iblkw_geometry = g;
+      im->_iblkw_bounds = im->_iblk_bounds;
     }
-    int i0 = b * B, i1 = i0 + B < n ? i0 + B : n;
-    if (nr && (b - last <= 2 || nr == cap)) runs[nr * 2 - 1] = i1 - runs[nr * 2 - 2];   /* (one block out of view between two in it: drawn) */
-    else { runs[nr * 2] = i0; runs[nr * 2 + 1] = i1 - i0; nr++; }
-    last = b;
+    if (!im->_iruns) { im->_iruns = malloc(sizeof(int) * 2 * T3__IRUNS_MAX); T3_CHECK_ALLOC(im->_iruns); }
+    int *R = im->_iruns;
+    /* the sphere grows by a tenth: a vertex program may move its vertices a little past the geometry's own bounds
+     * (wind in foliage), as it may past the mesh's sphere when the mesh is culled as a whole */
+    float grow = mode == 2 ? 0.33f : 1.1f;
+    for (int b = 0; b < nb; b++) {
+      const float *w = im->_iblkw + 4 * b;
+      t3_sphere s = { t3_v3(w[0], w[1], w[2]), w[3] * grow };
+      if (!inside && !t3_frustum_intersects_sphere(f, s)) continue;
+      if (hidden && mode != 2 && hidden(user, w, s.radius)) continue;
+      int i0 = b * B, i1 = i0 + B < n ? i0 + B : n;
+      /* instances out of view between two runs are drawn with them unless they hold more triangles than a draw of its
+       * own costs (a draw is dear to submit, a cart's above all: the run is split only past T3__IRUNS_SPLIT) */
+      if (nr && ((double)(i0 - R[nr * 2 - 2] - R[nr * 2 - 1]) * tris < T3__IRUNS_SPLIT || nr == T3__IRUNS_MAX)) R[nr * 2 - 1] = i1 - R[nr * 2 - 2];
+      else { R[nr * 2] = i0; R[nr * 2 + 1] = i1 - i0; nr++; }
+    }
+    /* nothing left out: one draw */
+    if (nr == 1 && R[0] == 0 && R[1] == n) nr = -1;
   }
+  if (key) {
+    im->_iruns_key = key, im->_iruns_geometry = g, im->_iruns_count = n, im->_iruns_world = o->_world_version;
+    im->_iruns_ver = im->instance_matrix->version, im->_iruns_nr = nr;
+  }
+  *runs = im->_iruns;
   return nr;
 }
 const float *t3__world_sphere(t3_object *o, t3_geometry *g) {
