@@ -1662,6 +1662,14 @@ static void gen_collect_caster(t3_renderer *r, t3_object *o, const t3_camera *sc
   if ((o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH || o->type == T3_BATCHED_MESH) && o->cast_shadow) {
     t3_mesh *mesh = (t3_mesh *)o;
     t3_geometry *g = mesh->geometry;
+    /* a shadow map (three.c's own, or a depth render the embedder marks shadow_map) draws the mesh's shadow_geometry
+     * (t3_mesh_set_shadow_geometry), culled by its own sphere. T3_TEST_SHADOW_GEOMETRY_OFF=1: never (a test's control) */
+    static int sg_off = -1;
+    if (sg_off < 0) sg_off = getenv("T3_TEST_SHADOW_GEOMETRY_OFF") != NULL;
+    if (mesh->shadow_geometry && mesh->shadow_geometry != g && (!r->depth_render || r->depth_shadow) && !sg_off) {
+      g = mesh->shadow_geometry;
+      in_frustum = -1;
+    }
     if (g && g->attributes[T3_ATTR_POSITION] && (!o->frustum_culled || (in_frustum >= 0 ? in_frustum : in_shadow_frustum(r, o, g)))) {
       for (int k = 0; k < (mesh->material_count > 1 && g->group_count ? g->group_count : 1); k++) {
         const t3_group *grp = mesh->material_count > 1 && g->group_count ? &g->groups[k] : NULL;

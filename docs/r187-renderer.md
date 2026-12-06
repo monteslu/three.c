@@ -292,6 +292,13 @@ that fills it:
   state lists it as missing and the plain caster draws.
   `tools/extensions/swell.mjs` (vertices pushed along their normals) and the
   `e2-extension-shadow` scene check it.
+- A mesh's shadow geometry (three.c's own, three.js has none): `t3_mesh_set_shadow_geometry`
+  gives a mesh a geometry its shadow maps draw in place of `geometry` (three.c's
+  shadow pass, and the depth renders whose `t3_external_target` says
+  `shadow_map`), with the same material, matrices and culling by its own sphere;
+  colour renders, depth prepasses and other depth renders draw `geometry`. An
+  embedder that switches a mesh's geometry by distance from the camera (a level
+  of detail) keeps its shadows at a level of their own. `test/test_shadow_geometry.c`.
 - MRT outputs, as r187's `mrt()`: an extension's `apply` may return
   `{ mrt: { name: node, ... } }`, outputs written beside the colour. The
   capture sets `renderer.setMRT( mrt( { output, ...those } ) )` and draws into a

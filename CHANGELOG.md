@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.44 (2026-12-06)
+
+### Added
+- **A mesh may cast its shadow with a geometry of its own** (`t3_mesh_set_shadow_geometry`, `t3_mesh.shadow_geometry`, retained; NULL: its geometry, as three.js): three.c's shadow maps and the depth renders whose target sets the new `t3_external_target.shadow_map` draw it in place of `mesh->geometry`, with the same material, groups and matrices, culled by its own bounding sphere; colour renders, depth prepasses and other depth renders draw `mesh->geometry`. An embedder whose meshes switch geometry by distance from the camera (a level of detail) can keep the shadows at a level picked for the light. GLES and WebGPU.
+- Tests: `test/test_shadow_geometry.c` (new, GLES and WebGPU): a caster on a layer the camera does not see, its geometry a small box and its shadow geometry a big sphere: the picture is the one with the sphere as its geometry byte for byte (and not the box's); a depth render marked `shadow_map` draws the sphere's depth to the bit, one not marked the box's; set back to NULL, the box's picture. Control: `T3_TEST_SHADOW_GEOMETRY_OFF=1` (shadow maps draw the geometry) must fail.
+
 ## v0.187.43 (2026-12-05)
 
 ### Changed

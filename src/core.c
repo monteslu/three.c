@@ -607,6 +607,13 @@ t3_mesh *t3_mesh_new_multi(t3_geometry *g, t3_material **ms, int count) {
 
 t3_mesh *t3_mesh_new(t3_geometry *g, t3_material *mat) { return t3_mesh_new_multi(g, &mat, 1); }
 
+void t3_mesh_set_shadow_geometry(t3_mesh *m, t3_geometry *g) {
+  if (!m || m->shadow_geometry == g) return;
+  t3_retain(g);
+  t3_release(m->shadow_geometry);
+  m->shadow_geometry = g;
+}
+
 static t3_mesh *line_new(t3_geometry *g, t3_material *mat, t3_object_type type) {
   t3_mesh *m = t3_mesh_new_multi(g, &mat, 1);
   m->base.type = type;
@@ -1085,6 +1092,7 @@ static void object_free(t3_object *o) {
     }
     t3_mesh *m = (t3_mesh *)o;
     t3_release(m->geometry);
+    t3_release(m->shadow_geometry);
     for (int i = 0; i < m->material_count; i++) t3_release(m->materials[i]);
     free(m->materials);
     free(m->morph_influences);

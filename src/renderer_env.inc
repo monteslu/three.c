@@ -721,7 +721,14 @@ void t3_renderer_render_depth(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   for (int k = 0; k < r->gen_n; k++) if (r->gen[k].gl) r->gen[k].gl->render_stamp = r->gen[k].gl->ext_stamp = 0;
   r->rendering_shadows = false;
 }
+static void render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam, const t3_external_target *t);
 void t3_renderer_render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam, const t3_external_target *t) {
+  bool was = r->depth_shadow;
+  r->depth_shadow = t->shadow_map;
+  render_depth_to(r, scene, cam, t);
+  r->depth_shadow = was;
+}
+static void render_depth_to(t3_renderer *r, t3_scene *scene, t3_camera *cam, const t3_external_target *t) {
 #ifdef T3_WGPU
   if (r->wgpu) {
     /* one depth-only pass on the caller's depth view (and its encoder, when

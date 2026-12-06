@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.43"
+#define T3_VERSION "0.187.44"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -705,6 +705,10 @@ typedef struct t3_mesh {
    * index (GLTFLoader: the glTF mesh's extras.targetNames; owned by the
    * t3_gltf), or NULL. t3_mesh_get_morph_target_index looks one up. */
   const char *const *morph_target_names;
+  /* the geometry the shadow maps draw this mesh with in place of geometry (retained; NULL: geometry; set with
+   * t3_mesh_set_shadow_geometry). three.js has no such field: it is for an embedder whose meshes switch geometry by
+   * distance from the camera (a level of detail) but whose shadow maps want a level of their own. */
+  t3_geometry *shadow_geometry;
 } t3_mesh;
 
 /* Skeleton: bones (retained) with their inverse bind matrices; the bone
@@ -909,6 +913,14 @@ t3_mesh *t3_grid_helper_new(float size, int divisions, uint32_t color1, uint32_t
 t3_mesh *t3_skeleton_helper_new(t3_object *object);
 t3_mesh *t3_mesh_new(t3_geometry *g, t3_material *m);
 t3_mesh *t3_mesh_new_multi(t3_geometry *g, t3_material **ms, int count);
+/* The geometry the mesh casts its shadow with (NULL: its own geometry, as three.js): three.c's shadow maps and the
+ * depth renders whose target says shadow_map (t3_external_target) draw it in place of mesh->geometry, with the same
+ * material, groups, matrices and culling (by its own bounding sphere); colour renders, depth prepasses and other
+ * depth renders draw mesh->geometry. It must carry the attributes the material's caster program reads (POSITION, and
+ * skinning or morph attributes where the mesh has them). Retained; replaces the one before. A level of detail picked
+ * for the camera may then cast the shadow of a level picked for the light. */
+void t3_mesh_set_shadow_geometry(t3_mesh *m, t3_geometry *g);
+#define T3_SHADOW_GEOMETRY 1 /* t3_mesh_set_shadow_geometry, t3_external_target.shadow_map (0.187.44) */
 t3_instanced_mesh *t3_instanced_mesh_new(t3_geometry *g, t3_material *m, int count);
 t3_skinned_mesh *t3_skinned_mesh_new(t3_geometry *g, t3_material *m);
 /* SkinnedMesh.bind(skeleton, bindMatrix); bind_matrix NULL = the mesh's
@@ -1652,6 +1664,9 @@ typedef struct t3_external_target {
    * resolve views only and loads none of the multisampled ones later. A render that copies its colour mid-pass (a
    * transmissive material) stores them all the same (its pass goes on loading them). GLES: ignored. */
   bool discard_multisampled;
+  /* t3_renderer_render_depth_to / _views: the render is a shadow map, so a mesh with a shadow_geometry
+   * (t3_mesh_set_shadow_geometry) draws that geometry. Other renders: ignored. */
+  bool shadow_map;
 } t3_external_target;
 /* t3_external_target has the MRT attachments and t3_renderer_set_mrt exists (an embedder can test for it) */
 #define T3_EXTERNAL_TARGET_MRT 1

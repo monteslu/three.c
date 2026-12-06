@@ -326,6 +326,7 @@ struct t3_renderer {
    * hook_casts: the hook was called by this render's shadow passes (its colour draws are called again) */
   t3_material_hook mat_hook; void *mat_hook_user;
   bool depth_render;
+  bool depth_shadow;   /* the depth render is a shadow map (t3_external_target.shadow_map): meshes cast their shadow_geometry */
   unsigned hook_casts;
   t3_cover_extension_fn cover_ext; t3_cover_hook cover_hook; void *cover_user;
   char *gen_covered;      /* "<state> <program state>" a line, each state the tables lacked and a cover drew */
