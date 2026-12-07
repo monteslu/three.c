@@ -1755,6 +1755,7 @@ struct irec {
   uint8_t nn, stride, off_color, off_named[T3_WGPU_IREC_NAMED];
   int n, remakes;
   float *mirror;                /* what the record holds (n x stride) */
+  size_t mirror_bytes;          /* (its allocation: a record made again in place into it while it is big enough) */
   uint32_t m_epoch, m_moves; t3_wgpu *m_w; WGPUBuffer m_buf;   /* this render's answer (memo_epoch, buf_moves, the renderer) */
   bool off_for_good, made, own;
   bool beside;                  /* allocated with the attribute's vbuf (freed with it) */
@@ -1773,19 +1774,51 @@ static void irec_free(struct irec *R) {
  * record before, at off0 of stride fl0, n0 instances; off0 255: none) unless its version moved, then its update range
  * (or all of it) from the attribute, the range consumed as an upload consumes it. A value written to an attribute
  * without a version bump reaches the record no sooner than it would reach that buffer. */
+/* rows [from, to) of an item of `item` floats from src (its rows packed) into m at off of stride fl: a copy of the item's
+ * fixed size a row (a variable size was a library call a row) */
+static void irec_rows(float *m, int fl, int off, const float *src, int item, int sstride, int soff, int from, int to) {
+  float *d = m + (size_t)from * fl + off;
+  const float *s = src + (size_t)from * sstride + soff;
+  switch (item) {
+  case 16: for (int i = from; i < to; i++, d += fl, s += sstride) memcpy(d, s, 64); break;
+  case 4: for (int i = from; i < to; i++, d += fl, s += sstride) memcpy(d, s, 16); break;
+  case 3: for (int i = from; i < to; i++, d += fl, s += sstride) memcpy(d, s, 12); break;
+  case 2: for (int i = from; i < to; i++, d += fl, s += sstride) memcpy(d, s, 8); break;
+  case 1: for (int i = from; i < to; i++, d += fl, s += sstride) memcpy(d, s, 4); break;
+  default: for (int i = from; i < to; i++, d += fl, s += sstride) memcpy(d, s, (size_t)item * 4); break;
+  }
+}
 static void irec_column(float *m, int n, int fl, int off, const t3_attribute *ac, const float *m0, int n0, int fl0, int off0, uint32_t ver0) {
   t3_attribute *a = (t3_attribute *)ac;
   int item = a->item_size;
   const float *src = a->array;
   bool have = m0 && off0 != 255;
   int kept = have ? (n < n0 ? n : n0) : 0;
-  for (int i = 0; i < kept; i++) memcpy(m + (size_t)i * fl + off, m0 + (size_t)i * fl0 + off0, (size_t)item * 4);
-  for (int i = kept; i < n; i++) memcpy(m + (size_t)i * fl + off, src + (size_t)i * item, (size_t)item * 4);
+  if (kept) irec_rows(m, fl, off, m0, item, fl0, off0, 0, kept);
+  irec_rows(m, fl, off, src, item, item, 0, kept, n);
   if (have && a->version == ver0) return;
   int from = 0, to = n;
   if (have && a->update_count > 0) { from = a->update_start; to = a->update_start + a->update_count; if (to > n) to = n; }
-  for (int i = from; i < to; i++) memcpy(m + (size_t)i * fl + off, src + (size_t)i * item, (size_t)item * 4);
+  if (from < to) irec_rows(m, fl, off, src, item, item, 0, from, to);
   a->update_start = a->update_count = 0;
+}
+/* the same for a record whose columns sit where they sat in the record before (data already holds its first
+ * min(n, n0) rows, copied whole): only the rows that record lacked and the ones the input's version moved */
+static void irec_column_in_place(float *m, int n, int fl, int off, const t3_attribute *ac, int n0, uint32_t ver0) {
+  t3_attribute *a = (t3_attribute *)ac;
+  int item = a->item_size, kept = n < n0 ? n : n0;
+  const float *src = a->array;
+  irec_rows(m, fl, off, src, item, item, 0, kept, n);
+  if (a->version == ver0) return;
+  int from = 0, to = n;
+  if (a->update_count > 0) { from = a->update_start; to = a->update_start + a->update_count; if (to > n) to = n; }
+  if (from < to) irec_rows(m, fl, off, src, item, item, 0, from, to);
+  a->update_start = a->update_count = 0;
+}
+static int irec_whole_off(void) {
+  static int v = -1;   /* T3_TEST_IREC_COLUMNS=1: every column copied row by row from the record before, as before (a reference) */
+  if (v < 0) v = getenv("T3_TEST_IREC_COLUMNS") != NULL;
+  return v;
 }
 bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometry *g, t3_wgpu_irec *out) {
   t3_attribute *ma = im->instance_matrix;
@@ -1848,21 +1881,41 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     if (n < 0) n = 0;
     uint32_t recs = n > 0 ? (uint32_t)n : 1;
     size_t bytes = (size_t)recs * (size_t)fl * 4;
-    float *data = calloc(1, bytes);
-    T3_CHECK_ALLOC(data);
-    irec_column(data, n, fl, 0, ma, m0, n0, fl0, m0 ? 0 : 255, mver0);
-    if (ca) irec_column(data, n, fl, R->off_color, ca, m0, n0, fl0, offc0, cver0);
+    /* (each column at the place it had in the record before, with the same stride: that record's rows copied whole, then
+     * each column's new rows and the rows its version moved; else column by column, row by row) */
+    bool in_place = m0 && fl == fl0 && n > 0 && !irec_whole_off() && (!ca || offc0 == R->off_color);
+    uint8_t ok0[T3_WGPU_IREC_NAMED];
+    uint32_t okv[T3_WGPU_IREC_NAMED];
     for (int k = 0; k < R->nn; k++) {
-      uint8_t o0 = 255; uint32_t v0 = 0;
-      for (uint32_t j = 0; m0 && j < nn0; j++) if (nser0[j] == R->nser[k]) { o0 = offn0[j]; v0 = nver0[j]; }
-      irec_column(data, n, fl, R->off_named[k], R->named[k], m0, n0, fl0, o0, v0);
+      ok0[k] = 255; okv[k] = 0;
+      for (uint32_t j = 0; m0 && j < nn0; j++) if (nser0[j] == R->nser[k]) { ok0[k] = offn0[j]; okv[k] = nver0[j]; }
+      in_place &= ok0[k] == R->off_named[k];
+    }
+    /* (in place into the record before's own allocation when it holds the new one: its first rows are the kept rows
+     * already, nothing copied; else a new one) */
+    bool reuse = in_place && R->mirror_bytes >= bytes;
+    float *data = reuse ? m0 : in_place ? malloc(bytes) : calloc(1, bytes);
+    T3_CHECK_ALLOC(data);
+    if (in_place) {
+      int kept = n < n0 ? n : n0;
+      if (kept && !reuse) memcpy(data, m0, (size_t)kept * (size_t)fl * 4);
+      irec_column_in_place(data, n, fl, 0, ma, n0, mver0);
+      if (ca) irec_column_in_place(data, n, fl, R->off_color, ca, n0, cver0);
+      for (int k = 0; k < R->nn; k++) irec_column_in_place(data, n, fl, R->off_named[k], R->named[k], n0, okv[k]);
+    } else {
+      irec_column(data, n, fl, 0, ma, m0, n0, fl0, m0 ? 0 : 255, mver0);
+      if (ca) irec_column(data, n, fl, R->off_color, ca, m0, n0, fl0, offc0, cver0);
+      for (int k = 0; k < R->nn; k++) irec_column(data, n, fl, R->off_named[k], R->named[k], m0, n0, fl0, ok0[k], okv[k]);
     }
     R->stride = (uint8_t)fl;
     R->n = n;
     R->mver = ma->version; R->cver = ca ? ca->version : 0;
     for (int k = 0; k < R->nn; k++) R->nver[k] = R->named[k]->version;
-    free(R->mirror);
-    R->mirror = data;
+    if (data != R->mirror) {
+      free(R->mirror);
+      R->mirror = data;
+      R->mirror_bytes = bytes;
+    }
     A = R->own ? NULL : arena_of(w, (uint32_t)R->stride * 4, false);
     uint32_t at = A ? arena_take(w, A, recs) : 0;
     if (at == UINT32_MAX) A = NULL;   /* (past the device's buffer size: its own) */

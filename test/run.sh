@@ -41,6 +41,10 @@ run test_no_gl ./build/test/test_no_gl
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_occl_pyramid.c build/native/libthree.a -lGLESv2 -lz -lm -o build/test/test_occl_pyramid
 run test_occl_pyramid ./build/test/test_occl_pyramid
 run test_occl_pyramid_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_occl_pyramid >/dev/null"
+# the occlusion tests' sphere rectangles made 4 corners at a time are the corner-by-corner ones; the control is off by an ulp
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_occl_rect.c build/native/libthree.a -lGLESv2 -lz -lm -o build/test/test_occl_rect
+run test_occl_rect ./build/test/test_occl_rect
+run test_occl_rect_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_occl_rect >/dev/null"
 # t3_graph_version moves on adds, removes, reparents and the layers setter, not on moves; the control must fail
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_graph_version.c build/native/libthree.a -lz -lm -o build/test/test_graph_version
 run test_graph_version ./build/test/test_graph_version

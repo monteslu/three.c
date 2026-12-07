@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.51"
+#define T3_VERSION "0.187.52"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1581,6 +1581,15 @@ const t3_material *t3_extension_material(const t3_extension_ctx *c);
  * LightsNode lights in the render camera's view). Values a hook derives from a camera follow it. */
 const t3_camera *t3_extension_camera(const t3_extension_ctx *c);
 #define T3_EXTENSION_CAMERA 1
+/* the program being filled, its renderer and that renderer's render: a draw hook whose values for a program depend only
+ * on inputs it can compare may keep, per (renderer, render stamp, program), what it set for that program's last draw
+ * and skip setting the same again (the program keeps what was set: uniforms until set again, and with a render hook
+ * the textures until the render ends). The program pointer is the program's while it lives; the stamp changes with
+ * every render of the renderer (a render, a depth render, each shadow map). */
+const void *t3_extension_program(const t3_extension_ctx *c);
+const t3_renderer *t3_extension_renderer(const t3_extension_ctx *c);
+uint32_t t3_extension_render_stamp(const t3_extension_ctx *c);
+#define T3_EXTENSION_PROGRAM 1
 /* uniform "ext.<name>" from n floats: 1 to 4 for a float or vector, 9 for a
  * mat3 (column-major), 16 for a mat4. false when the program has no such
  * uniform (also when the driver optimised it out) or n does not fit it */

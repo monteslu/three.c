@@ -5,6 +5,16 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.52 (2026-12-07)
+
+### Changed
+- **A walk's frustum tests are made a block of 4 spheres at a time as it first reads them** (`src/renderer.c` `cull_lazy`, `vis_lazy`): a render's walk of the flattened scene, and a depth views call's first view, tested every sphere of the scene before walking (`cull_flat_to`), though a walk reads only the entries it reaches shown. Slop New York's scene has 21,609 spheres and its walks reach about 3,000 shown entries (1,000 in view). The same answers, each block tested exactly as before (`T3_TEST_CULL_EAGER=1` tests every sphere first, as before).
+- **Occlusion rectangles 4 corners at a time** (`sphere_box_rect`): a sphere's box corners through the occlusion camera, its rectangle's extremes and its eye test, with every lane's sums in the corner loop's order; the same rectangle bit for bit (`test/test_occl_rect.c` against the corner loop on a million random spheres; control `T3_TEST_CONTROL=1`; `T3_TEST_OCCL_RECT_SCALAR=1` uses the corner loop).
+- **WebGPU instance records are made again in place** (`src/gen_wgpu.c` `t3_wgpu_instance_record`): a record whose columns keep their places (the same stride and inputs) is made again into its own allocation, only its new rows and the rows each input's version moved written (a fixed-size copy a row), where every column of every row was copied anew into a new allocation with a library copy a row. Ember Throne's meadow made its scatter's records again each frame: 0.84 ms of its main thread to 0.05 (`T3_TEST_IREC_COLUMNS=1` copies column by column, as before; `test_wgpu_instance_record` both ways).
+
+### Added
+- `t3_extension_program`, `t3_extension_renderer` and `t3_extension_render_stamp` (`T3_EXTENSION_PROGRAM`): the program a draw hook fills, its renderer and that renderer's render, so a hook whose values for a program follow from a key it can name (the material) sets them once a render for each key a program meets (cartwheel-engine's foliage, surfaces, rim light, skin shading and gi parts do).
+
 ## v0.187.51 (2026-12-07)
 
 ### Changed

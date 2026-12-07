@@ -821,6 +821,9 @@ struct t3_extension_ctx { t3_renderer *r; t3_gen_gl *gl; const t3_material *m; c
 const t3_object *t3_extension_object(const t3_extension_ctx *c) { return c->o; }
 const t3_camera *t3_extension_camera(const t3_extension_ctx *c) { return c->r->ext_cam; }
 const t3_material *t3_extension_material(const t3_extension_ctx *c) { return c->m; }
+const void *t3_extension_program(const t3_extension_ctx *c) { return c->gl; }
+const t3_renderer *t3_extension_renderer(const t3_extension_ctx *c) { return c->r; }
+uint32_t t3_extension_render_stamp(const t3_extension_ctx *c) { return c->r->stamp; }
 /* bytes into a group's mirror, marking it dirty only when they change (a
  * shared group then uploads, or streams, only when its values do) */
 /* (hooks set a few words a call, many calls a draw: compared and copied word by word here, where the library's
@@ -1738,7 +1741,7 @@ static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera
     }
     return;
   }
-  if (batched) cull_flat_to(&r->shadow_frustum, f, f->svis);
+  if (batched) cull_lazy(f, &r->shadow_frustum, true);
   bool rec = r->cast_record;
   if (rec) { r->cast_flat = f; r->cast_list_n = 0; }
   /* (T3_TEST_DEPTH_VIEWS_STALE=1: only the casters in the first view recorded, a test's control that must fail) */
@@ -1748,7 +1751,7 @@ static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera
     t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
     int k = f->sph[i];
-    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->svis[k] : -1;
+    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? vis_lazy(f, k, true) : -1;
     if (in_frustum >= 0) in_frustum = inst_live(f, i, in_frustum);
     if (rec && o->cast_shadow && (!stale || in_frustum != 0) && (o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH || o->type == T3_BATCHED_MESH)) {
       if (r->cast_list_n == r->cast_list_cap) {

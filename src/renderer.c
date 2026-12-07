@@ -2229,6 +2229,10 @@ typedef struct {
   int *qof; uint32_t *ichk;
   int *skin, nskin, skincap; /* the entries that are skinned meshes (depth passes update their skeletons) */
   uint8_t *svis; /* a shadow pass's frustum test, as vis */
+  /* the frustum tests are made 4 spheres at a time when a walk first reads a block of 4 (cull_lazy): the render (vcull,
+   * scull) each block was last tested for, and the frustum and serial of the render's test */
+  uint32_t *vblk, *sblk; int bcap;
+  const t3_frustum *vfr, *sfr; uint32_t vser, sser;
   bool spheres_valid; /* the arrays match the current world */
 } scene_flat;
 
@@ -2286,6 +2290,12 @@ static void flat_add(scene_flat *f, t3_object *o) {
       f->wv = realloc(f->wv, (size_t)f->scap * sizeof(uint32_t));
       f->sobj = realloc(f->sobj, (size_t)f->scap * sizeof(int));
       T3_CHECK_ALLOC(f->sobj);
+      int nb = f->scap / 4 + 1;
+      f->vblk = realloc(f->vblk, (size_t)nb * sizeof(uint32_t));
+      f->sblk = realloc(f->sblk, (size_t)nb * sizeof(uint32_t));
+      T3_CHECK_ALLOC(f->vblk); T3_CHECK_ALLOC(f->sblk);
+      for (int b = f->bcap; b < nb; b++) f->vblk[b] = f->sblk[b] = 0;
+      f->bcap = nb;
       T3_CHECK_ALLOC(f->cx); T3_CHECK_ALLOC(f->cy); T3_CHECK_ALLOC(f->cz); T3_CHECK_ALLOC(f->rad); T3_CHECK_ALLOC(f->vis);
       T3_CHECK_ALLOC(f->wv);
     }
@@ -2482,7 +2492,50 @@ static void cull_flat_to(const t3_frustum *fr, scene_flat *f, uint8_t *vis) {
     for (int k = 0; k < 4; k++) vis[i + k] = !(rejected >> k & 1);
   }
 }
-static void cull_flat(t3_renderer *r, scene_flat *f) { cull_flat_to(&r->frustum, f, f->vis); }
+/* The same tests made when a walk first reads a block of 4 spheres: a walk reads the spheres of the entries it reaches
+ * shown, a few thousand of a city's tens of thousands (the rest sit under hidden groups), and each block is tested
+ * exactly as cull_flat_to tests it. cull_lazy starts a render's tests (the spheres' padding zeroed, a new serial: every
+ * block untested), vis_lazy answers sphere k. T3_TEST_CULL_EAGER=1: every sphere tested at the start, as before (a
+ * reference) */
+static uint32_t cull_serial;
+static bool cull_eager(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_CULL_EAGER") != NULL;
+  return v;
+}
+static void cull_lazy(scene_flat *f, const t3_frustum *fr, bool shadow) {
+  if (cull_eager()) { cull_flat_to(fr, f, shadow ? f->svis : f->vis); return; }
+  int n = f->ns;
+  while (n & 3) { f->cx[n] = f->cy[n] = f->cz[n] = f->rad[n] = 0; n++; }
+  if (++cull_serial == 0) {   /* (wrapped: every block's serial cleared, none can match a new one by chance) */
+    for (int b = 0; b < f->bcap; b++) f->vblk[b] = f->sblk[b] = 0;
+    cull_serial = 1;
+  }
+  if (shadow) f->sfr = fr, f->sser = cull_serial;
+  else f->vfr = fr, f->vser = cull_serial;
+}
+static inline int vis_lazy(scene_flat *f, int k, bool shadow) {
+  uint8_t *vis = shadow ? f->svis : f->vis;
+  if (cull_eager()) return vis[k];
+  uint32_t *blk = shadow ? f->sblk : f->vblk, ser = shadow ? f->sser : f->vser;
+  int b = k >> 2;
+  if (blk[b] != ser) {
+    const t3_plane *pl = (shadow ? f->sfr : f->vfr)->planes;
+    int i = b * 4;
+    t3v4 cx = v4_load(f->cx + i), cy = v4_load(f->cy + i), cz = v4_load(f->cz + i);
+    t3v4 neg = -v4_load(f->rad + i);
+    t3m4 out = { 0, 0, 0, 0 };
+    for (int p = 0; p < 6; p++) {
+      t3v4 d = v4_set1(pl[p].normal.x) * cx + v4_set1(pl[p].normal.y) * cy + v4_set1(pl[p].normal.z) * cz +
+               v4_set1(pl[p].constant);
+      out |= d < neg;
+    }
+    unsigned rejected = m4_bits(out);
+    for (int q = 0; q < 4; q++) vis[i + q] = !(rejected >> q & 1);
+    blk[b] = ser;
+  }
+  return vis[k];
+}
 
 /* the depth's max and min pyramids (level k: each texel the farthest / nearest of a 2^k square of the grid), made
  * again on the first test after each t3_renderer_set_occlusion (the embedder sets it each frame, the grid refilled
@@ -2672,7 +2725,7 @@ static bool occl_box_hidden(const t3_occlusion *oc, const t3_object *o, const t3
  * false when one reaches the eye (w <= 1e-4). Each corner's clip values are the products of the matrix with the
  * corner's coordinates summed in the same order as the plain loop, so the same answers; the products of each
  * coordinate's two values are made once, not once a corner */
-static inline bool sphere_box_rect(const float *m, float cx, float cy, float cz, float rad, float *rx0, float *ry0, float *rx1, float *ry1) {
+static inline bool sphere_box_rect_scalar(const float *m, float cx, float cy, float cz, float rad, float *rx0, float *ry0, float *rx1, float *ry1) {
   const float px[2] = { cx + -rad, cx + rad }, py[2] = { cy + -rad, cy + rad }, pz[2] = { cz + -rad, cz + rad };
   float xw[2], yw[2], zw[2], xx[2], yx[2], zx[2], xy[2], yy[2], zy[2];
   for (int s = 0; s < 2; s++) {
@@ -2690,6 +2743,45 @@ static inline bool sphere_box_rect(const float *m, float cx, float cy, float cz,
   }
   *rx0 = x0, *ry0 = y0, *rx1 = x1, *ry1 = y1;
   return true;
+}
+/* the sphere's box corners through m: the rectangle they span (false when a corner reaches the eye). The 8 corners 4 at
+ * a time: each lane's sums in the scalar order, the same quotients, and the extremes of the same values (a signed zero
+ * may come out as the other zero, which no rectangle's texels tell apart). T3_TEST_OCCL_RECT_SCALAR=1: one corner at a
+ * time (the reference) */
+static int occl_rect_scalar = -1;
+static inline bool sphere_box_rect(const float *m, float cx, float cy, float cz, float rad, float *rx0, float *ry0, float *rx1, float *ry1) {
+  if (occl_rect_scalar < 0) occl_rect_scalar = getenv("T3_TEST_OCCL_RECT_SCALAR") != NULL;
+  if (occl_rect_scalar) return sphere_box_rect_scalar(m, cx, cy, cz, rad, rx0, ry0, rx1, ry1);
+  const float px0 = cx + -rad, px1 = cx + rad, py0 = cy + -rad, py1 = cy + rad, pz0 = cz + -rad, pz1 = cz + rad;
+  /* lanes: corners (a, b) = (0,0) (1,0) (0,1) (1,1); the two halves d = 0 and d = 1 */
+  const t3v4 X = { px0, px1, px0, px1 }, Y = { py0, py0, py1, py1 };
+  const t3v4 sw = v4_set1(m[3]) * X + v4_set1(m[7]) * Y, sx_ = v4_set1(m[0]) * X + v4_set1(m[4]) * Y,
+             sy_ = v4_set1(m[1]) * X + v4_set1(m[5]) * Y;
+  const float zw[2] = { m[11] * pz0, m[11] * pz1 }, zx[2] = { m[8] * pz0, m[8] * pz1 }, zy[2] = { m[9] * pz0, m[9] * pz1 };
+  t3v4 lo_x = v4_set1(1e30f), hi_x = v4_set1(-1e30f), lo_y = lo_x, hi_y = hi_x;
+  for (int d = 0; d < 2; d++) {
+    t3v4 w = sw + v4_set1(zw[d]) + v4_set1(m[15]);
+    if (m4_bits(w <= v4_set1(1e-4f))) return false;
+    t3v4 sx = (sx_ + v4_set1(zx[d]) + v4_set1(m[12])) / w, sy = (sy_ + v4_set1(zy[d]) + v4_set1(m[13])) / w;
+    lo_x = v4_select(sx < lo_x, sx, lo_x), hi_x = v4_select(sx > hi_x, sx, hi_x);
+    lo_y = v4_select(sy < lo_y, sy, lo_y), hi_y = v4_select(sy > hi_y, sy, hi_y);
+  }
+  float x0 = lo_x[0], x1 = hi_x[0], y0 = lo_y[0], y1 = hi_y[0];
+  for (int k = 1; k < 4; k++) {
+    x0 = lo_x[k] < x0 ? lo_x[k] : x0, x1 = hi_x[k] > x1 ? hi_x[k] : x1;
+    y0 = lo_y[k] < y0 ? lo_y[k] : y0, y1 = hi_y[k] > y1 ? hi_y[k] : y1;
+  }
+  *rx0 = x0, *ry0 = y0, *rx1 = x1, *ry1 = y1;
+  return true;
+}
+/* (test/test_occl_rect.c: the 4-wide rectangle against the corner-by-corner one; wrong: a control whose rectangle
+ * leaves out its last corner) */
+bool t3__sphere_box_rect_test(const float *m, const float c[4], float out[4], int mode);
+bool t3__sphere_box_rect_test(const float *m, const float c[4], float out[4], int mode) {
+  if (mode == 0) return sphere_box_rect_scalar(m, c[0], c[1], c[2], c[3], &out[0], &out[1], &out[2], &out[3]);
+  bool ok = sphere_box_rect(m, c[0], c[1], c[2], c[3], &out[0], &out[1], &out[2], &out[3]);
+  if (mode == 2 && ok) out[2] = nextafterf(out[2], 0);
+  return ok;
 }
 /* a world sphere wholly behind what the occlusion depth holds (rad already grown by the depth's grow) */
 static bool occl_sphere_hidden(const t3_occlusion *oc, float cx, float cy, float cz, float rad) {
@@ -2764,8 +2856,12 @@ static void occlude_flat(t3_renderer *r, scene_flat *f) {
 static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layers) {
   scene_flat *f = flatten_scene(root);
   bool batched = f->spheres_valid;
-  if (batched) cull_flat(r, f);
   bool occl = batched && r->occl && r->occl->depth && r->occl->camera == r->camera;
+  if (batched) {
+    cull_lazy(f, &r->frustum, false);
+    /* (the bulk occlusion reference reads every sphere's answer: every block tested first) */
+    if (occl && occl_bulk()) for (int k = 0; k < f->ns; k += 4) vis_lazy(f, k, false);
+  }
   if (occl && occl_bulk()) { occlude_flat(r, f); occl = false; }
   for (int i = 0; i < f->n;) {
     t3_object *o = f->obj[i];
@@ -2774,7 +2870,7 @@ static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layer
      * are still projected, as three.js's projectObject */
     if (!(o->layers & camera_layers)) { i++; continue; }
     int k = f->sph[i];
-    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->vis[k] : -1;
+    int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? vis_lazy(f, k, false) : -1;
     if (in_frustum >= 0) in_frustum = inst_live(f, i, in_frustum);
     if (in_frustum > 0 && occl) { occlude_one(r, f, k); in_frustum = f->vis[k]; }
     project_one(r, o, in_frustum);

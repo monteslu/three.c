@@ -278,6 +278,15 @@ that fills it:
   (`t3_extension_camera` is the render's). What it sets holds for the
   render's draws the draw hook does not set again, so the draw hook sets
   only what differs between objects. The draw hook is still needed.
+- A draw hook whose values for a program follow from a key it can name (the
+  material, a flag of the object) and from state that holds for a whole
+  render can set them once for each key a program meets in a render:
+  `t3_extension_program(c)`, `t3_extension_renderer(c)` and
+  `t3_extension_render_stamp(c)` (0.187.52) name the program, its renderer
+  and that renderer's render, and a program keeps what was set (uniforms
+  until set again; with a render hook, textures until the render ends), so a
+  hook that remembers the key of each program's last fill may return at once
+  when it meets it again.
 - Meshes with an extension are not auto-instanced: each object is its own
   draw, so its values are its own. `t3_renderer_set_extension_batching(r,
   name, true)` says the extension's hook reads nothing of the object (only
@@ -593,7 +602,12 @@ For an embedder that composes three.c's drawing with its own:
   (`T3_TEST_INST_EAGER=1` and `T3_TEST_OCCL_BULK=1`: every mesh, as before).
   The views of `t3_renderer_render_depth_views` after the first test only the
   casters the first view listed and leave one out by its sphere without
-  reading it (`T3_TEST_CAST_SKIP_OFF=1`: read every one).
+  reading it (`T3_TEST_CAST_SKIP_OFF=1`: read every one). Since 0.187.52 a
+  walk's frustum tests are made a block of 4 spheres at a time as it first
+  reads a block, not over every sphere of the scene before it: the same
+  answers for the few thousand entries a city's walk reaches, without testing
+  the tens of thousands under hidden groups (`T3_TEST_CULL_EAGER=1`: every
+  sphere first, as before).
 
 Several pieces follow r187's own code:
 
