@@ -1389,6 +1389,9 @@ static int instance_runs_mode(void) {
 }
 void t3__instance_runs_test(int mode) { instance_runs_m = mode; }
 #define T3__IRUNS_MAX 32
+#define IRUNS_GROW 1.1f    /* a block's sphere grown by this in the tests (see below) */
+#define IRUNS_SUPER 8      /* blocks a super-block bounds */
+#define IRUNS_SUPERS(nb) (((nb) + IRUNS_SUPER - 1) / IRUNS_SUPER)
 #define T3__IRUNS_SPLIT 32768.0   /* triangles: a run is split only around more than this many out of view */
 int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f, bool (*hidden)(void *user, const float c[3], float rad),
                       void *user, uint32_t key, int tris, const int **runs) {
@@ -1423,7 +1426,7 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
         im->_iblkw_geometry != g || im->_iblkw_bounds != im->_iblk_bounds || !o->_world_version) {
       if (im->_iblkw_n < nb) {
         free(im->_iblkw);
-        im->_iblkw = malloc(sizeof(float) * 4 * (size_t)nb);
+        im->_iblkw = malloc(sizeof(float) * 4 * (size_t)(nb + IRUNS_SUPERS(nb)));
         T3_CHECK_ALLOC(im->_iblkw);
         im->_iblkw_n = nb;
       }
@@ -1437,6 +1440,26 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
         w[2] = e[2] * q[0] + e[6] * q[1] + e[10] * q[2] + e[14];
         w[3] = q[3] * sc;
       }
+      /* after the blocks: each run of IRUNS_SUPER blocks' grown spheres bounded by one (a margin over rounding), so a
+       * run wholly out of view, wholly in view, or hidden by the occlusion depth is decided once for its blocks */
+      float *S = im->_iblkw + 4 * nb;
+      for (int b0 = 0; b0 < nb; b0 += IRUNS_SUPER) {
+        int b1 = b0 + IRUNS_SUPER < nb ? b0 + IRUNS_SUPER : nb;
+        float lo[3] = { INFINITY, INFINITY, INFINITY }, hi[3] = { -INFINITY, -INFINITY, -INFINITY };
+        for (int b = b0; b < b1; b++) {
+          const float *w = im->_iblkw + 4 * b;
+          float rr = w[3] * IRUNS_GROW;
+          for (int k = 0; k < 3; k++) { if (w[k] - rr < lo[k]) lo[k] = w[k] - rr; if (w[k] + rr > hi[k]) hi[k] = w[k] + rr; }
+        }
+        float *u = S + 4 * (b0 / IRUNS_SUPER), rad = 0;
+        for (int k = 0; k < 3; k++) u[k] = (lo[k] + hi[k]) * 0.5f;
+        for (int b = b0; b < b1; b++) {
+          const float *w = im->_iblkw + 4 * b;
+          float dx = w[0] - u[0], dy = w[1] - u[1], dz = w[2] - u[2], d = sqrtf(dx * dx + dy * dy + dz * dz) + w[3] * IRUNS_GROW;
+          if (d > rad) rad = d;
+        }
+        u[3] = rad * 1.0001f + 1e-5f * (fabsf(u[0]) + fabsf(u[1]) + fabsf(u[2]) + rad) + 1e-4f;
+      }
       im->_iblkw_world = o->_world_version, im->_iblkw_ver = im->_iblk_ver, im->_iblkw_count = n, im->_iblkw_geometry = g;
       im->_iblkw_bounds = im->_iblk_bounds;
     }
@@ -1444,11 +1467,35 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
     int *R = im->_iruns;
     /* the sphere grows by a tenth: a vertex program may move its vertices a little past the geometry's own bounds
      * (wind in foliage), as it may past the mesh's sphere when the mesh is culled as a whole */
-    float grow = mode == 2 ? 0.33f : 1.1f;
+    float grow = mode == 2 ? 0.33f : IRUNS_GROW;
+    /* (T3_TEST_IRUNS_FLAT=1: every block tested on its own, a test's reference) */
+    static int flat = -1;
+    if (flat < 0) flat = getenv("T3_TEST_IRUNS_FLAT") != NULL;
+    bool sup = mode == 1 && !flat && nb > IRUNS_SUPER;
+    const float *S = im->_iblkw + 4 * nb;
+    bool sin = inside;   /* the current run of blocks wholly in view */
     for (int b = 0; b < nb; b++) {
+      if (sup && b % IRUNS_SUPER == 0) {
+        const float *u = S + 4 * (b / IRUNS_SUPER);
+        sin = inside;
+        if (!inside) {
+          /* wholly outside a plane: none of its blocks is in view; inside every one: each is */
+          bool out = false, all = true;
+          for (int k = 0; k < 6; k++) {
+            const t3_plane *p = &f->planes[k];
+            float d = p->normal.x * u[0] + p->normal.y * u[1] + p->normal.z * u[2] + p->constant;
+            if (d < -u[3]) { out = true; break; }
+            if (d < u[3]) all = false;
+          }
+          if (out) { b += IRUNS_SUPER - 1; continue; }
+          sin = all;
+        }
+        /* hidden whole: each of its blocks is (its rectangle within the run's, no nearer) */
+        if (hidden && hidden(user, u, u[3])) { b += IRUNS_SUPER - 1; continue; }
+      }
       const float *w = im->_iblkw + 4 * b;
       t3_sphere s = { t3_v3(w[0], w[1], w[2]), w[3] * grow };
-      if (!inside && !t3_frustum_intersects_sphere(f, s)) continue;
+      if (!sin && !t3_frustum_intersects_sphere(f, s)) continue;
       if (hidden && mode != 2 && hidden(user, w, s.radius)) continue;
       int i0 = b * B, i1 = i0 + B < n ? i0 + B : n;
       /* instances out of view between two runs are drawn with them unless they hold more triangles than a draw of its

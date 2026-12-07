@@ -584,7 +584,16 @@ For an embedder that composes three.c's drawing with its own:
   frame of several renders: an InstancedMesh's culling sphere is then checked
   against its instances once a frame (at the frame's first render, and for a
   mesh hidden then, at the render that finds it shown) instead of at every
-  render. r187 recomputes it only on `computeBoundingSphere`.
+  render. r187 recomputes it only on `computeBoundingSphere`. Since 0.187.51 a
+  mesh is checked when a render's walk first reaches it shown in the frame,
+  not all of them at the frame's first render: a mesh under a hidden group
+  (a city's tree cells out of range) is not read at all. The walk also tests
+  the occlusion depth (`t3_renderer_set_occlusion`) only for the meshes it
+  reaches shown and on the camera's layers, the ones whose answer is read
+  (`T3_TEST_INST_EAGER=1` and `T3_TEST_OCCL_BULK=1`: every mesh, as before).
+  The views of `t3_renderer_render_depth_views` after the first test only the
+  casters the first view listed and leave one out by its sphere without
+  reading it (`T3_TEST_CAST_SKIP_OFF=1`: read every one).
 
 Several pieces follow r187's own code:
 
@@ -695,7 +704,10 @@ What else it does:
   view is one draw, and a mesh with `frustum_culled` off or a bounding sphere
   set by hand is drawn whole. The runs a render finds for a mesh are kept for
   its other passes and groups in that render, and a block covering more than
-  16 x 16 texels of the occlusion depth is not tested against it. Instances out of view draw nothing, so the picture is the
+  16 x 16 texels of the occlusion depth is not tested against it. Since
+  0.187.51 every 8 blocks are bounded by one sphere too, tested first: a run
+  of blocks wholly out of view, wholly in view or hidden is decided once
+  (`T3_TEST_IRUNS_FLAT=1`: each block on its own). Instances out of view draw nothing, so the picture is the
   same to the bit; what goes is their vertex work, which RDNA3's Vulkan driver
   does not cull in the shader as its GL driver does (a city's trees and
   buildings seen from above: about a fifth of the triangles of a 1080p frame).

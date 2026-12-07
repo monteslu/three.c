@@ -366,6 +366,7 @@ struct t3_renderer {
   bool views_frame;   /* (WebGPU: a view whose stream data waits for the last view's write) */
   void *cast_flat;
   int *cast_list; int cast_list_n, cast_list_cap;
+  uint8_t *cast_ok;   /* each listed caster left out by its sphere alone when outside a view (gen_collect_casters) */
   GLuint cast_inst_vbo;
   GLuint batch_vbo;   /* the instance buffer batched draws read: inst_vbo, or cast_inst_vbo while casters draw */
   uint8_t *cast_stage; size_t cast_stage_n, cast_stage_cap;
@@ -573,6 +574,7 @@ void t3_renderer_destroy(t3_renderer *r) {
   free(r->inst);
   free(r->ccand);
   free(r->cast_list);
+  free(r->cast_ok);
   free(r->cinst);
   if (gl && r->inst_vbo) glDeleteBuffers(1, &r->inst_vbo);
   if (gl && r->cast_inst_vbo) glDeleteBuffers(1, &r->cast_inst_vbo);
@@ -1162,8 +1164,12 @@ static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool
       gg->instance_color_bound = im->instance_color != NULL;
       im->_gl = gg;
     }
-    bind_vao(r, gg->vao);
-    if (gg->refreshed != draw_epoch) { refresh_attributes(g); gg->refreshed = draw_epoch; }
+    /* (bound when asked, or for an index buffer sent again: ELEMENT_ARRAY_BUFFER is VAO state. A program's own VAO
+     * (use_named_geometry) is bound after this, so the instanced mesh's own is not bound for it in between) */
+    t3_attribute *ix = g->index;
+    bool refresh = gg->refreshed != draw_epoch;
+    if (bind || (refresh && ix && ix->_gl && ((attribute_gl *)ix->_gl)->version != ix->version)) bind_vao(r, gg->vao);
+    if (refresh) { refresh_attributes(g); gg->refreshed = draw_epoch; }
     instance_buffer(im->instance_matrix, im->count);
     if (im->instance_color) instance_buffer(im->instance_color, im->count);
   }
@@ -1176,7 +1182,13 @@ static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool
  * rest when the geometry changes. false when the geometry lacks one of them (the draw is skipped, as r187 would
  * draw garbage). */
 static bool use_named_geometry(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_gen_gl *gl) {
-  for (int i = 0; i < gl->n_named; i++) {
+  /* the names checked when the program's VAO was made: a VAO kept for this program on the geometry as it is (a named
+   * attribute set again moves the geometry's version, which drops the VAOs) needs no check by name */
+  const geometry_gl *g0 = o->type == T3_INSTANCED_MESH ? ((const t3_instanced_mesh *)o)->_gl : g->_gl;
+  bool known = false;
+  if (g0 && g0->geometry_version == g->version)
+    for (int k = 0; k < g0->pv_n && !known; k++) known = g0->pv[k].program == gl && g0->pv[k].name == gl->program;
+  for (int i = 0; i < gl->n_named && !known; i++) {
     t3_attribute *a = t3_geometry_get_named_attribute(g, gl->named[i].name);
     if (!a || a->type != T3_FLOAT32) return false;
     if (a->mesh_per_attribute && o->type != T3_INSTANCED_MESH) return false;
@@ -2212,6 +2224,9 @@ typedef struct {
    * list's); iscal[i] marks entry i an instanced mesh hidden then, which a later render of the frame that finds it shown
    * tests the scalar way (its sphere taken then, from its instances as they are) */
   uint32_t inst_frame; uint8_t *iscal;
+  /* qof[i]: entry i's place in inst (-1: not an instanced mesh); ichk[q]: the frame mark instanced entry q was last
+   * checked in (t3_renderer_begin_frame's frames: each is checked when a walk first reaches it shown, inst_live) */
+  int *qof; uint32_t *ichk;
   int *skin, nskin, skincap; /* the entries that are skinned meshes (depth passes update their skeletons) */
   uint8_t *svis; /* a shadow pass's frustum test, as vis */
   bool spheres_valid; /* the arrays match the current world */
@@ -2238,6 +2253,8 @@ static void flat_add(scene_flat *f, t3_object *o) {
     f->sph = realloc(f->sph, (size_t)f->cap * sizeof *f->sph);
     f->geo = realloc(f->geo, (size_t)f->cap * sizeof *f->geo);
     f->iscal = realloc(f->iscal, (size_t)f->cap);
+    f->qof = realloc(f->qof, (size_t)f->cap * sizeof *f->qof);
+    T3_CHECK_ALLOC(f->qof);
     T3_CHECK_ALLOC(f->obj); T3_CHECK_ALLOC(f->end); T3_CHECK_ALLOC(f->sph); T3_CHECK_ALLOC(f->geo); T3_CHECK_ALLOC(f->iscal);
   }
   int i = f->n++;
@@ -2255,6 +2272,7 @@ static void flat_add(scene_flat *f, t3_object *o) {
   f->sph[i] = -1;
   f->geo[i] = NULL;
   f->iscal[i] = 0;
+  f->qof[i] = -1;
   if (sphere_kind(o)) {
     if (f->ns + 4 > f->scap) {
       f->scap = f->scap ? f->scap * 2 : 256;
@@ -2285,12 +2303,16 @@ static void flat_add(scene_flat *f, t3_object *o) {
         f->iattr = realloc(f->iattr, (size_t)f->instcap * sizeof *f->iattr);
         f->iver = realloc(f->iver, (size_t)f->instcap * sizeof *f->iver);
         f->icount = realloc(f->icount, (size_t)f->instcap * sizeof *f->icount);
+        f->ichk = realloc(f->ichk, (size_t)f->instcap * sizeof *f->ichk);
+        T3_CHECK_ALLOC(f->ichk);
         T3_CHECK_ALLOC(f->inst); T3_CHECK_ALLOC(f->iattr); T3_CHECK_ALLOC(f->iver); T3_CHECK_ALLOC(f->icount);
       }
       const t3_instanced_mesh *im = (const t3_instanced_mesh *)o;
       f->iattr[f->ninst] = im->instance_matrix;
       f->iver[f->ninst] = im->instance_matrix ? im->instance_matrix->version : 0;
       f->icount[f->ninst] = im->count;
+      f->ichk[f->ninst] = 0;
+      f->qof[i] = f->ninst;
       f->inst[f->ninst++] = i;
     }
     f->geo[i] = g;
@@ -2331,12 +2353,32 @@ void t3_renderer_begin_frame(t3_renderer *r) {
   (void)r;
   if (++t3__frame_mark == 0) t3__frame_mark = 1;
 }
+static bool inst_eager(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_INST_EAGER") != NULL;
+  return v;
+}
+/* entry i, reached shown by a walk: an instanced mesh not yet checked this frame is checked now (its instances, count
+ * and world as when its sphere was taken), its sphere taken again when they changed. Returns the walk's batched frustum
+ * answer, or -1 (test it the scalar way) when the sphere was just taken again: the answer came from the old one */
+static inline int inst_live(scene_flat *f, int i, int in_frustum) {
+  int q = f->qof[i];
+  if (q < 0 || !f->inst_frame || f->inst_frame != t3__frame_mark || f->ichk[q] == t3__frame_mark || inst_eager()) return in_frustum;
+  f->ichk[q] = t3__frame_mark;
+  if (!inst_changed(f, q)) return in_frustum;
+  inst_refresh(f, q);
+  return -1;
+}
 static void flat_instances(scene_flat *f) {
   /* once a frame when the embedder marks frames: later renders of the frame keep the spheres (an entry hidden at the
    * frame's check is tested the scalar way by a render that finds it shown: iscal) */
   bool once = t3__frame_mark && !inst_per_pass();
   if (once && f->inst_frame == t3__frame_mark) return;
   f->inst_frame = once ? t3__frame_mark : 0;
+  /* once a frame: each instanced entry checked when a walk first reaches it shown (inst_live), not all of them here:
+   * most of a large scene's instanced meshes sit under hidden groups (a city's tree cells out of range), and the check
+   * reads three places of each mesh that are rarely in cache. T3_TEST_INST_EAGER=1: all of them here, as before */
+  if (once && !inst_eager()) return;
   /* first every shown entry's test alone, with no branch on what it finds: each reads three places of its mesh (the
    * mesh's walk fields, its instance fields, its instance attribute) that are rarely in cache, and a loop that
    * branches on each answer before reading the next entry waits for those reads one entry at a time; this one lets
@@ -2626,19 +2668,36 @@ static bool occl_box_hidden(const t3_occlusion *oc, const t3_object *o, const t3
   return occl_hidden(oc, x0, y0, x1, y1, zmin);
 }
 
+/* the screen rectangle of a sphere's box (centre c, half side rad) through the clip matrix m: its 8 corners projected,
+ * false when one reaches the eye (w <= 1e-4). Each corner's clip values are the products of the matrix with the
+ * corner's coordinates summed in the same order as the plain loop, so the same answers; the products of each
+ * coordinate's two values are made once, not once a corner */
+static inline bool sphere_box_rect(const float *m, float cx, float cy, float cz, float rad, float *rx0, float *ry0, float *rx1, float *ry1) {
+  const float px[2] = { cx + -rad, cx + rad }, py[2] = { cy + -rad, cy + rad }, pz[2] = { cz + -rad, cz + rad };
+  float xw[2], yw[2], zw[2], xx[2], yx[2], zx[2], xy[2], yy[2], zy[2];
+  for (int s = 0; s < 2; s++) {
+    xw[s] = m[3] * px[s], yw[s] = m[7] * py[s], zw[s] = m[11] * pz[s];
+    xx[s] = m[0] * px[s], yx[s] = m[4] * py[s], zx[s] = m[8] * pz[s];
+    xy[s] = m[1] * px[s], yy[s] = m[5] * py[s], zy[s] = m[9] * pz[s];
+  }
+  float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
+  for (int c = 0; c < 8; c++) {
+    int a = c & 1, b = c >> 1 & 1, d = c >> 2 & 1;
+    float w = xw[a] + yw[b] + zw[d] + m[15];
+    if (w <= 1e-4f) return false;
+    float sx = (xx[a] + yx[b] + zx[d] + m[12]) / w, sy = (xy[a] + yy[b] + zy[d] + m[13]) / w;
+    x0 = sx < x0 ? sx : x0, x1 = sx > x1 ? sx : x1, y0 = sy < y0 ? sy : y0, y1 = sy > y1 ? sy : y1;
+  }
+  *rx0 = x0, *ry0 = y0, *rx1 = x1, *ry1 = y1;
+  return true;
+}
 /* a world sphere wholly behind what the occlusion depth holds (rad already grown by the depth's grow) */
 static bool occl_sphere_hidden(const t3_occlusion *oc, float cx, float cy, float cz, float rad) {
   const float *m = oc->view_proj.e;
   float wc = m[3] * cx + m[7] * cy + m[11] * cz + m[15];
   if (wc - rad <= 0.5f) return false;   /* reaching the eye or behind it */
-  float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
-  for (int c = 0; c < 8; c++) {
-    float px = cx + (c & 1 ? rad : -rad), py = cy + (c & 2 ? rad : -rad), pz = cz + (c & 4 ? rad : -rad);
-    float w = m[3] * px + m[7] * py + m[11] * pz + m[15];
-    if (w <= 1e-4f) return false;
-    float sx = (m[0] * px + m[4] * py + m[8] * pz + m[12]) / w, sy = (m[1] * px + m[5] * py + m[9] * pz + m[13]) / w;
-    x0 = sx < x0 ? sx : x0, x1 = sx > x1 ? sx : x1, y0 = sy < y0 ? sy : y0, y1 = sy > y1 ? sy : y1;
-  }
+  float x0, y0, x1, y1;
+  if (!sphere_box_rect(m, cx, cy, cz, rad, &x0, &y0, &x1, &y1)) return false;
   /* (a block over more than 16 x 16 texels is kept untested: few that large are hidden, and each costs its texels) */
   if ((x1 - x0) * (y1 - y0) * 0.25f * (float)oc->w * (float)oc->h > 256) return false;
   return occl_hidden(oc, x0, y0, x1, y1, wc - rad);
@@ -2655,32 +2714,29 @@ bool t3__occl_block_hidden(void *user, const float c[3], float rad) {
 }
 /* the spheres in view that the occlusion depth says are hidden: vis cleared (t3_renderer_set_occlusion); a plain mesh
  * whose sphere is not, tested again by its box */
-static void occlude_flat(t3_renderer *r, scene_flat *f) {
-  const t3_occlusion *oc = r->occl;
-  const float *m = oc->view_proj.e;
+static bool occl_box_on(void) {
   static int box = -1;
   if (box < 0) { const char *e = getenv("T3_TEST_OCCL_BOX"); box = !(e && *e == '0'); }
-  for (int k = 0; k < f->ns; k++) {
-    if (!f->vis[k]) continue;
+  return box;
+}
+/* sphere k (in view) hidden by the occlusion depth? (vis[k] cleared, counted) */
+static void occlude_one(t3_renderer *r, scene_flat *f, int k) {
+  const t3_occlusion *oc = r->occl;
+  const float *m = oc->view_proj.e;
+  bool box = occl_box_on();
+  {
+    if (!f->vis[k]) return;
     float cx = f->cx[k], cy = f->cy[k], cz = f->cz[k], rad = f->rad[k] + oc->grow;
     /* the sphere's nearest depth along that camera's axis (a perspective clip w is the view depth) */
     float wc = m[3] * cx + m[7] * cy + m[11] * cz + m[15];
     float dist = wc;
-    if (wc - rad <= 0.5f && !box) continue;   /* reaching the eye or behind it */
+    if (wc - rad <= 0.5f && !box) return;   /* reaching the eye or behind it */
     r->occl_tested++;
     bool hidden = false;
     if (wc - rad > 0.5f) {
     /* the sphere's box corners in the depth's clip space: the rectangle they span */
-    float x0 = 1e30f, y0 = 1e30f, x1 = -1e30f, y1 = -1e30f;
-    bool behind = false;
-    for (int c = 0; c < 8 && !behind; c++) {
-      float px = cx + (c & 1 ? rad : -rad), py = cy + (c & 2 ? rad : -rad), pz = cz + (c & 4 ? rad : -rad);
-      float w = m[3] * px + m[7] * py + m[11] * pz + m[15];
-      if (w <= 1e-4f) { behind = true; break; }
-      float sx = (m[0] * px + m[4] * py + m[8] * pz + m[12]) / w, sy = (m[1] * px + m[5] * py + m[9] * pz + m[13]) / w;
-      x0 = sx < x0 ? sx : x0, x1 = sx > x1 ? sx : x1, y0 = sy < y0 ? sy : y0, y1 = sy > y1 ? sy : y1;
-    }
-    hidden = !behind && occl_hidden(oc, x0, y0, x1, y1, dist - rad);
+    float x0, y0, x1, y1;
+    hidden = sphere_box_rect(m, cx, cy, cz, rad, &x0, &y0, &x1, &y1) && occl_hidden(oc, x0, y0, x1, y1, dist - rad);
     }
     /* not hidden by its sphere: a large plain mesh by its box (an instanced mesh's instances have no one box). Only past
      * OCCL_BOX_RADIUS: a vertex program may move a mesh's vertices off its geometry (wind, a billboard turned to the eye,
@@ -2694,12 +2750,23 @@ static void occlude_flat(t3_renderer *r, scene_flat *f) {
     if (hidden) { f->vis[k] = 0; r->occl_culled++; }
   }
 }
+/* T3_TEST_OCCL_BULK=1: every sphere in view tested before the walk, as before (a reference): the walk tests only the
+ * entries it reaches shown and on the camera's layers, the ones whose answer is read */
+static bool occl_bulk(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_OCCL_BULK") != NULL;
+  return v;
+}
+static void occlude_flat(t3_renderer *r, scene_flat *f) {
+  for (int k = 0; k < f->ns; k++) occlude_one(r, f, k);
+}
 
 static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layers) {
   scene_flat *f = flatten_scene(root);
   bool batched = f->spheres_valid;
   if (batched) cull_flat(r, f);
-  if (batched && r->occl && r->occl->depth && r->occl->camera == r->camera) occlude_flat(r, f);
+  bool occl = batched && r->occl && r->occl->depth && r->occl->camera == r->camera;
+  if (occl && occl_bulk()) { occlude_flat(r, f); occl = false; }
   for (int i = 0; i < f->n;) {
     t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
@@ -2708,6 +2775,8 @@ static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layer
     if (!(o->layers & camera_layers)) { i++; continue; }
     int k = f->sph[i];
     int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->vis[k] : -1;
+    if (in_frustum >= 0) in_frustum = inst_live(f, i, in_frustum);
+    if (in_frustum > 0 && occl) { occlude_one(r, f, k); in_frustum = f->vis[k]; }
     project_one(r, o, in_frustum);
     i++;
   }

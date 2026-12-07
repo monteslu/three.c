@@ -58,9 +58,13 @@ run test_cull_caches_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless
 # instanced culling spheres checked once a frame with t3_renderer_begin_frame; the control checks every render (must fail)
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_inst_frame.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_inst_frame
 run test_inst_frame env EGL_PLATFORM=surfaceless ./build/test/test_inst_frame
+# (the instanced meshes checked all at once at the frame's first render, as before 0.187.50: the same answers)
+run test_inst_frame_eager env T3_TEST_INST_EAGER=1 EGL_PLATFORM=surfaceless ./build/test/test_inst_frame
 run test_inst_frame_control sh -c "! T3_TEST_INST_PER_PASS=1 EGL_PLATFORM=surfaceless ./build/test/test_inst_frame >/dev/null"
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_occlusion.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_occlusion
 run test_occlusion env EGL_PLATFORM=surfaceless ./build/test/test_occlusion
+# (every sphere in view tested before the walk, as before 0.187.50: the same answers)
+run test_occlusion_bulk env T3_TEST_OCCL_BULK=1 EGL_PLATFORM=surfaceless ./build/test/test_occlusion
 run test_occlusion_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_occlusion >/dev/null"
 run test_occlusion_box_control sh -c "! T3_TEST_OCCL_BOX=0 EGL_PLATFORM=surfaceless ./build/test/test_occlusion >/dev/null"
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_depth_cull.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_depth_cull

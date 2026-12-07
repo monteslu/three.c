@@ -1707,21 +1707,38 @@ static void gen_collect_caster(t3_renderer *r, t3_object *o, const t3_camera *sc
  * frustum tested over its sphere arrays 4 at a time (the same answers as in_shadow_frustum) */
 /* (t3_renderer_render_depth_views: the first view's walk records the visible entries that may cast, the others draw
  * from that list, culled by their own frustum, in the same order) */
+/* T3_TEST_CAST_SKIP_OFF=1: the replays read every listed caster, as before (a reference) */
+static bool no_cast_skip(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_CAST_SKIP_OFF") != NULL;
+  return v;
+}
 static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera *sc) {
   (void)sc;
   /* (a replay only over the flattened scene the list was taken from, as it stands: else the walk) */
   bool replay = r->cast_replay && r->cast_flat == (void *)&g_flat && g_flat.root == root && g_flat.graph_epoch == t3__graph_epoch;
   scene_flat *f = replay ? &g_flat : flatten_scene(root);
   bool batched = f->spheres_valid;
-  if (batched) cull_flat_to(&r->shadow_frustum, f, f->svis);
   if (replay) {
+    /* (the recorded casters' spheres alone tested, each as cull_flat_to tests it) */
+    const t3_plane *pl = r->shadow_frustum.planes;
     for (int q = 0; q < r->cast_list_n; q++) {
       int i = r->cast_list[q], k = f->sph[i];
+      if (batched && k >= 0) {
+        float cx = f->cx[k], cy = f->cy[k], cz = f->cz[k], neg = -f->rad[k];
+        bool in = true;
+        for (int p = 0; p < 6; p++) in &= !(pl[p].normal.x * cx + pl[p].normal.y * cy + pl[p].normal.z * cz + pl[p].constant < neg);
+        f->svis[k] = in;
+        /* (out of this view: nothing drawn, the object not read; an instanced mesh is checked by the recording walk) */
+        if (!in && r->cast_ok[q] && !f->iscal[i] && !no_cast_skip()) continue;
+      }
       t3_object *o = f->obj[i];
-      gen_collect_caster(r, o, sc, batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->svis[k] : -1);
+      int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->svis[k] : -1;
+      gen_collect_caster(r, o, sc, in_frustum >= 0 ? inst_live(f, i, in_frustum) : in_frustum);
     }
     return;
   }
+  if (batched) cull_flat_to(&r->shadow_frustum, f, f->svis);
   bool rec = r->cast_record;
   if (rec) { r->cast_flat = f; r->cast_list_n = 0; }
   /* (T3_TEST_DEPTH_VIEWS_STALE=1: only the casters in the first view recorded, a test's control that must fail) */
@@ -1732,12 +1749,20 @@ static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera
     if (!o->visible) { i = f->end[i]; continue; }
     int k = f->sph[i];
     int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? f->svis[k] : -1;
+    if (in_frustum >= 0) in_frustum = inst_live(f, i, in_frustum);
     if (rec && o->cast_shadow && (!stale || in_frustum != 0) && (o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH || o->type == T3_BATCHED_MESH)) {
       if (r->cast_list_n == r->cast_list_cap) {
         r->cast_list_cap = r->cast_list_cap ? r->cast_list_cap * 2 : 1024;
         r->cast_list = realloc(r->cast_list, (size_t)r->cast_list_cap * sizeof *r->cast_list);
-        T3_CHECK_ALLOC(r->cast_list);
+        r->cast_ok = realloc(r->cast_ok, (size_t)r->cast_list_cap);
+        T3_CHECK_ALLOC(r->cast_list); T3_CHECK_ALLOC(r->cast_ok);
       }
+      /* (a view of the replays leaves this caster out by its sphere alone, without reading the object, when the walk's
+       * test is the one gen_collect_caster reads: frustum culled, its geometry the sphere's, no shadow geometry of its
+       * own; none of that changes between the views of one call) */
+      const t3_mesh *cm = (const t3_mesh *)o;
+      r->cast_ok[r->cast_list_n] = (uint8_t)(k >= 0 && cm->geometry == f->geo[i] && o->frustum_culled &&
+                                              !(cm->shadow_geometry && cm->shadow_geometry != cm->geometry));
       r->cast_list[r->cast_list_n++] = i;
     }
     gen_collect_caster(r, o, sc, in_frustum);

@@ -5,6 +5,16 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.51 (2026-12-07)
+
+### Changed
+- **The scene walk reads only what it draws** (`src/renderer.c`): an InstancedMesh's culling sphere is checked against its instances when a render's walk first reaches it shown in the frame (`inst_live`), not all of them at the frame's first render, so a mesh under a hidden group is not read at all; and the occlusion depth (`t3_renderer_set_occlusion`) is tested for the meshes the walk reaches shown and on the camera's layers, not for every sphere in view before the walk. Slop New York holds 16,806 tree InstancedMeshes in 200 m cells, about 95% of them under hidden cells: both had been read every frame. The same answers for every mesh drawn (`T3_TEST_INST_EAGER=1` and `T3_TEST_OCCL_BULK=1` do it the old way; `test_inst_frame` and `test_occlusion` run both ways).
+- **A depth views call's later views read only the casters the first listed** (`gen_collect_casters`): each tests its listed casters' spheres alone (not every sphere of the scene), and leaves a caster out of view without reading the object when the first view's answer is the one the caster test reads (frustum culled, its own geometry, no shadow geometry); `T3_TEST_CAST_SKIP_OFF=1` reads every one.
+- **Instance runs decide 8 blocks at once** (`t3__instance_runs`): every 8 blocks of instances are bounded by one sphere (a margin over rounding), tested first against the frustum (wholly out: skipped; wholly in: its blocks need no frustum test) and the occlusion depth (hidden: its blocks are). `T3_TEST_IRUNS_FLAT=1` tests each block on its own; `test_instance_runs` holds the picture.
+- **The occlusion tests project a sphere's box with half the multiplies** (`sphere_box_rect`): each coordinate's two products made once, summed in the same order, so the same rectangle.
+- **GLES: an InstancedMesh drawn through a program's own VAO binds that VAO alone** (`use_geometry_bind`, `use_named_geometry`): the mesh's own VAO was bound first on every draw (a second bindVertexArray, dear in a browser), and the named attributes were looked up by name every draw; now the mesh's VAO is bound only to send an index again, and a program whose VAO is kept on the geometry as it is needs no lookup.
+- Slop New York in Chromium on an RX 7600 at automatic clocks (the Steam Machine), the whole benchmark route, with engine 0.110.2's other parts: WebGPU main thread 6.16 / 6.04 to 5.24 / 5.24 ms a frame, frame 6.69 / 6.55 to 5.74 / 5.74 ms; GL main thread median 5.09 / 5.03 to 4.79 / 4.78 ms (mean 5.5 unchanged: its long frames wait on the GPU process). The route's pictures byte for byte on WebGPU and GL.
+
 ## v0.187.50 (2026-12-07)
 
 ### Changed
