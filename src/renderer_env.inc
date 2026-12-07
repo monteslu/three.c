@@ -611,6 +611,23 @@ static void gen_background(t3_renderer *r, t3_scene *scene, const t3_camera *cam
   it.object = &mesh->base;
   it.geometry = mesh->geometry;
   it.material = mesh->materials[0];
+  /* over a depth prepass of this scene (t3_renderer_set_prepass_loaded): the background is drawn only where the prepass
+   * drew nothing (its depth, the far plane, equals the clear there), not under what the prepass drew, which the colour
+   * draws of the same meshes then cover: the same picture without shading the background behind the whole scene. Not
+   * when the prepass drew a mesh whose colour draw writes no colour (the background shows through it). Not with
+   * reversed depth (the background's depth is the near plane there). T3_TEST_BG_DEPTH_OFF=1: drawn over every pixel
+   * as before (the control) */
+  static int bg_all = -1;
+  if (bg_all < 0) { const char *e = getenv("T3_TEST_BG_DEPTH_OFF"); bg_all = e && atoi(e); }
+  if (r->pp_loaded && r->pp_n > 0 && !r->pp_nocolor && !r->reversed_depth && !bg_all) {
+    if (!r->bg_tested) {
+      r->bg_tested = t3_material_clone(it.material);
+      r->bg_tested->depth_test = true;
+      r->bg_tested->depth_write = false;
+    }
+    it.material = r->bg_tested;
+    r->info.background_tested = 1;
+  }
   it.gen_off = -1;
 #ifdef T3_WGPU
   if (r->wgpu) { wgpu_draw_prog(r, &it, cam, gl, it.material, NULL); r->aux.bg = NULL; return; }

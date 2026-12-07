@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.50 (2026-12-07)
+
+### Changed
+- **The background over a depth prepass is drawn only where it shows** (`src/renderer_env.inc` `gen_background`): a colour render over a prepass of its own (`t3_renderer_set_prepass_loaded`) draws the scene's background texture depth tested, so it is left out wherever the prepass drew a mesh, whose colour draw covers that pixel anyway. The same picture, byte for byte, without shading the sky behind the whole scene: about 0.15 ms of a 780M's frame at 1080p in a forest (a cube background drawn with no depth test, as r187 draws it, shaded every pixel). Not when the prepass drew a mesh with colorWrite off (the background shows through it), nor with reversed depth. `t3_render_info.background_tested` (new) is 1 when a render drew it so; `T3_TEST_BG_DEPTH_OFF=1` draws it over every pixel as before.
+- Test `test_background_prepass_gl` (new, in `test/run.sh`): the colour render over the prepass draws the colour render's picture alone byte for byte over three frames with the background depth tested, the background over the whole prepass's depth with every mesh hidden is missing where the prepass drew, and a box with colorWrite off keeps the background everywhere; control `T3_TEST_CONTROL=1` (the background drawn everywhere) must fail.
+
 ## v0.187.49 (2026-12-06)
 
 ### Fixed

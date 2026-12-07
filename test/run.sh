@@ -332,6 +332,11 @@ run test_prepass_depth_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfac
 # depth from every draw, counted as none loaded, and leave every opaque draw's depth unwritten: both must fail)
 run test_prepass_depth_gl_write_control sh -c "! T3_TEST_PREPASS_DEPTH_WRITE=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_depth_gl >/dev/null 2>&1"
 run test_prepass_depth_gl_loaded_control sh -c "! T3_TEST_PREPASS_LOADED_ALL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_depth_gl >/dev/null 2>&1"
+# the background over a depth prepass is depth tested (drawn where the prepass drew nothing), the same picture;
+# control: drawn over every pixel as before (T3_TEST_BG_DEPTH_OFF) must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_background_prepass_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_background_prepass_gl
+run test_background_prepass_gl env EGL_PLATFORM=surfaceless ./build/test/test_background_prepass_gl
+run test_background_prepass_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_background_prepass_gl >/dev/null 2>&1"
 # a project's own program table with three.c's core table: the same picture as the full table
 if [ -d build/gen-programs ] && ls build/gen-programs/standard+map+nearest.gl.json >/dev/null 2>&1; then
   T3_TABLE=core ./build.sh >/dev/null 2>&1

@@ -560,6 +560,14 @@ For an embedder that composes three.c's drawing with its own:
   (`T3_PREPASS_LOADED`). `t3_render_info.prepass_loaded` counts those draws.
   `T3_TEST_PREPASS_DEPTH_WRITE=1` writes depth from every colour draw, as
   before.
+- Since 0.187.50 a colour render over a prepass of its own
+  (`t3_renderer_set_prepass_loaded`) draws the scene's background texture depth
+  tested: only where the prepass drew nothing, since the colour draws of the
+  meshes it drew cover the rest. The same picture, without shading the
+  background (r187 draws it with no depth test) behind the whole scene. Not
+  when the prepass drew a mesh with colorWrite off, nor with reversed depth.
+  `t3_render_info.background_tested` says it was; `T3_TEST_BG_DEPTH_OFF=1`
+  draws it everywhere as before. `test/test_background_prepass_gl.c`.
 - Texture update ranges (`t3_texture_add_update_range`, r187's
   `Texture.addUpdateRange`, in components): the next upload after a version
   bump sends only the texels they cover, on GLES and WebGPU, when the GPU

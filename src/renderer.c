@@ -159,6 +159,7 @@ struct t3_renderer {
   unsigned gq_frame[4];
   int gq_head, gq_count;
   t3_mesh *bg_sphere;     /* r187 Background.js's sphere */
+  t3_material *bg_tested; /* its material depth tested, over a depth prepass (gen_background) */
   void *pm187;            /* r187's PMREM generator state (renderer_env.inc) */
   t3_scene *env_scene;    /* the scene being rendered (its environment intensity / rotation) */
 
@@ -388,6 +389,7 @@ struct t3_renderer {
    * colour draws now load its depth (t3_renderer_set_prepass_loaded, or the prepass inside the colour render) */
   uint64_t *pp_keys;
   uint32_t pp_cap, pp_n;
+  bool pp_nocolor;   /* the last prepass drew a mesh whose colour draw writes no colour (gen_background keeps its background) */
   bool pp_loaded, pp_inline, pp_nowrite;   /* pp_nowrite: the draw being made writes no depth (GLES) */
   /* triangle culling (WebGPU, renderer_wgpu.inc tc_prepare): the least triangles a culled draw has (0 off, -1 the
    * default), and each opaque item's culling job in the render being drawn (-1: none) with its cull mode */
@@ -520,6 +522,7 @@ void t3_renderer_destroy(t3_renderer *r) {
   tu_forget_all();
   if (r->info.gpu_timer_supported == 1) glDeleteQueries(4, r->gq);
   t3_release(r->bg_sphere);
+  t3_release(r->bg_tested);
   for (int i = 0; i < 2; i++) t3_release(r->vp_rt[i]);
   t3_release(r->vp_sampler);
   free(r->backpass.items);
@@ -3200,8 +3203,10 @@ static uint64_t pp_key(const render_item *it) {
 static void pp_reset(t3_renderer *r) {
   if (r->pp_n && r->pp_keys) memset(r->pp_keys, 0, sizeof *r->pp_keys * r->pp_cap);
   r->pp_n = 0;
+  r->pp_nocolor = false;
 }
 static void pp_add(t3_renderer *r, const render_item *it) {
+  if (!it->material->color_write) r->pp_nocolor = true;
   if (it->batch_count > 0) return;   /* (an auto-instanced batch: its members may differ between renders) */
   if ((r->pp_n + 1) * 2 > r->pp_cap) {
     uint32_t oc = r->pp_cap, nc = oc ? oc * 2 : 1024;
@@ -3398,6 +3403,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->stamp++;
   r->info.frame++;
   r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = r->info.instances_culled = r->info.triangle_cull_draws = r->info.triangle_cull_tested = 0;
+  r->info.background_tested = 0;
   r->pp_inline = false;
 
   r->environment = scene->environment;
