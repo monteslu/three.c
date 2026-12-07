@@ -1356,10 +1356,27 @@ static t3_gen_gl *gen_prepass_program(t3_renderer *r, const t3_object *o, const 
  * colour program. The colour program with its colour masked off ran its whole vertex stage (every varying the
  * fragment stage reads) and, unless the driver drops what writes no colour, its fragment work for nothing.
  * (The prepass inside the colour render, t3_renderer_set_prepass_layers, draws the colour program's prepared item.) */
+/* A prepass draw with no depth program of its own (an alpha-tested or alpha-to-coverage material, a skinned mesh, ...)
+ * takes its colour program built with its colour reduced to the alpha (t3_gen_params.alpha_only, t3_gen_gl_build): the
+ * same depth from the same statements, without the lighting the driver otherwise ran for nothing. Kept beside the
+ * colour program (gen_program_p's list, by its params); one that does not build leaves the colour program drawing.
+ * T3_TEST_PREPASS_ALPHA_OFF=1: the colour program, as before. */
+static bool prepass_alpha_off(void) {
+  static int off = -1;
+  if (off < 0) { const char *e = getenv("T3_TEST_PREPASS_ALPHA_OFF"); off = e && atoi(e); }
+  return off;
+}
 static t3_gen_gl *gl_pass_pick(t3_renderer *r, const render_item *it) {
   t3_gen_gl *gl = r->depth_prepass ? gen_prepass_program(r, it->object, it->geometry, it->material, it->batch_count > 0) : NULL;
   if (gl) { r->info.prepass_depth++; return gl; }
-  return gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+  gl = gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+  if (gl && r->depth_prepass && !r->rendering_shadows && !prepass_alpha_off()) {
+    t3_gen_params prm = gl->params;
+    prm.alpha_only = 1;
+    t3_gen_gl *a = gen_program_p(r, gl->src, gl->encode, prm);
+    if (a && a->complete) { r->info.prepass_alpha++; return a; }
+  }
+  return gl;
 }
 /* T3_GEN_DUMP (debug: every draw block on stderr), read once rather than per item and per draw */
 static bool gen_dump(void) {

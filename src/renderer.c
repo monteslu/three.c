@@ -3569,6 +3569,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->info.frame++;
   r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = r->info.instances_culled = r->info.triangle_cull_draws = r->info.triangle_cull_tested = 0;
   r->info.background_tested = 0;
+  r->info.prepass_alpha = 0;
   r->pp_inline = false;
 
   r->environment = scene->environment;

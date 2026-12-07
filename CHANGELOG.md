@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.53 (2026-12-07)
+
+### Changed
+- **A GLES depth prepass no longer runs the lighting of the draws it makes with their colour programs** (`src/renderer_gen.inc` `gl_pass_pick`, `src/gen_program.c` `alpha_only_output`): a prepass draw with no depth program of its own (an alpha-tested or alpha-to-coverage material such as a leaf card, a skinned mesh) drew its colour program with colour writes off, and Mesa's radeonsi compiled and ran its whole lighting anyway. It now draws that program built with its one output reduced to its alpha (`fragColor = vec4( 0.0, 0.0, 0.0, ( <its value> ).w )`): the discard, its alpha test, any `gl_FragDepth` and the alpha that alpha to coverage reads are the same statements, so the depth is the same to the bit, and the compiler drops everything that only fed the colour. The variant is built beside the colour program the first time a prepass draws it (`t3_gen_params.alpha_only`); a program with more than one output keeps its text. `t3_render_info.prepass_alpha` counts those draws; `T3_TEST_PREPASS_ALPHA_OFF=1` draws the colour program as before. WebGPU is unchanged (its drivers drop the work from the colour target's write mask). Ember Throne's GL prepass on a Radeon 780M at 2600 MHz, per-draw GPU timers: the alpha-tested draws 0.60 to 0.34 ms where play starts and 1.40 to 0.90 ms in the wood, the prepass 1.22 to 0.99 and 2.13 to 1.61 ms (the colour pass within the noise of those runs); on the Steam Machine's RX 7600 (automatic clocks, interleaved) the whole GL frame 4.63 to 4.38 ms where play starts and 3.99 to 3.84 ms in the wood; the same frames.
+- Test `test_prepass_alpha_gl` (new, in `test/run.sh`, table `pptab`): a floor and a box cut by an alpha-tested map, the prepass then the colour render over its depth draw the colour render's picture alone byte for byte over three frames, the box's prepass draw made by the alpha-only program; controls `T3_TEST_CONTROL=1` (three.c's `T3_TEST_PREPASS_ALPHA_WRONG`: the variant's discards dropped too, the floor behind the box's holes lost) and `T3_TEST_PREPASS_ALPHA_OFF=1` must fail. Rendering notes (`docs/r187-renderer.md`).
+
 ## v0.187.52 (2026-12-07)
 
 ### Changed

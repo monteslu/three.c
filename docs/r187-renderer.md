@@ -577,6 +577,17 @@ For an embedder that composes three.c's drawing with its own:
   when the prepass drew a mesh with colorWrite off, nor with reversed depth.
   `t3_render_info.background_tested` says it was; `T3_TEST_BG_DEPTH_OFF=1`
   draws it everywhere as before. `test/test_background_prepass_gl.c`.
+- Since 0.187.53 a GLES prepass draw that has no depth program of its own (an
+  alpha-tested or alpha-to-coverage material, a skinned mesh) draws its colour
+  program built with its colour reduced to its alpha (`fragColor = vec4( 0.0,
+  0.0, 0.0, ( <its value> ).w )`): the discard, its alpha test, a
+  `gl_FragDepth` and the alpha that alpha to coverage reads are the same
+  statements, and the compiler drops the lighting that only fed the colour
+  (Mesa's radeonsi compiled all of it even with colour writes off; WebGPU
+  drivers drop it on their own from the colour target's write mask).
+  `t3_render_info.prepass_alpha` counts those draws;
+  `T3_TEST_PREPASS_ALPHA_OFF=1` draws the colour program as before.
+  `test/test_prepass_alpha_gl.c`.
 - Texture update ranges (`t3_texture_add_update_range`, r187's
   `Texture.addUpdateRange`, in components): the next upload after a version
   bump sends only the texels they cover, on GLES and WebGPU, when the GPU

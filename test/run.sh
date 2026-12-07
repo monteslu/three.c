@@ -345,6 +345,20 @@ run test_prepass_depth_gl_loaded_control sh -c "! T3_TEST_PREPASS_LOADED_ALL=1 E
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_background_prepass_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_background_prepass_gl
 run test_background_prepass_gl env EGL_PLATFORM=surfaceless ./build/test/test_background_prepass_gl
 run test_background_prepass_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_background_prepass_gl >/dev/null 2>&1"
+# a GLES prepass draw with no depth program (an alpha-tested box) takes its colour program reduced to its alpha (table
+# pptab): the same picture byte for byte as the colour render alone; the control drops its discards and must fail
+mkdir -p build/test/pptab
+printf 'standard+map+nearest+atest+l1000\n' > build/test/pptab/states.txt
+if node tools/gen-project-table.mjs --name pptab --out build/test/pptab --states build/test/pptab/states.txt \
+     --cache build/test/pptab/cache >/dev/null 2>&1; then
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_prepass_alpha_gl.c build/test/pptab/pptab_gl.c \
+    build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_alpha_gl
+  run test_prepass_alpha_gl env EGL_PLATFORM=surfaceless ./build/test/test_prepass_alpha_gl
+  run test_prepass_alpha_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_alpha_gl >/dev/null 2>&1"
+  run test_prepass_alpha_gl_off_control sh -c "! T3_TEST_PREPASS_ALPHA_OFF=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_alpha_gl >/dev/null 2>&1"
+else
+  echo "FAIL  test_prepass_alpha_gl (gen-project-table)"; fail=1
+fi
 # a project's own program table with three.c's core table: the same picture as the full table
 if [ -d build/gen-programs ] && ls build/gen-programs/standard+map+nearest.gl.json >/dev/null 2>&1; then
   T3_TABLE=core ./build.sh >/dev/null 2>&1

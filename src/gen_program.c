@@ -422,6 +422,36 @@ uint32_t t3_gen_vertex_buffer_count(const t3_gen_program *src) {
   return n;
 }
 
+/* A colour program drawn in a depth prepass (colour writes off) still computed its colour: the driver compiled the
+ * whole lighting even with nothing written (Mesa's radeonsi). params.alpha_only: the program's one output keeps only
+ * its alpha, fragColor = vec4( 0.0, 0.0, 0.0, ( <its value> ).w ), so the compiler drops every statement that only
+ * fed the colour. What decides the depth is untouched: the discard and its alpha test, any gl_FragDepth, and the alpha
+ * that alpha to coverage turns into samples. NULL (the text left as it is) for a program with more than one output or
+ * its output written in more than one place. T3_TEST_PREPASS_ALPHA_WRONG=1 (a test's control): the discards dropped
+ * too, so the prepass writes depth where the colour draw cuts it out. */
+static char *alpha_only_output(const char *ft) {
+  int outs = 0;
+  for (const char *p = ft; (p = strstr(p, " out vec4 ")); p++) outs++;
+  if (outs != 1 || !strstr(ft, "layout( location = 0 ) out vec4 fragColor;")) return NULL;
+  const char *res = strstr(ft, "// result");
+  const char *a = res ? strstr(res, "fragColor = ") : NULL;
+  if (!a || strstr(a + 1, "fragColor = ")) return NULL;
+  if (strstr(ft, "fragColor = ") != a) return NULL;   /* (written before the result) */
+  const char *e = strchr(a, ';');
+  if (!e) return NULL;
+  static int wrong = -1;
+  if (wrong < 0) { const char *w = getenv("T3_TEST_PREPASS_ALPHA_WRONG"); wrong = w && atoi(w); }
+  const char *head = "fragColor = vec4( 0.0, 0.0, 0.0, ( ";
+  size_t pre = (size_t)(a - ft), xl = (size_t)(e - (a + 12));
+  char *out = malloc(strlen(ft) + strlen(head) + 16);
+  if (!out) return NULL;
+  char *d = out;
+  memcpy(d, ft, pre); d += pre;
+  d += sprintf(d, "%s%.*s ).w )", head, (int)xl, a + 12);
+  strcpy(d, e);
+  if (wrong) { int n = 0; out = subst(out, "discard;", ";", &n); }
+  return out;
+}
 t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params params, char *err, size_t errcap) {
   if (src->n_groups > T3_GEN_MAX_GROUPS) { snprintf(err, errcap, "%s: %d groups", src->state, src->n_groups); return NULL; }
   if (t3_gen_texture_count(src) > T3_GEN_MAX_TEXTURES) {
@@ -451,6 +481,10 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
   char *ft = apply_templates(fsrc, src, params, err, errcap);
   free(fsrc);
   if (!ft) { glDeleteShader(v); return NULL; }
+  if (params.alpha_only) {
+    char *ao = alpha_only_output(ft);
+    if (ao) { free(ft); ft = ao; }
+  }
   char *fs = encode ? encode_output(ft, src->state, err, errcap) : NULL;
   if (encode && !fs) { free(ft); glDeleteShader(v); return NULL; }
   GLuint f = compile(GL_FRAGMENT_SHADER, fs ? fs : ft, err, errcap);

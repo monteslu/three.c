@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.52"
+#define T3_VERSION "0.187.53"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1273,6 +1273,9 @@ typedef struct t3_render_info {
   /* 1: the last render drew its background over a depth prepass's depth, depth tested: only where the prepass drew
    * nothing (t3_renderer_set_prepass_loaded; the same picture, the pixels the scene covers left unshaded) */
   unsigned background_tested;
+  /* GLES: draws of the last render's depth prepass made with a colour program reduced to its alpha (a mesh with no
+   * depth program for it: alpha tested, alpha to coverage, skinned; the lighting left out of what the prepass runs) */
+  unsigned prepass_alpha;
 } t3_render_info;
 
 typedef struct t3_renderer t3_renderer;
