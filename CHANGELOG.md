@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.54 (2026-12-07)
+
+### Changed
+- **WebGPU: frame blocks with the same bytes are streamed once, and a group that is a uniform block alone is one bind group for every program** (`src/gen_wgpu.c` `t3_wgpu_stream_shared`, `t3_wgpu_bind_group_ex`): each program streamed its own copy of its frame values (the camera, the render's settings) and bound them through its own bind group, so every program change set the group again though most programs' frame blocks hold the same bytes. A block another program already streamed this stage takes that offset, and programs whose group is that block alone (the same binding and size: group-equivalent layouts) share one bind group, so a program change leaves it bound. Slop New York: setBindGroup 1,387 to 1,071 calls a frame (the frame group's 466 to 149), streamed bytes 637 to 594 KB. The same pictures (`T3_TEST_WGPU_SHARED_OFF=1`: every program's own, as before).
+- **A render's item signatures are taken once a render** (`ro_signature`): its object, material and buffer halves for an item are kept on the item, so the depth prepass and the colour pass of one render do not hash them twice (`T3_TEST_RO_SIG_EVERY=1`: each pass, as before).
+
 ## v0.187.53 (2026-12-07)
 
 ### Changed

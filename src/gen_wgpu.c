@@ -102,6 +102,13 @@ struct t3_wgpu {
   size_t stream_short; /* what the stream lacked since the last begin_frame (draws that got no room): the next one grows by it */
   uint8_t *stage;
   size_t stage_n, stage_cap;
+  /* the frame blocks streamed under this serial (t3_wgpu_stream_shared): another program's block of the same bytes
+   * takes the same offset */
+  struct { uint32_t serial, off, n; uint64_t h; } shared[64];
+  /* the bind groups of a uniform block alone, shared by every program whose group is only that block (the same
+   * binding and size: group-equivalent layouts), so a program change keeps the group bound */
+  struct { uint32_t binding, bytes, gen; WGPUBindGroup bg; } ubg[32];
+  int n_ubg;
   WGPUCommandEncoder enc;
   WGPURenderPassEncoder pass;
   /* submits: one per render (r187's), or deferred until t3_wgpu_flush, or
@@ -346,6 +353,7 @@ void t3_wgpu_destroy(t3_wgpu *w) {
   if (w->mip_noflip) wgpuBufferRelease(w->mip_noflip);
   if (w->mip_flip) wgpuBufferRelease(w->mip_flip);
   for (int i = 0; i < w->n_arenas; i++) vb_drop(w->arenas[i].vb);
+  for (int i = 0; i < w->n_ubg; i++) wgpuBindGroupRelease(w->ubg[i].bg);
   cull_free(w);
   free(w->stage);
   free(w);
@@ -830,6 +838,11 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
   return p;
 }
 
+static bool shared_off(void) {
+  static int v = -1;   /* T3_TEST_WGPU_SHARED_OFF=1: every program's frame block streamed and bound on its own (a reference) */
+  if (v < 0) v = getenv("T3_TEST_WGPU_SHARED_OFF") != NULL;
+  return v;
+}
 /* ── bind groups ────────────────────────────────────────────────────── */
 WGPUBindGroup t3_wgpu_bind_group(t3_wgpu *w, t3_gen_gl *g, int group, WGPUTextureView const *views, WGPUSampler const *samplers) {
   return t3_wgpu_bind_group_ex(w, g, group, views, samplers, 0);
@@ -838,6 +851,27 @@ WGPUBindGroup t3_wgpu_bind_group_ex(t3_wgpu *w, t3_gen_gl *g, int group, WGPUTex
                                     uint32_t ufloat) {
   struct gen_wgpu_prog *wg = g->wg;
   int nt = wg->n_tex[group];
+  /* a group that is its uniform block alone: one bind group for every program with that binding and size */
+  if (!nt && g->bytes[group] && !shared_off()) {
+    bool alone = true;
+    for (int bi = 0; bi < g->n_buffers && alone; bi++) alone = (int)g->buf[bi].point != group;
+    uint32_t binding = g->src->groups[group]->uniform_binding, bytes = g->bytes[group];
+    if (alone) {
+      int k = 0;
+      while (k < w->n_ubg && !(w->ubg[k].binding == binding && w->ubg[k].bytes == bytes)) k++;
+      if (k < w->n_ubg && w->ubg[k].gen == w->stream_gen) return w->ubg[k].bg;
+      if (k < (int)(sizeof w->ubg / sizeof w->ubg[0])) {
+        WGPUBindGroupEntry e = { .binding = binding, .buffer = w->stream, .offset = 0, .size = bytes };
+        WGPUBindGroupDescriptor d = { .layout = group_layout_for(w, g, group, 0), .entryCount = 1, .entries = &e };
+        WGPUBindGroup bg = wgpuDeviceCreateBindGroup(w->dev, &d);
+        w->n_bg_made++;
+        if (k < w->n_ubg) release_bind_group(w->ubg[k].bg);
+        else w->n_ubg++;
+        w->ubg[k].binding = binding, w->ubg[k].bytes = bytes, w->ubg[k].gen = w->stream_gen, w->ubg[k].bg = bg;
+        return bg;
+      }
+    }
+  }
   ufloat = ufloat_bits(wg, group, ufloat);
   for (int i = -1; i < wg->n_bgs[group]; i++) {
     int k = i < 0 ? wg->last_bg[group] : i;
@@ -987,6 +1021,23 @@ uint32_t t3_wgpu_stream_keep(t3_wgpu *w, uint32_t *tok, uint32_t *off, const voi
   uint32_t o = t3_wgpu_stream(w, data, n);
   *tok = w->stream_short == short_before ? w->stage_serial : 0;   /* (no room: not kept) */
   *off = o;
+  return o;
+}
+uint32_t t3_wgpu_stream_shared(t3_wgpu *w, uint32_t *tok, uint32_t *off, const void *data, uint32_t n, bool changed) {
+  if (!changed && *tok && *tok == w->stage_serial) return *off;
+  if (shared_off()) return t3_wgpu_stream_keep(w, tok, off, data, n, true);
+  uint64_t h = 0xCBF29CE484222325ull;
+  const uint8_t *b = data;
+  for (uint32_t i = 0; i < n; i++) h = (h ^ b[i]) * 0x100000001B3ull;
+  int k = (int)((h ^ (h >> 29) ^ n) & 63);
+  if (w->shared[k].serial == w->stage_serial && w->stage_serial && w->shared[k].n == n && w->shared[k].h == h &&
+      !memcmp(w->stage + w->shared[k].off, data, n)) {
+    *tok = w->stage_serial;
+    *off = w->shared[k].off;
+    return *off;
+  }
+  uint32_t o = t3_wgpu_stream_keep(w, tok, off, data, n, true);
+  if (*tok) { w->shared[k].serial = w->stage_serial; w->shared[k].off = o; w->shared[k].n = n; w->shared[k].h = h; }
   return o;
 }
 WGPUBuffer t3_wgpu_stream_buffer(t3_wgpu *w) { return w->stream; }

@@ -42,7 +42,12 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
       /* (what was last streamed is compared where it was streamed: the stage holds it while its serial is the same) */
       bool keep = gl->wtok[gi] && gl->wtok[gi] == t3_wgpu_stage_serial(w) &&
                   (!gl->dirty[gi] || bmode == 2 || (bmode != 1 && !memcmp(t3_wgpu_staged(w, gl->woff[gi]), gl->mirror[gi], gl->bytes[gi])));
-      dyn[nd++] = (struct dynoff){ L->uniform_binding, t3_wgpu_stream_keep(w, &gl->wtok[gi], &gl->woff[gi], gl->mirror[gi], gl->bytes[gi], !keep) };
+      /* (a block of frame values alone, no draw's: another program's block of the same bytes is streamed once and bound
+       * once, its group shared, t3_wgpu_stream_shared and t3_wgpu_bind_group_ex) */
+      bool frame_only = (gl->frame_groups >> gi & 1) && !(gl->draw_groups >> gi & 1);
+      uint32_t o = frame_only ? t3_wgpu_stream_shared(w, &gl->wtok[gi], &gl->woff[gi], gl->mirror[gi], gl->bytes[gi], !keep)
+                              : t3_wgpu_stream_keep(w, &gl->wtok[gi], &gl->woff[gi], gl->mirror[gi], gl->bytes[gi], !keep);
+      dyn[nd++] = (struct dynoff){ L->uniform_binding, o };
       gl->dirty[gi] = false;
     }
     for (int bi = 0; bi < gl->n_buffers; bi++) {
@@ -343,6 +348,11 @@ static uint64_t ro_signature(t3_renderer *r, const render_item *it, uint8_t pass
   for (int i = 0; i < r->wg_mrt_n; i++) RO_H(c, r->wg_mrt_fmt[i]);
   RO_H(c, (uintptr_t)r->wgpu);
   *ctx = ro_mix(c, 0xA0761D6478BD642Full);
+  /* (the rest reads only the item's material, object and geometry: the same for each pass of one render, so taken once
+   * a render an item; T3_TEST_RO_SIG_EVERY=1: every pass, as before) */
+  static int every = -1;
+  if (every < 0) every = getenv("T3_TEST_RO_SIG_EVERY") != NULL;
+  if (!every && it->ro_stamp == r->stamp + 1u) { *plan = ro_mix(it->ro_h, it->ro_v); return it->ro_h; }
   if (ro_test_verify() != 2) RO_H(h, ro_material_sig(it->material));
   RO_H(h, (uint64_t)it->material->side | (uint64_t)o->receive_shadow << 8 | (uint64_t)o->type << 16);
   if (o->type == T3_INSTANCED_MESH) {
@@ -372,6 +382,8 @@ static uint64_t ro_signature(t3_renderer *r, const render_item *it, uint8_t pass
 #undef RO_H
   h = ro_mix(h, 0x94D049BB133111EBull) | 1;
   *plan = ro_mix(h, v);
+  render_item *w = (render_item *)it;
+  w->ro_h = h, w->ro_v = v, w->ro_stamp = r->stamp + 1u;
   return h;
 }
 static uint64_t ro_slot_hash(const t3_object *o, const t3_material *m, const t3_group *grp, uint8_t pass, uint64_t ctx) {

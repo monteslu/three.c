@@ -87,6 +87,9 @@ uint32_t t3_wgpu_stream(t3_wgpu *w, const void *data, uint32_t n);
  * still holds what was written then (*tok), *off again; else streamed anew
  * and *tok / *off updated */
 uint32_t t3_wgpu_stream_keep(t3_wgpu *w, uint32_t *tok, uint32_t *off, const void *data, uint32_t n, bool changed);
+/* t3_wgpu_stream_keep for a block of frame values several programs may hold the same bytes of: streamed once a stage
+ * serial for each distinct content (another program's block of the same bytes takes its offset) */
+uint32_t t3_wgpu_stream_shared(t3_wgpu *w, uint32_t *tok, uint32_t *off, const void *data, uint32_t n, bool changed);
 WGPUBuffer t3_wgpu_stream_buffer(t3_wgpu *w);
 uint32_t t3_wgpu_stage_serial(const t3_wgpu *w);   /* (a stream offset kept with this serial is still valid) */
 const uint8_t *t3_wgpu_staged(const t3_wgpu *w, uint32_t off);   /* (the bytes streamed at off, while the serial holds) */

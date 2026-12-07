@@ -47,6 +47,10 @@ typedef struct {
   /* GLES: the byte offset + 1 of the draw's bone matrices and morph influences in the same stream, packed after
    * the per-draw blocks (0: not staged; the draw writes its own to the draw ring) */
   int buf_at;
+  /* WebGPU: the draw's object and buffer signature halves (renderer_wgpu.inc ro_signature) and the render stamp they were
+   * taken in + 1 (0: none): a depth prepass and the colour pass of one render draw the same item */
+  uint64_t ro_h, ro_v;
+  unsigned ro_stamp;
 } render_item;
 
 typedef struct {
