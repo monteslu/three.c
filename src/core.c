@@ -1393,6 +1393,13 @@ void t3__instance_runs_test(int mode) { instance_runs_m = mode; }
 #define IRUNS_SUPER 8      /* blocks a super-block bounds */
 #define IRUNS_SUPERS(nb) (((nb) + IRUNS_SUPER - 1) / IRUNS_SUPER)
 #define T3__IRUNS_SPLIT 32768.0   /* triangles: a run is split only around more than this many out of view */
+/* T3_TEST_IRUNS_KEY_OLD=1 (a control): a shadow pass leaves the kept runs' key standing, as 0.187.54 did (renderer_wgpu.inc
+ * iruns_key) */
+static bool iruns_old(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_IRUNS_KEY_OLD") != NULL;
+  return v;
+}
 int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f, bool (*hidden)(void *user, const float c[3], float rad),
                       void *user, uint32_t key, int tris, const int **runs) {
   int mode = instance_runs_mode();
@@ -1509,7 +1516,8 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
   if (key) {
     im->_iruns_key = key, im->_iruns_geometry = g, im->_iruns_count = n, im->_iruns_world = o->_world_version;
     im->_iruns_ver = im->instance_matrix->version, im->_iruns_nr = nr;
-  }
+  } else if (!iruns_old())
+    im->_iruns_key = 0;   /* (a view not kept, a shadow pass's: it wrote over the kept runs) */
   *runs = im->_iruns;
   return nr;
 }

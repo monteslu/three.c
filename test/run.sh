@@ -427,6 +427,16 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_SINK_WRONG=1 ./build/test/test_sink_wgpu > /dev/null 2>&1; st=$?; set -e
   if [ $st = 77 ]; then echo "skip  test_sink_wgpu_control (no WebGPU adapter)"
   elif [ $st != 0 ]; then echo "ok    test_sink_wgpu_control"; else echo "FAIL  test_sink_wgpu_control (the control passed)"; fail=1; fi
+  # one render drawn twice draws one picture (a render's kept instance runs are its own: two stamps never share a key, a
+  # shadow pass does not leave them standing); the control keeps 0.187.54's key and must draw two renders apart
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_instance_runs_again.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_instance_runs_again
+  set +e; ./build/test/test_instance_runs_again > build/test/test_instance_runs_again.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_instance_runs_again"; elif [ $st = 77 ]; then echo "skip  test_instance_runs_again (no WebGPU adapter)"
+  else echo "FAIL  test_instance_runs_again"; grep -v '^Warning' build/test/test_instance_runs_again.log; fail=1; fi
+  set +e; T3_TEST_IRUNS_KEY_OLD=1 ./build/test/test_instance_runs_again > /dev/null 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_instance_runs_again_control (no WebGPU adapter)"
+  elif [ $st != 0 ]; then echo "ok    test_instance_runs_again_control"; else echo "FAIL  test_instance_runs_again_control (the control passed)"; fail=1; fi
   # InstancedMeshes partly in view draw the runs of their instances in view (colour and shadow passes): the picture every
   # instance draws, byte for byte, with instances left out; the control shrinks the tested spheres and must fail
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_instance_runs.c \

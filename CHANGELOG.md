@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.55 (2026-12-07)
+
+### Fixed
+- **One render drawn twice draws one picture** (`src/renderer_wgpu.inc` `iruns_key`, `src/core.c` `t3__instance_runs`): a render keeps the instance runs it found for an InstancedMesh (its prepass and colour pass test once) under a key of its renderer and stamp, and that key (0.187.46) was `stamp | 1`, which two stamps share; a render could then take the runs the render before it found for another view, and a shadow pass (whose runs are not kept) wrote over the kept runs without clearing their key. After a camera move, the first render of a scene with a shadow map and InstancedMeshes drew some instances wrong and the next identical render drew them right. The key is now the stamp times an odd number (every stamp its own), and a pass that keeps no runs clears the key. test/test_instance_runs_again.c (six InstancedMeshes under a shadow-casting sun, the camera moved each frame, each frame rendered twice: the two pictures byte for byte); its control (`T3_TEST_IRUNS_KEY_OLD=1`, the old key) draws them apart on 7 of 8 frames. Slop New York's route frames 300 to 4150 every 150 are the same to the bit on WebGPU and GL.
+
 ## v0.187.54 (2026-12-07)
 
 ### Changed

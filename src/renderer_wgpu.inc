@@ -175,6 +175,16 @@ static bool wgpu_bind_groups(t3_renderer *r, t3_gen_gl *gl, const t3_material *m
 }
 
 
+/* the key of a render's instance runs (t3__instance_runs): the renderer and its stamp, never 0 (no key), and another for
+ * every stamp (the stamp times an odd number: a bijection; 0.187.54's stamp | 1 gave two stamps one key, so a render
+ * could take the runs found for the one before it). T3_TEST_IRUNS_KEY_OLD=1: 0.187.54's key (a test's control) */
+static uint32_t iruns_key(const t3_renderer *r) {
+  static int old = -1;
+  if (old < 0) old = getenv("T3_TEST_IRUNS_KEY_OLD") != NULL;
+  if (old) return ((uint32_t)((uintptr_t)r >> 4) * 2654435761u ^ r->stamp) | 1u;
+  uint32_t k = (uint32_t)((uintptr_t)r >> 4) * 2654435761u ^ r->stamp * 0x9E3779B1u;
+  return k ? k : 1;
+}
 /* one draw with program gl; state: the material whose render state (side,
  * depth, blending) applies (a shadow caster's is a copy with r187's shadow
  * side) */
@@ -950,7 +960,7 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
     /* (a view's runs are kept by the renderer and its render's stamp: its prepass and colour pass test once; a point
      * light's faces share a stamp, so shadow passes are not kept) */
     int nr = t3__instance_runs((t3_instanced_mesh *)o, g, r->rendering_shadows ? &r->shadow_frustum : &r->frustum,
-                               occl ? t3__occl_block_hidden : NULL, r, r->rendering_shadows ? 0 : ((uint32_t)((uintptr_t)r >> 4) * 2654435761u ^ r->stamp) | 1u,
+                               occl ? t3__occl_block_hidden : NULL, r, r->rendering_shadows ? 0 : iruns_key(r),
                                P->topology == 0 ? count / 3 : count, &runs);
     if (nr >= 0) {
       if (g->index) t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
