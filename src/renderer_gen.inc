@@ -496,6 +496,7 @@ static GLuint gen_morph_texture(t3_renderer *r, t3_geometry *g) {
   glActiveTexture(GL_TEXTURE0 + 31);
   tu_forget_active();
   glBindTexture(0x8C1A /* GL_TEXTURE_2D_ARRAY */, gg->morph_tex);
+  tu_arr_valid &= ~(1u << 31);
   glTexImage3D(0x8C1A, 0, GL_RGBA32F, w, h, g->morph_count, 0, GL_RGBA, GL_FLOAT, data);
   glTexParameteri(0x8C1A, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
   glTexParameteri(0x8C1A, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -1216,7 +1217,7 @@ static const t3_light *gen_shadow_light(const t3_renderer *r, uint8_t kind, int 
 static void gen_bind_shadow(t3_renderer *r, uint8_t kind, int idx, int unit) {
   const t3_light *l = gen_shadow_light(r, kind, idx);
   struct gen_shadow *s = l ? gen_shadow_of(r, l, false) : NULL;
-  if (s && s->tex) { if (s->cube) tu_bind_cube(unit, s->tex, true); else tu_bind(unit, s->tex, true); }
+  if (s && s->tex) { if (s->cube) tu_bind_cube(unit, s->tex, false); else tu_bind(unit, s->tex, false); }
 }
 
 /* the caster program for an object (r187 draws the shadow pass with an
@@ -1917,45 +1918,47 @@ static void gen_bind_textures_g(t3_renderer *r, t3_gen_gl *gl, const t3_material
 static void gen_bind_textures_g(t3_renderer *r, t3_gen_gl *gl, const t3_material *m, t3_geometry *cur_geometry) {
   for (int i = 0; i < gl->n_textures; i++) {
     uint8_t arg = gl->tex[i].arg;
+    int u = gl->tex[i].unit;   /* (the unit its sampler reads: gl_texture_units) */
     switch (gl->tex[i].kind) {
     case T3_SRC_MAT: {
       const t3_texture *tx = gen_tex(m, arg);
-      if (tx) bind_texture((t3_texture *)tx, i);
+      if (tx) bind_texture((t3_texture *)tx, u);
       break;
     }
-    case T3_SRC_DFG: tu_bind(i, gen_dfg_texture(r), true); break;
+    case T3_SRC_DFG: tu_bind(u, gen_dfg_texture(r), false); break;
     case T3_SRC_VIEWPORT: {   /* transmission's framebuffer copy, this side's */
       t3_render_target *v = r->vp_rt[m && m->side == T3_BACK_SIDE];
       if (v) {
-        tu_bind(i, ((texture_gl *)v->texture->_gl)->tex, true);
+        tu_bind(u, ((texture_gl *)v->texture->_gl)->tex, true);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
       }
       break;
     }
-    case T3_SRC_SHADOW_DIR: case T3_SRC_SHADOW_SPOT: case T3_SRC_SHADOW_POINT: gen_bind_shadow(r, gl->tex[i].kind, arg, i); break;
+    case T3_SRC_SHADOW_DIR: case T3_SRC_SHADOW_SPOT: case T3_SRC_SHADOW_POINT: gen_bind_shadow(r, gl->tex[i].kind, arg, u); break;
     case T3_SRC_BATCH_INDIRECT: case T3_SRC_BATCH_MATRICES:
       if (r->gen_draw_obj && r->gen_draw_obj->type == T3_BATCHED_MESH) {
         const t3_batched_mesh *bm = (const t3_batched_mesh *)r->gen_draw_obj;
-        bind_texture(gl->tex[i].kind == T3_SRC_BATCH_INDIRECT ? bm->indirect_texture : bm->matrices_texture, i);
+        bind_texture(gl->tex[i].kind == T3_SRC_BATCH_INDIRECT ? bm->indirect_texture : bm->matrices_texture, u);
       }
       break;
-    case T3_SRC_IES: if (arg < r->ls.num_spot && r->ls.spot[arg]->ies_map) bind_texture(r->ls.spot[arg]->ies_map, i); break;
+    case T3_SRC_IES: if (arg < r->ls.num_spot && r->ls.spot[arg]->ies_map) bind_texture(r->ls.spot[arg]->ies_map, u); break;
     case T3_SRC_EXT: {   /* (gen_fill_ext has checked it is set) */
       t3_texture *tx = gl->ext_tex[arg].tex;
-      if (tx->is_cube) bind_cube_texture(tx, i); else bind_texture(tx, i);
+      if (tx->is_cube) bind_cube_texture(tx, u); else bind_texture(tx, u);
       break;
     }
     case T3_SRC_ENV: case T3_SRC_BG: case T3_SRC_PMREM: {
       const t3_texture *aux = gl->tex[i].kind == T3_SRC_ENV ? r->aux.env : gl->tex[i].kind == T3_SRC_BG ? r->aux.bg : r->aux.pm_src;
-      if (aux) { if (aux->is_cube) bind_cube_texture((t3_texture *)aux, i); else bind_texture((t3_texture *)aux, i); }
+      if (aux) { if (aux->is_cube) bind_cube_texture((t3_texture *)aux, u); else bind_texture((t3_texture *)aux, u); }
       break;
     }
     case T3_SRC_MORPH: {
       GLuint mt = cur_geometry ? gen_morph_texture(r, cur_geometry) : 0;
-      glActiveTexture(GL_TEXTURE0 + (GLenum)i);
+      glActiveTexture(GL_TEXTURE0 + (GLenum)u);
       tu_forget_active();
       glBindTexture(0x8C1A, mt);
+      tu_arr_valid &= ~(1u << u);
       break;
     }
     default: break;
@@ -2084,6 +2087,70 @@ static void gl_viewport_copy(t3_renderer *r, int which) {
   glGenerateMipmap(GL_TEXTURE_2D);
 }
 
+/* GLES: the buffer each of a program's group blocks (but its per-draw one) is read from. A block whose bytes another
+ * program's buffer holds this render, at the same binding index, is read from that buffer: it is not uploaded, and a
+ * program change leaves the binding where it is. Most of a frame's programs hold the same camera, lights and fog, and
+ * the same values an extension's render hook sets (cartwheel's lighting: clustered lights, cascades), in their frame
+ * groups (Slop New York: 913 of its 965 glBindBufferBase calls a frame came with a program change, each program's in
+ * its own buffers). The bytes are the same, so the draws read the same values. A block is decided again when its
+ * bytes change (dirty) and at a program's first draw of a render; its own buffer is uploaded only when no other holds
+ * the bytes. T3_TEST_GL_CALLS_OLD=1: each program's own buffers, uploaded when dirty, as before. */
+/* (eight bytes a step: a block is a multiple of 16 bytes, std140) */
+static uint32_t gen_hash_bytes(const uint8_t *p, uint32_t n) {
+  uint64_t h = 0x9E3779B97F4A7C15ull;
+  uint32_t i = 0;
+  for (; i + 8 <= n; i += 8) {
+    uint64_t w;
+    memcpy(&w, p + i, 8);
+    h = (h ^ w) * 0x100000001B3ull;
+    h ^= h >> 29;
+  }
+  for (; i < n; i++) h = (h ^ p[i]) * 0x100000001B3ull;
+  return (uint32_t)(h ^ h >> 32);
+}
+static void gen_group_share(t3_renderer *r, t3_gen_gl *gl) {
+  if (t3__gl_calls_old()) { t3_gen_gl_flush(gl); for (int i = 0; i < gl->n_groups; i++) gl->share_ubo[i] = 0; return; }
+  if (r->fblk_stamp != r->stamp) r->fblk_stamp = r->stamp, r->fblk_n = 0;
+  for (int i = 0; i < gl->n_groups; i++) {
+    if (!gl->ubo[i] || i == gl->draw_group || !gl->mirror[i]) continue;
+    if (!gl->dirty[i] && gl->share_stamp[i] == r->stamp && gl->share_ubo[i]) continue;   /* (decided this render, unchanged) */
+    uint32_t n = gl->bytes[i], h = gen_hash_bytes(gl->mirror[i], n);
+    int k = 0, mine = -1;
+    for (; k < r->fblk_n; k++) {
+      struct gen_frame_blk *e = &r->fblk[k];
+      if (e->gl == gl && e->group == i) mine = k;
+      /* (another's buffer holds its mirror's bytes while that group is not dirty: its mirror is what was uploaded) */
+      if (e->gl != gl && e->group == i && e->bytes == n && e->hash == h && !e->gl->dirty[i] && e->gl->share_ubo[i] == e->ubo &&
+          !memcmp(e->gl->mirror[i], gl->mirror[i], n))
+        break;
+    }
+    gl->share_stamp[i] = r->stamp;
+    if (k < r->fblk_n) {   /* another program's buffer holds these bytes: read it, upload nothing */
+      gl->share_ubo[i] = r->fblk[k].ubo;
+      if (gl->dirty[i]) gl->own_clean[i] = false;
+      gl->dirty[i] = false;
+      if (mine >= 0) r->fblk[mine] = r->fblk[--r->fblk_n];   /* (its own buffer is not what it reads now) */
+      continue;
+    }
+    if (gl->dirty[i] || !gl->own_clean[i]) {
+      glBindBuffer(GL_UNIFORM_BUFFER, gl->ubo[i]);
+      glBufferSubData(GL_UNIFORM_BUFFER, 0, (GLsizeiptr)n, gl->mirror[i]);
+      gl->dirty[i] = false;
+      gl->own_clean[i] = true;
+    }
+    gl->share_ubo[i] = gl->ubo[i];
+    if (mine < 0) {
+      if (r->fblk_n == r->fblk_cap) {
+        r->fblk_cap = r->fblk_cap ? r->fblk_cap * 2 : 64;
+        r->fblk = realloc(r->fblk, (size_t)r->fblk_cap * sizeof *r->fblk);
+        T3_CHECK_ALLOC(r->fblk);
+      }
+      mine = r->fblk_n++;
+    }
+    r->fblk[mine] = (struct gen_frame_blk){ gl, gl->ubo[i], h, n, (uint8_t)i };
+  }
+}
+
 static void gen_draw_gl(t3_renderer *r, const render_item *it, const t3_camera *cam, t3_gen_gl *gl, const t3_material *state) {
   t3_object *o = it->object;
   const t3_material *m = it->material;
@@ -2111,12 +2178,13 @@ static void gen_draw_gl(t3_renderer *r, const render_item *it, const t3_camera *
       fprintf(stderr, "\n");
     }
   }
-  t3_gen_gl_flush(gl);
+  gen_group_share(r, gl);   /* (uploads what no buffer holds: t3_gen_gl_flush, but for the blocks another program holds) */
   for (int i = 0; i < gl->n_groups; i++) {
     if (!gl->ubo[i] || i == gl->draw_group) continue;
-    if (r->gen_bound_buf[i] != gl->ubo[i] || r->gen_bound_off[i] != -1) {
-      glBindBufferBase(GL_UNIFORM_BUFFER, (GLuint)i, gl->ubo[i]);
-      r->gen_bound_buf[i] = gl->ubo[i];
+    GLuint b = gl->share_ubo[i] ? gl->share_ubo[i] : gl->ubo[i];
+    if (r->gen_bound_buf[i] != b || r->gen_bound_off[i] != -1) {
+      glBindBufferBase(GL_UNIFORM_BUFFER, (GLuint)i, b);
+      r->gen_bound_buf[i] = b;
       r->gen_bound_off[i] = -1;
     }
   }

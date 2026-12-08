@@ -156,9 +156,14 @@ typedef struct t3_gen_gl {
   struct { GLuint ubo; uint32_t bytes; const char *source, *name; GLuint point; uint8_t kind, group, index; uint8_t *mirror; bool dirty; } buf[T3_GEN_MAX_BUFFERS];
   /* sampler uniforms by manifest texture, set to units 0.. at build */
   int n_textures;
-  struct { GLint loc; const t3_bk_texture_layout *layout; uint8_t kind, arg; } tex[T3_GEN_MAX_TEXTURES];
+  struct { GLint loc; const t3_bk_texture_layout *layout; uint8_t kind, arg, unit; } tex[T3_GEN_MAX_TEXTURES];   /* (unit: GLES, the texture unit its sampler reads) */
   /* the groups the frame ops and the draw ops write (bit per group) */
   uint8_t frame_groups, draw_groups;
+  /* GLES: the buffer each group (but the draw group) is read from this render: its own, or another program's whose block
+   * holds the same bytes (gen_group_share); the render it was decided for; whether its own buffer holds its bytes */
+  GLuint share_ubo[T3_GEN_MAX_GROUPS];
+  unsigned share_stamp[T3_GEN_MAX_GROUPS];
+  bool own_clean[T3_GEN_MAX_GROUPS];
   /* WebGPU: each vertex input's geometry slot or T3_ATTR_IN_* (manifest order) */
   int8_t attr_slot[16];
   /* GLES: the program's own attributes (T3_GEN_MAX_NAMED) and the location each was given */
@@ -204,6 +209,9 @@ typedef struct t3_gen_gl {
  * for frames drawn straight to the screen with no output pass */
 t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params params, char *err, size_t errcap);
 void t3_gen_gl_free(t3_gen_gl *g);
+/* T3_TEST_GL_CALLS_OLD=1: the GLES calls a frame made before 0.187.58 (texture units in manifest order, a program's frame
+ * blocks in its own buffers, ...): the controls of test/test_gl_calls.c */
+bool t3__gl_calls_old(void);
 /* a program's texture bindings over all its groups (at most T3_GEN_MAX_TEXTURES build) */
 uint32_t t3_gen_texture_count(const t3_gen_program *src);
 /* the WebGPU vertex buffers the program binds (gen_wgpu.c t3_wgpu_pipeline): one per geometry attribute, the instance

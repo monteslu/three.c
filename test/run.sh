@@ -338,6 +338,13 @@ run test_prepass_enclosing_gl env EGL_PLATFORM=surfaceless ./build/test/test_pre
 run test_prepass_enclosing_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_enclosing_gl >/dev/null 2>&1"
 # (a limit below the room's and the floor's triangles takes neither: the draw count check must fail)
 run test_prepass_enclosing_gl_limit_control sh -c "! T3_TEST_PREPASS_ENCLOSING=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_enclosing_gl >/dev/null 2>&1"
+# a frame's GL calls inside their budget (counted by wrappers over every GLES 3.0 entry point), no redundant state call,
+# and the old call sequence's picture byte for byte; the controls (budgets one call under, and the old call sequence) must fail
+node test/gl_count_gen.mjs > build/test/gl_count.inc
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src -I build/test test/test_gl_calls.c build/native/libthree.a -ldl -lEGL -lGLESv2 -lz -lm -o build/test/test_gl_calls
+run test_gl_calls env EGL_PLATFORM=surfaceless ./build/test/test_gl_calls
+run test_gl_calls_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_gl_calls >/dev/null 2>&1"
+run test_gl_calls_old_control sh -c "! T3_TEST_GL_CALLS_OLD=1 EGL_PLATFORM=surfaceless ./build/test/test_gl_calls >/dev/null 2>&1"
 # the GLES depth prepass of its own (t3_renderer_render_prepass) with the depth programs, then the colour render over it,
 # draws the colour render's picture byte for byte; the control draws every prepass with the plain caster and must fail
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_prepass_depth_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_depth_gl

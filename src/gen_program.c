@@ -405,6 +405,56 @@ static uint8_t source_kind(const t3_gen_gl *g, const char *s, uint8_t *arg) {
   return t3_gen_source_kind(s, arg);
 }
 
+/* GLES: the texture unit of each of a program's samplers. A texture every program reads from the same source (the
+ * DFG table, a light's shadow map, the environment, an extension's texture of one name, such as a lighting grid) has a
+ * unit of its own for every program: the first program that reads a source gives it the next shared unit down from
+ * T3_GEN_SHARED_UNIT_TOP, so a program change leaves it bound, where the manifest's order put it on whatever unit its
+ * place in each program gave it and every program change bound it again (Slop New York: 693 of its 956 texture binds a
+ * frame were a texture moving to another unit). The material's own textures (and the drawn object's: a BatchedMesh's,
+ * the morph targets') take the units from 0 up. Which unit a sampler reads is the program's own setting, so any
+ * assignment draws the same picture. T3_TEST_GL_CALLS_OLD=1: each sampler on the unit of its manifest place, as before. */
+#define T3_GEN_SHARED_UNIT_TOP 30   /* (31: the renderer's scratch unit, for uploads) */
+#define T3_GEN_SHARED_UNITS 14      /* units 17 to 30 */
+static char shared_unit_key[T3_GEN_SHARED_UNITS][64];
+static int shared_units_n;
+static int shared_units_cap = -1;   /* (how many the context's combined texture units leave room for) */
+static void gl_texture_units(t3_gen_gl *g) {
+  if (shared_units_cap < 0) {
+    GLint mx = 0;
+    glGetIntegerv(0x8B4D /* GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS */, &mx);
+    shared_units_cap = mx >= 32 ? T3_GEN_SHARED_UNITS : 0;
+  }
+  uint32_t used = 0;
+  for (int i = 0; i < g->n_textures; i++) g->tex[i].unit = 255;
+  if (!t3__gl_calls_old())
+    for (int i = 0; i < g->n_textures; i++) {
+      uint8_t k = g->tex[i].kind;
+      const char *so = g->tex[i].layout->source;
+      if (k == T3_SRC_MAT || k == T3_SRC_MORPH || k == T3_SRC_BATCH_INDIRECT || k == T3_SRC_BATCH_MATRICES || k == T3_SRC_NONE || !so ||
+          strlen(so) >= sizeof shared_unit_key[0])
+        continue;
+      int s = 0;
+      while (s < shared_units_n && strcmp(shared_unit_key[s], so)) s++;
+      if (s == shared_units_n) {
+        if (shared_units_n >= shared_units_cap) continue;
+        snprintf(shared_unit_key[s], sizeof shared_unit_key[0], "%s", so);
+        shared_units_n++;
+      }
+      int unit = T3_GEN_SHARED_UNIT_TOP - s;
+      if (used >> unit & 1) continue;   /* (one source read by two samplers: the second takes a unit of its own) */
+      g->tex[i].unit = (uint8_t)unit;
+      used |= 1u << unit;
+    }
+  int next = 0;
+  for (int i = 0; i < g->n_textures; i++) {
+    if (g->tex[i].unit != 255) continue;
+    if (t3__gl_calls_old()) { g->tex[i].unit = (uint8_t)i; continue; }
+    while (used >> next & 1) next++;
+    g->tex[i].unit = (uint8_t)next;
+    used |= 1u << next;
+  }
+}
+
 /* a program's texture bindings over all its groups */
 uint32_t t3_gen_texture_count(const t3_gen_program *src) {
   uint32_t n = 0;
@@ -557,14 +607,13 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
     }
   }
   t3_gen_common(g);
-  /* the sampler uniforms, one unit per manifest texture in order */
+  /* the sampler uniforms, each set to its unit (gl_texture_units) */
   glUseProgram(prog);
   for (uint32_t i = 0; i < src->n_groups; i++) {
     const t3_bk_group_layout *L = src->groups[i];
     for (uint32_t t = 0; t < L->n_textures && g->n_textures < T3_GEN_MAX_TEXTURES; t++) {
       GLint loc = glGetUniformLocation(prog, L->textures[t].name);
       if (loc >= 0) {
-        glUniform1i(loc, g->n_textures);
         g->tex[g->n_textures].loc = loc;
         g->tex[g->n_textures].layout = &L->textures[t];
         g->tex[g->n_textures].kind = source_kind(g, L->textures[t].source, &g->tex[g->n_textures].arg);
@@ -572,6 +621,8 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
       }
     }
   }
+  gl_texture_units(g);
+  for (int i = 0; i < g->n_textures; i++) glUniform1i(g->tex[i].loc, g->tex[i].unit);
   return g;
 }
 

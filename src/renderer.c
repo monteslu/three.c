@@ -258,6 +258,7 @@ struct t3_renderer {
   float clear_v[4];
   GLuint cur_program, cur_vao;
   int cur_cull, cur_depth_test, cur_depth_write, cur_blend, cur_a2c; /* -1 = unknown */
+  GLenum cur_cull_face;   /* the glCullFace mode set (it stays while culling is off), 0 = unknown */
   uint32_t vao_epoch;    /* vao_epoch when cur_vao was bound */
   bool blend_func_set;   /* glBlendFunc / glBlendEquation issued since the last reset */
   int cur_color_mask;     /* glColorMask, all four the same (1 until a material writes no colour) */
@@ -376,6 +377,10 @@ struct t3_renderer {
   uint8_t *cast_stage; size_t cast_stage_n, cast_stage_cap;
   GLint gen_align;
   GLuint gen_bound_buf[T3_GEN_MAX_GROUPS]; int gen_bound_off[T3_GEN_MAX_GROUPS];
+  /* GLES: the group blocks in buffers this render (gen_group_share), by binding index, size and a hash of their bytes */
+  struct gen_frame_blk { const t3_gen_gl *gl; GLuint ubo; uint32_t hash, bytes; uint8_t group; } *fblk;
+  int fblk_n, fblk_cap;
+  unsigned fblk_stamp;
   int gen_n, gen_cap;
   /* program lookups by key (renderer_gen.inc gen_pick), open addressing;
    * cleared when the program tables change (t3_gen_tables_serial) */
@@ -506,6 +511,7 @@ t3_renderer *t3_renderer_new(int width, int height) {
   r->shadow_map_type = T3_PCF_SHADOW_MAP;
   t3__gl_release = gl_release;
   r->cur_cull = r->cur_depth_test = r->cur_depth_write = r->cur_blend = r->cur_a2c = -1;
+  r->cur_cull_face = 0;
   r->cur_color_mask = 1;
   r->auto_instancing = true;
   r->cast_batch_off = getenv("T3_TEST_CAST_ONE_BY_ONE") != NULL;
@@ -548,6 +554,7 @@ void t3_renderer_destroy(t3_renderer *r) {
 #endif
   free(r->gen_slots);
   free(r->gen);
+  free(r->fblk);
   /* a WebGPU renderer holds no GL objects: no GL call on destroy (an embedder
    * importing both APIs must not touch GL once WebGPU is selected) */
 #ifdef T3_WGPU
@@ -856,6 +863,7 @@ void t3_renderer_forget(t3_renderer *r, unsigned what) {
   else if (what & T3_FORGET_UNIT) tu_forget_active();
   if (what & T3_FORGET_CAPS) {
     r->cur_cull = r->cur_depth_test = r->cur_depth_write = r->cur_blend = r->cur_a2c = -1;
+    r->cur_cull_face = 0;
     r->blend_func_set = false;
   }
   if (what & T3_FORGET_SCISSOR) r->cur_scissor = -1;
@@ -876,6 +884,7 @@ void t3_renderer_reset_bindings(t3_renderer *r) {
   tu_forget_all();
   r->cur_program = r->cur_vao = 0;
   r->cur_cull = r->cur_depth_test = r->cur_depth_write = r->cur_blend = r->cur_a2c = -1;
+  r->cur_cull_face = 0;
 }
 
 void t3_renderer_reset_state(t3_renderer *r) {
@@ -1362,13 +1371,24 @@ static int tu_active = -1;
 
 static GLuint tu_cube[32];
 static uint32_t tu_cube_valid;
-static void tu_forget_all(void) { tu_valid = tu_cube_valid = 0; tu_active = -1; }
+/* T3_TEST_GL_CALLS_OLD=1 (gen_program.h): the GLES calls as before 0.187.58 */
+bool t3__gl_calls_old(void) {
+  static int on = -1;
+  if (on < 0) on = getenv("T3_TEST_GL_CALLS_OLD") != NULL;
+  return on;
+}
+/* (the 2D array and 3D bindings too, since 0.187.58; T3_TEST_GL_CALLS_OLD=1 binds those every draw, as before) */
+static GLuint tu_arr[32], tu_3d[32];
+static uint32_t tu_arr_valid, tu_3d_valid;
+static void tu_forget_all(void) { tu_valid = tu_cube_valid = tu_arr_valid = tu_3d_valid = 0; tu_active = -1; }
 static void tu_forget_active(void) { tu_active = -1; }
 static int tu_active_unit(void) { return tu_active; }
 static void tu_forget(GLuint tex) {
   for (int u = 0; u < 32; u++) {
     if ((tu_valid >> u & 1) && tu_tex[u] == tex) tu_valid &= ~(1u << u);
     if ((tu_cube_valid >> u & 1) && tu_cube[u] == tex) tu_cube_valid &= ~(1u << u);
+    if ((tu_arr_valid >> u & 1) && tu_arr[u] == tex) tu_arr_valid &= ~(1u << u);
+    if ((tu_3d_valid >> u & 1) && tu_3d[u] == tex) tu_3d_valid &= ~(1u << u);
   }
 }
 static void tu_activate(int unit) {
@@ -1518,8 +1538,11 @@ static void bind_cube_texture(t3_texture *t, int unit) {
 static void bind_array_texture(t3_texture *t, int unit) {
   texture_gl *tg = texture_gl_of(t);
   bool upload = tg->version != t->version && t->pixels;
+  if (!upload && (tu_arr_valid >> unit & 1) && tu_arr[unit] == tg->tex && !t3__gl_calls_old()) return;
   tu_activate(unit);
   glBindTexture(0x8C1A /* GL_TEXTURE_2D_ARRAY */, tg->tex);
+  tu_arr[unit] = tg->tex;
+  tu_arr_valid |= 1u << unit;
   if (upload) {
     int align = t->unpack_alignment ? t->unpack_alignment : 4;
     glPixelStorei(GL_UNPACK_ALIGNMENT, align);
@@ -1538,8 +1561,15 @@ static void bind_array_texture(t3_texture *t, int unit) {
 static void bind_3d_texture(t3_texture *t, int unit) {
   texture_gl *tg = texture_gl_of(t);
   bool upload = tg->version != t->version && t->pixels;
+  uint32_t key = sampler_key(t) ^ (uint32_t)(t->wrap_r - 1000) << 30;
+  if (!upload && tg->sampler == key && (tu_3d_valid >> unit & 1) && tu_3d[unit] == tg->tex && !t3__gl_calls_old()) {
+    tg->version = t->version;
+    return;
+  }
   tu_activate(unit);
   glBindTexture(0x806F /* GL_TEXTURE_3D */, tg->tex);
+  tu_3d[unit] = tg->tex;
+  tu_3d_valid |= 1u << unit;
   if (upload) {
     int align = t->unpack_alignment ? t->unpack_alignment : 4;
     glPixelStorei(GL_UNPACK_ALIGNMENT, align);
@@ -1553,7 +1583,6 @@ static void bind_3d_texture(t3_texture *t, int unit) {
     if (align != 4) glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
     tg->sampler = 0;
   }
-  uint32_t key = sampler_key(t) ^ (uint32_t)(t->wrap_r - 1000) << 30;
   if (tg->sampler != key) {   /* (at the upload, and when wrap or filters change after it) */
     texture_params(0x806F, t);
     glTexParameteri(0x806F, 0x8072 /* GL_TEXTURE_WRAP_R */, gl_wrap(t->wrap_r ? t->wrap_r : T3_CLAMP_TO_EDGE));
@@ -2028,8 +2057,12 @@ static void set_material_state(t3_renderer *r, const t3_material *m) {
   if (cull != r->cur_cull) {
     if (!cull) glDisable(GL_CULL_FACE);
     else {
-      glEnable(GL_CULL_FACE);
-      glCullFace(cull == 1 ? GL_BACK : GL_FRONT);
+      /* (enabled only from off or unknown; the face set only when it changes: a double-sided draw between two
+       * front-sided ones turns culling off and on, the face stays. T3_TEST_GL_CALLS_OLD=1: both every change, as before) */
+      bool old = t3__gl_calls_old();
+      if (r->cur_cull <= 0 || old) glEnable(GL_CULL_FACE);
+      GLenum face = cull == 1 ? GL_BACK : GL_FRONT;
+      if (face != r->cur_cull_face || old) { glCullFace(face); r->cur_cull_face = face; }
     }
     r->cur_cull = cull;
   }
@@ -3305,7 +3338,7 @@ static void gen_output_pass(t3_renderer *r) {
     r->gen_bound_off[i] = -1;
   }
   for (int i = 0; i < gl->n_textures; i++)
-    if (!strcmp(gl->tex[i].layout->source, "output")) tu_bind(i, r->out_tex, true);
+    if (!strcmp(gl->tex[i].layout->source, "output")) tu_bind(gl->tex[i].unit, r->out_tex, false);
   bind_vao(r, r->out_vao);
   glDrawArrays(GL_TRIANGLES, 0, 3);
 }

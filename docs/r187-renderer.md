@@ -597,6 +597,21 @@ For an embedder that composes three.c's drawing with its own:
   depth laid first those pixels fail the depth test. The colour draws keep
   their order, so the picture is the same. 0 (the default): none.
   `test/test_prepass_enclosing_gl.c`.
+- GLES calls a draw (since 0.187.58; `T3_TEST_GL_CALLS_OLD=1` makes the calls
+  as before, for comparison). A sampler that reads a texture from a source every
+  program shares (the DFG table, a light's shadow map, the environment, an
+  extension texture of one name) has one texture unit for every program (units
+  17 to 30, given out as programs are built; the material's own textures take
+  units from 0), so a program change leaves it bound. A group block (but the
+  per-draw one) is read from the buffer of any program whose block there holds
+  the same bytes this render: camera, lights and fog, and an extension's
+  render-hook values, are uploaded once and stay bound across program changes.
+  Culling is enabled only from off and its face set only when it changes; 2D
+  array and 3D bindings are cached as 2D and cube ones are. In a browser each
+  WebGL call is validated and sent to the GPU process, so on a scene of about a
+  thousand draws these calls were most of the frame's main thread on GL.
+  `test/test_gl_calls.c` counts every GL call of a frame (wrappers over the
+  GLES 3.0 entry points) and pins a budget.
 - Texture update ranges (`t3_texture_add_update_range`, r187's
   `Texture.addUpdateRange`, in components): the next upload after a version
   bump sends only the texels they cover, on GLES and WebGPU, when the GPU
