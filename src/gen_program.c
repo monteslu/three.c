@@ -255,6 +255,9 @@ static char *subst(char *text, const char *from, const char *to, int *n) {
   *n += (int)count;
   return out;
 }
+char *t3_gen_drop_discards(char *text, int *n) { return subst(text, "discard;", ";", n); }
+/* a fragment program that discards and writes no depth of its own (t3_gen_gl.discards) */
+bool t3_gen_frag_discards(const char *ft) { return strstr(ft, "discard;") && !strstr(ft, "gl_FragDepth") && !strstr(ft, "frag_depth"); }
 
 /* The program text with the object's template values in place of the
  * capture's (src->tpl): r187 bakes the bone count into the bone-matrix array
@@ -535,6 +538,12 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
     char *ao = alpha_only_output(ft);
     if (ao) { free(ft); ft = ao; }
   }
+  bool discards = t3_gen_frag_discards(ft);
+  if (params.no_discard) {
+    int nd = 0;
+    ft = t3_gen_drop_discards(ft, &nd);
+    if (!ft) { snprintf(err, errcap, "%s: out of memory", src->state); glDeleteShader(v); return NULL; }
+  }
   char *fs = encode ? encode_output(ft, src->state, err, errcap) : NULL;
   if (encode && !fs) { free(ft); glDeleteShader(v); return NULL; }
   GLuint f = compile(GL_FRAGMENT_SHADER, fs ? fs : ft, err, errcap);
@@ -558,6 +567,7 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
   }
   t3_gen_gl *g = calloc(1, sizeof *g);
   T3_CHECK_ALLOC(g);
+  g->discards = discards;
   g->src = src;
   g->params = params;
   g->encode = encode;

@@ -994,16 +994,24 @@ static t3_gen_gl *prepass_pick(t3_renderer *r, const render_item *it) {
   t3_gen_gl *gl = gen_prepass_program(r, it->object, it->geometry, it->material, it->batch_count > 0);
   return gl ? gl : gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
 }
+/* a colour draw's program (pass 0), or over the prepass's depth of a mesh it drew (pass 3): the one pp_equal_pick
+ * draws with (the same program, or with T3_TEST_PREPASS_EQUAL=2 or 3 its twin without discards) */
+static t3_gen_gl *colour_pick(t3_renderer *r, const render_item *it, uint8_t pass) {
+  t3_gen_gl *gl = gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+  t3_material eq;
+  t3_gen_gl *t = gl && pass == 3 ? pp_equal_pick(r, it, gl, &eq) : NULL;
+  return t ? t : gl;
+}
 /* the program a draw takes: its render object's while its signature holds, else chosen (and kept) */
 static t3_gen_gl *ro_program(t3_renderer *r, const render_item *it, struct wgpu_ro *ro, uint8_t pass, uint64_t sig) {
   t3_gen_gl *gl = ro && ro->sig == sig ? ro->gl : NULL;
   if (gl && ro_test_verify() == 1) {
-    t3_gen_gl *now = pass == 1 ? gen_caster_program_b(r, it->object, it->geometry, it->material, false) : pass == 2 ? prepass_pick(r, it) : gen_pick(r, it->material, it->object, it->geometry, false);
+    t3_gen_gl *now = pass == 1 ? gen_caster_program_b(r, it->object, it->geometry, it->material, false) : pass == 2 ? prepass_pick(r, it) : colour_pick(r, it, pass);
     if (now != gl) { fprintf(stderr, "three.c render object check: the kept program %s differs from the one chosen now (%s)\n", gl->src->state, now ? now->src->state : "none"); abort(); }
   }
   if (gl) return gl;
   gl = pass == 1 ? gen_caster_program_b(r, it->object, it->geometry, it->material, it->batch_count > 0)
-     : pass == 2 ? prepass_pick(r, it) : gen_pick(r, it->material, it->object, it->geometry, it->batch_count > 0);
+     : pass == 2 ? prepass_pick(r, it) : colour_pick(r, it, pass);
   if (ro) {
     if (ro->sig != sig || ro->gl != gl) ro->planned = false;
     ro->sig = gl ? sig : 0;   /* (no program: chosen again next time, noted and counted again as now) */
@@ -1042,6 +1050,10 @@ static void wgpu_draw_item(t3_renderer *r, const render_item *it, const t3_camer
   t3_gen_gl *gl = ro_program(r, it, ro, pass, sig);
   if (!gl) return;
   if (pass == 2 && gl->src->kind == T3_GEN_DEPTH) r->info.prepass_depth++;
+  if (pass == 3) {   /* (a program that discards over the prepass's depth: tested EQUAL, pp_equal_pick) */
+    t3_material eq;
+    if (pp_equal_pick(r, it, gl, &eq)) { nowrite = eq; r->info.prepass_equal++; }
+  }
   wgpu_draw_prog(r, it, cam, gl, state, ro);
 }
 /* t3_renderer_set_prepass_layers: the opaque meshes of [o0, o1) on those layers drawn depth-only first, in the colour

@@ -373,6 +373,23 @@ if node tools/gen-project-table.mjs --name pptab --out build/test/pptab --states
 else
   echo "FAIL  test_prepass_alpha_gl (gen-project-table)"; fail=1
 fi
+# colour draws over a depth prepass tested depth EQUAL (alpha-tested cards, coplanar ones too, and an alpha to coverage
+# plane, table peqtab): the picture without a prepass byte for byte, single and multisampled, the prepass inline and
+# (GLES) as a render of its own; controls: the discards dropped with the depth test kept (EQUAL=2), dropped under
+# EQUAL (3), and the draws as before (0) must fail (WebGPU below)
+mkdir -p build/test/peqtab
+printf 'standard+map+nearest+atest+ds+l1000\nbasic+atest+ds+xa2c\n' > build/test/peqtab/states.txt
+if node tools/gen-project-table.mjs --name peqtab --out build/test/peqtab --states build/test/peqtab/states.txt \
+     --cache build/test/peqtab/cache --extend test/extensions/a2c.mjs >/dev/null 2>&1; then
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_prepass_equal.c build/test/peqtab/peqtab_gl.c \
+    build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_equal
+  run test_prepass_equal env EGL_PLATFORM=surfaceless ./build/test/test_prepass_equal
+  run test_prepass_equal_control sh -c "! T3_TEST_PREPASS_EQUAL=2 EGL_PLATFORM=surfaceless ./build/test/test_prepass_equal >/dev/null 2>&1"
+  run test_prepass_equal_off_control sh -c "! T3_TEST_PREPASS_EQUAL=0 EGL_PLATFORM=surfaceless ./build/test/test_prepass_equal >/dev/null 2>&1"
+  run test_prepass_equal_nodiscard_control sh -c "! T3_TEST_PREPASS_EQUAL=3 EGL_PLATFORM=surfaceless ./build/test/test_prepass_equal >/dev/null 2>&1"
+else
+  echo "FAIL  test_prepass_equal (gen-project-table)"; fail=1
+fi
 # a project's own program table with three.c's core table: the same picture as the full table
 if [ -d build/gen-programs ] && ls build/gen-programs/standard+map+nearest.gl.json >/dev/null 2>&1; then
   T3_TABLE=core ./build.sh >/dev/null 2>&1
@@ -703,6 +720,19 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     set +e; T3_TEST_CONTROL=1 ./build/test/test_mrt_wgpu > /dev/null 2>&1; st=$?; set -e
     if [ $st = 1 ]; then echo "ok    test_mrt_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_mrt_wgpu_control (no WebGPU adapter)"
     else echo "FAIL  test_mrt_wgpu_control (the control passed)"; fail=1; fi
+  fi
+  # colour draws over the prepass tested depth EQUAL (table peqtab, above); controls must fail
+  if [ -f build/test/peqtab/peqtab_wgpu.c ]; then
+    "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_prepass_equal.c build/test/peqtab/peqtab_wgpu.c \
+      build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_equal_wgpu
+    set +e; ./build/test/test_prepass_equal_wgpu > build/test/test_prepass_equal_wgpu.log 2>&1; st=$?; set -e
+    if [ $st = 0 ]; then echo "ok    test_prepass_equal_wgpu"; elif [ $st = 77 ]; then echo "skip  test_prepass_equal_wgpu (no WebGPU adapter)"
+    else echo "FAIL  test_prepass_equal_wgpu"; grep -v "^Warning" build/test/test_prepass_equal_wgpu.log; fail=1; fi
+    for c in 2 3 0; do
+      set +e; T3_TEST_PREPASS_EQUAL=$c ./build/test/test_prepass_equal_wgpu > /dev/null 2>&1; st=$?; set -e
+      if [ $st = 77 ]; then echo "skip  test_prepass_equal_wgpu_control_$c (no WebGPU adapter)"
+      elif [ $st = 1 ]; then echo "ok    test_prepass_equal_wgpu_control_$c"; else echo "FAIL  test_prepass_equal_wgpu_control_$c (the control passed)"; fail=1; fi
+    done
   fi
   # material.alpha_to_coverage on WebGPU (the pipeline's alphaToCoverageEnabled); the control must fail
   if [ -f build/test/a2ctab/a2ctab_wgpu.c ]; then

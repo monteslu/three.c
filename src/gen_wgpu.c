@@ -516,9 +516,17 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
   char *ft = t3_gen_sink_statements(ftt, true, NULL);
   free(ftt);
   if (!ft) { snprintf(err, errcap, "%s: out of memory", src->state); free(vt); return NULL; }
+  /* (the colour program of a draw tested depth EQUAL over a prepass that drew its discards: t3_gen_params.no_discard) */
+  bool discards = t3_gen_frag_discards(ft);
+  if (params.no_discard) {
+    int nd = 0;
+    ft = t3_gen_drop_discards(ft, &nd);
+    if (!ft) { snprintf(err, errcap, "%s: out of memory", src->state); free(vt); return NULL; }
+  }
   t3_gen_gl *g = calloc(1, sizeof *g);
   struct gen_wgpu_prog *wg = calloc(1, sizeof *wg);
   T3_CHECK_ALLOC(g); T3_CHECK_ALLOC(wg);
+  g->discards = discards;
   g->src = src;
   g->params = params;
   g->wg = wg;

@@ -1379,6 +1379,48 @@ static t3_gen_gl *gl_pass_pick(t3_renderer *r, const render_item *it) {
   }
   return gl;
 }
+/* A colour draw over the prepass's depth of a mesh the prepass drew (pp_drawn) whose program discards (an alpha test,
+ * alpha to coverage, an extension's cut): the prepass drew it with that same program (its colour program, or on GLES
+ * the one reduced to its alpha, whose discards are the same statements), so the depth buffer holds the mesh's depth
+ * exactly where its discards kept a fragment, and something nearer or farther where they did not. Tested depth EQUAL
+ * instead of LessEqual, the draw keeps the same fragments: the cut-out parts of a leaf card fail the depth test before
+ * the fragment program runs, where LessEqual passed them (nothing nearer was drawn there) to be shaded and thrown away.
+ * The program keeps its discards: where two of the mesh's cards cross, a fragment its discard drops may have the very
+ * depth the other card wrote there, and only the discard keeps it out, as before. Only over a material tested
+ * LessEqual (r187's default) whose prepass draw had no depth program of its own. *eq gets the draw's state; NULL: the
+ * draw keeps its state. T3_TEST_PREPASS_EQUAL=0 leaves every such draw as before; =3 (a timing experiment) also drops
+ * the discards (the program's no_discard twin) and alpha to coverage, which changes those crossings; =2 (a control)
+ * drops the discards and alpha to coverage but keeps the material's depth test, so the cut-out parts are drawn and the
+ * picture must change.
+ * gl may be the no_discard twin itself (a WebGPU render object keeps the program it chose). */
+static int pp_equal_mode(void) {
+  static int mode = -1;
+  if (mode < 0) { const char *e = getenv("T3_TEST_PREPASS_EQUAL"); mode = e ? atoi(e) : 1; }
+  return mode;
+}
+static t3_gen_gl *pp_equal_pick(t3_renderer *r, const render_item *it, t3_gen_gl *gl, t3_material *eq) {
+  const t3_material *m = it->material;
+  int mode = pp_equal_mode();
+  if (!(gl->discards || gl->params.no_discard) || gl->params.alpha_only || !mode || !m->depth_test ||
+      m->depth_func != T3_LESS_EQUAL_DEPTH || gen_prepass_program(r, it->object, it->geometry, m, it->batch_count > 0))
+    return NULL;
+  t3_gen_gl *t = gl;
+  if (mode >= 2 && !gl->params.no_discard) {
+    t = gl->nd_twin;
+    if (!t) {
+      t3_gen_params prm = gl->params;
+      prm.no_discard = 1;
+      t = gen_program_p(r, gl->src, gl->encode, prm);
+      if (!t || !t->complete) return NULL;   /* (asked again next time: gen_program_p remembers the failed build) */
+      gl->nd_twin = t;
+    }
+  }
+  *eq = *m;
+  eq->depth_write = false;
+  if (mode != 2) eq->depth_func = T3_EQUAL_DEPTH;
+  if (mode >= 2) eq->alpha_to_coverage = false;   /* (the control too: coverage from alpha would hide what it draws) */
+  return t;
+}
 /* T3_GEN_DUMP (debug: every draw block on stderr), read once rather than per item and per draw */
 static bool gen_dump(void) {
   static int on = -1;
@@ -2035,7 +2077,10 @@ static void gen_draw(t3_renderer *r, const render_item *it, const t3_camera *cam
   t3_gen_gl *gl = it->gen_gl ? it->gen_gl : gl_pass_pick(r, it);
   if (!gl) return;
   r->pp_nowrite = pp_drawn(r, it);   /* (a mesh the prepass drew: its depth is there already) */
-  gen_draw_gl(r, it, cam, gl, it->material);
+  t3_material eq;
+  t3_gen_gl *t = r->pp_nowrite ? pp_equal_pick(r, it, gl, &eq) : NULL;   /* (a program that discards: tested depth EQUAL) */
+  if (t) r->info.prepass_equal++;
+  gen_draw_gl(r, it, cam, t ? t : gl, t ? &eq : it->material);
   r->pp_nowrite = false;
 }
 /* state: the material whose render state (side, depth, blending) applies:

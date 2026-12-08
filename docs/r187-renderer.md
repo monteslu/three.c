@@ -569,6 +569,16 @@ For an embedder that composes three.c's drawing with its own:
   (`T3_PREPASS_LOADED`). `t3_render_info.prepass_loaded` counts those draws.
   `T3_TEST_PREPASS_DEPTH_WRITE=1` writes depth from every colour draw, as
   before.
+- Since 0.187.60 such a colour draw whose program discards (an alpha test,
+  alpha to coverage, an extension's cut), for a mesh the prepass drew with that
+  same program, is tested depth EQUAL instead of LessEqual (materials tested
+  LessEqual only). The depth is the mesh's exactly where its discards kept a
+  fragment, so the same fragments are drawn, and the cut-out parts of a card
+  fail the depth test before the fragment program runs (LessEqual passed them:
+  nothing nearer was drawn there). The discards stay: where two cards cross or
+  lie in one plane, a fragment one card drops can have the depth the other
+  wrote. `t3_render_info.prepass_equal` counts these draws;
+  `T3_TEST_PREPASS_EQUAL=0` draws as before. `test/test_prepass_equal.c`.
 - Since 0.187.50 a colour render over a prepass of its own
   (`t3_renderer_set_prepass_loaded`) draws the scene's background texture depth
   tested: only where the prepass drew nothing, since the colour draws of the

@@ -5,6 +5,15 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.60 (2026-12-08)
+
+### Changed
+- **Colour draws over a depth prepass whose program discards are tested depth EQUAL** (`src/renderer_gen.inc` `pp_equal_pick`, GLES and WebGPU, `T3_PREPASS_EQUAL`): a mesh the prepass drew with its own colour program (an alpha test, alpha to coverage or an extension's cut: no depth program has those discards), whose colour draw then loads the prepass's depth (`t3_renderer_set_prepass_loaded`, or the prepass inside the colour render), is drawn with its depth tested EQUAL instead of LessEqual. The depth there is the mesh's exactly where its discards kept a fragment, so the same fragments are drawn; the cut-out parts of a leaf card fail the depth test before the fragment program runs, where LessEqual let them through to be shaded and discarded. The program keeps its discards: where two cards cross or lie in one plane, a fragment one card's discard drops can have the very depth the other wrote, and only the discard keeps it out. Only over a material tested LessEqual (the default). `t3_render_info.prepass_equal` counts these draws. `T3_TEST_PREPASS_EQUAL=0` draws as before; `=3` also drops the discards (a timing experiment that changes those crossings); `=2` drops them and alpha to coverage under LessEqual (a control). A game's foliage on a 780M at a fixed 2600 MHz, WebGPU GPU frame mean / p95: wood 9.79 / 10.38 to 9.12 / 9.66 ms, spire 8.99 / 9.85 to 8.68 / 9.34, start 8.86 / 9.40 to 8.68 / 9.16, pictures the same byte for byte.
+- Test `test_prepass_equal` (new, in `test/run.sh`, GLES and WebGPU): crossed alpha-tested cards, two coplanar cards with complementary cuts and an alpha-to-coverage plane, single sampled and 4x multisampled, the prepass inline and (GLES) a render of its own: the picture without a prepass byte for byte with the six cut meshes drawn EQUAL; controls `T3_TEST_PREPASS_EQUAL=2`, `=3` and `=0` must fail.
+
+### Fixed
+- Test `test_prepass_enclosing_gl`: its rug now shares the floor's triangles (the same 14 x 14 plane, drawn over five of its cells by its draw range, with the bounding sphere of those cells), so the rug and the floor have the same depth to the bit on any rasterizer. A rug of its own triangles interpolated other depths than the floor's, and on a Radeon RX 7600 (RADV) the floor won nearly every pixel, so the check that the rug shows failed although the prepass picture was the same byte for byte. The feature was right; the test's equal-depth pair was not.
+
 ## v0.187.59 (2026-12-08)
 
 ### Fixed

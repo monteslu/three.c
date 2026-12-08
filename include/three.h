@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.59"
+#define T3_VERSION "0.187.60"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1276,6 +1276,9 @@ typedef struct t3_render_info {
   /* GLES: draws of the last render's depth prepass made with a colour program reduced to its alpha (a mesh with no
    * depth program for it: alpha tested, alpha to coverage, skinned; the lighting left out of what the prepass runs) */
   unsigned prepass_alpha;
+  /* of those, the draws whose program discards, tested depth EQUAL (a mesh the prepass drew with the same program:
+   * alpha tested, alpha to coverage; the same picture, its cut-out parts no longer shaded) */
+  unsigned prepass_equal;
 } t3_render_info;
 
 typedef struct t3_renderer t3_renderer;
@@ -1457,6 +1460,15 @@ void t3_renderer_set_prepass_enclosing(t3_renderer *r, int max_triangles);
  * kept until the next prepass. T3_TEST_PREPASS_DEPTH_WRITE=1: the colour draws write depth as before (the control). */
 void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on);
 #define T3_PREPASS_LOADED 1
+/* Of those draws, one whose program discards (an alpha test, alpha to coverage, an extension's cut) and whose prepass
+ * draw ran that same program (no depth program has its discards) is tested depth EQUAL instead of LessEqual: the depth
+ * there is the mesh's exactly where its discards kept a fragment, so the same fragments are drawn, and the cut-out parts
+ * of a card fail the depth test before the fragment program runs (LessEqual passed them, to be shaded and discarded).
+ * Only over a material tested LessEqual (the default). t3_render_info.prepass_equal counts them.
+ * T3_TEST_PREPASS_EQUAL=0: drawn as before; =3 (a timing experiment) also without the discards, which changes pixels
+ * where a discarded fragment has the depth another one wrote; =2 the discards and alpha to coverage dropped under
+ * LessEqual (a control). */
+#define T3_PREPASS_EQUAL 1
 /* WebGPU: a plain mesh drawn with min_triangles or more (its draw range or group) has its triangles that cannot draw
  * a sample left out before rasterisation: a compute pass before the render's pass tests each triangle against the
  * view (outside a clip plane, facing away under the material's side, covering no sample of the pass's pattern) with

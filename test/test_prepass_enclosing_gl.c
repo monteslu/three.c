@@ -61,17 +61,25 @@ static void build(void) {
   t3_release(room);
   /* the floor: larger than the view, the camera inside its sphere */
   t3_material *floor_m = t3_mesh_standard_material_new(0xb0b0b0);
-  t3_mesh *floor = t3_mesh_new(t3_plane_geometry_new(28, 28, 1, 1), floor_m);
+  t3_mesh *floor = t3_mesh_new(t3_plane_geometry_new(28, 28, 14, 14), floor_m);
   floor->base.receive_shadow = true;
   t3_object_set_rotation(floor, -1.5707964f, 0, 0);
   t3_object_add(&scene->base, floor);
   t3_release(floor);
-  /* the rug: on the floor at its depth, a small sphere away from the camera */
+  /* the rug: on the floor at its depth, a small sphere away from the camera. Its triangles are the floor's own (the
+   * same 14 x 14 plane, drawn over five of its cells: row 7, columns 5 to 9, by its draw range), so the two depths are
+   * equal to the bit on any rasterizer; a rug of its own triangles over the floor's interpolates other depths, and on
+   * some GPUs the floor wins nearly every pixel. Its bounding sphere is the five cells' (the plane's whole would hold
+   * the camera) */
   t3_material *rug_m = t3_mesh_standard_material_new(0xa03020);
-  t3_mesh *rug = t3_mesh_new(t3_plane_geometry_new(3, 2, 1, 1), rug_m);
+  t3_geometry *rug_g = t3_plane_geometry_new(28, 28, 14, 14);
+  rug_g->draw_start = (7 * 14 + 5) * 6;
+  rug_g->draw_count = 5 * 6;
+  rug_g->bounding_sphere = (t3_sphere){ { 1, -1, 0 }, 5.2f };
+  rug_g->has_bounding_sphere = true;
+  t3_mesh *rug = t3_mesh_new(rug_g, rug_m);
   rug->base.receive_shadow = true;
   t3_object_set_rotation(rug, -1.5707964f, 0, 0);
-  t3_object_set_position(rug, -0.5f, 0, 1.5f);
   rug->base.render_order = 1;   /* (after the floor: it wins the equal depths, as LessEqual gives the later draw) */
   t3_object_add(&scene->base, rug);
   t3_release(rug);
