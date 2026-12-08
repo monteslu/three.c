@@ -3141,10 +3141,16 @@ bool t3_renderer_cull_ahead(t3_renderer *r, t3_scene *scene, t3_camera *cam, t3_
 }
 
 void t3_renderer_cull_ahead_finish(t3_renderer *r) { (void)r; t3__ahead_settle(); }
-static double ah_now_us(void) {
+static double ah_now_us(void) {   /* (the stats' and trace's time only) */
+#ifdef CLOCK_MONOTONIC
   struct timespec ts;
   clock_gettime(CLOCK_MONOTONIC, &ts);
   return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec * 1e-3;
+#else
+  /* a strict C99 build without POSIX clocks: clock() is this process's CPU time, not wall time, so run_us there counts
+   * the run's threads' CPU (summed over the parts), not how long the run took */
+  return (double)clock() * 1e6 / CLOCKS_PER_SEC;
+#endif
 }
 /* the run's tests of listed entries [b, e) (any thread) */
 static void ah_part(int b, int e, void *ctx) {

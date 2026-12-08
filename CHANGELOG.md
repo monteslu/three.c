@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.62 (2026-12-08)
+
+### Fixed
+- The cull-ahead run's timing (`t3_renderer_cull_ahead_stats`, `T3_CULL_AHEAD_TRACE`) builds where the C library declares no POSIX clocks: 0.187.61's cart build (Emscripten, strict C99) failed on `clock_gettime`. Without `CLOCK_MONOTONIC` it reads `clock()`, the process's CPU time, so the run's microseconds there are its threads' CPU time summed, not how long it took.
+
 ## v0.187.61 (2026-12-08)
 
 ### Added
