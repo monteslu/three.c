@@ -1179,8 +1179,26 @@ static void generate_mipmaps(t3_wgpu *w, WGPUTexture tex, WGPUTextureFormat fmt,
  * array, the layer picked by the instance, as r187's main_2d_array pass;
  * compatibility mode allows no 2D view of one layer for binding. (Cubes make
  * their chains on the CPU, cube_mips_cpu.) */
+/* A level under MIP_TARGET_MIN texels on a side is drawn into a scratch target of at least that size (its own size as
+ * the viewport and scissor, so every fragment and its derivatives are the ones drawing it in place gives: the same
+ * bytes) and copied into the level. Mesa's lavapipe (26.0 and 26.2 on x86-64) drawing into such a level of a mipmapped
+ * texture corrupts memory outside it now and then: on CI runners about one run in a hundred of a lit scene with a
+ * mipmapped map came out with +Inf in every lit pixel from then on, and drawing those levels through a scratch target
+ * (or not drawing them) never did in thousands. T3_TEST_MIP_DIRECT=1 draws every level in place, as before
+ * (test_wgpu_mip_small's control). */
+#define MIP_TARGET_MIN 8u
+static bool mip_direct_test(void) {
+  static int v = -1;
+  if (v < 0) { const char *e = getenv("T3_TEST_MIP_DIRECT"); v = e && atoi(e); }
+  return v;
+}
+static int mip_min_target;   /* the smallest side of a target a mip pass drew into, in the process (0: none yet) */
+int t3_wgpu_mip_min_target(void) { return mip_min_target; }
 static void generate_mipmaps_layers(t3_wgpu *w, WGPUTexture tex, WGPUTextureFormat fmt, uint32_t levels, uint32_t layers, bool array) {
   WGPURenderPipeline p = mip_pipeline(w, fmt, array);
+  uint32_t tw = wgpuTextureGetWidth(tex), th = wgpuTextureGetHeight(tex);
+  /* (three.c makes every mipmapped texture a copy's destination; one an embedder made without it is drawn in place) */
+  bool copy_dst = (wgpuTextureGetUsage(tex) & WGPUTextureUsage_CopyDst) != 0;
   WGPUBindGroupLayout bgl = wgpuRenderPipelineGetBindGroupLayout(p, 0);
   /* into the open frame when there is one (its draws into the texture come first) */
   bool own = !w->enc || w->pass;
@@ -1193,7 +1211,19 @@ static void generate_mipmaps_layers(t3_wgpu *w, WGPUTexture tex, WGPUTextureForm
     WGPUTextureView src = wgpuTextureCreateView(tex, &sv);
     WGPUTextureViewDescriptor dv = { .format = fmt, .dimension = WGPUTextureViewDimension_2D, .baseMipLevel = lv, .mipLevelCount = 1,
                                      .baseArrayLayer = layer, .arrayLayerCount = 1, .aspect = WGPUTextureAspect_All };
-    WGPUTextureView dst = wgpuTextureCreateView(tex, &dv);
+    uint32_t lw = tw >> lv, lh = th >> lv;
+    if (!lw) lw = 1;
+    if (!lh) lh = 1;
+    WGPUTexture scratch = NULL;
+    if ((lw < MIP_TARGET_MIN || lh < MIP_TARGET_MIN) && copy_dst && !mip_direct_test()) {
+      WGPUTextureDescriptor sd = { .label = SV("three.c mip scratch"), .usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc,
+                                   .dimension = WGPUTextureDimension_2D, .format = fmt, .mipLevelCount = 1, .sampleCount = 1,
+                                   .size = { lw < MIP_TARGET_MIN ? MIP_TARGET_MIN : lw, lh < MIP_TARGET_MIN ? MIP_TARGET_MIN : lh, 1 } };
+      scratch = wgpuDeviceCreateTexture(w->dev, &sd);
+    }
+    WGPUTextureView dst = scratch ? wgpuTextureCreateView(scratch, NULL) : wgpuTextureCreateView(tex, &dv);
+    uint32_t side = scratch ? MIP_TARGET_MIN : (lw < lh ? lw : lh);
+    if (!mip_min_target || (int)side < mip_min_target) mip_min_target = (int)side;
     WGPUBindGroupEntry e[3] = { { .binding = 0, .sampler = w->mip_sampler }, { .binding = 1, .textureView = src },
                                 { .binding = 2, .buffer = w->mip_noflip, .size = 4 } };
     WGPUBindGroupDescriptor bd = { .layout = bgl, .entryCount = 3, .entries = e };
@@ -1203,9 +1233,19 @@ static void generate_mipmaps_layers(t3_wgpu *w, WGPUTexture tex, WGPUTextureForm
     WGPURenderPassEncoder pe = wgpuCommandEncoderBeginRenderPass(enc, &pd);
     wgpuRenderPassEncoderSetPipeline(pe, p);
     wgpuRenderPassEncoderSetBindGroup(pe, 0, bg, 0, NULL);
+    if (scratch) {
+      wgpuRenderPassEncoderSetViewport(pe, 0, 0, (float)lw, (float)lh, 0, 1);
+      wgpuRenderPassEncoderSetScissorRect(pe, 0, 0, lw, lh);
+    }
     wgpuRenderPassEncoderDraw(pe, 3, 1, 0, array ? layer : 0);
     wgpuRenderPassEncoderEnd(pe);
     wgpuRenderPassEncoderRelease(pe);
+    if (scratch) {
+      WGPUTexelCopyTextureInfo cs = { .texture = scratch, .aspect = WGPUTextureAspect_All };
+      WGPUTexelCopyTextureInfo cd = { .texture = tex, .mipLevel = lv, .origin = { 0, 0, layer }, .aspect = WGPUTextureAspect_All };
+      wgpuCommandEncoderCopyTextureToTexture(enc, &cs, &cd, &(WGPUExtent3D){ lw, lh, 1 });
+      wgpuTextureRelease(scratch);   /* (the encoder holds it until its commands are done) */
+    }
     wgpuBindGroupRelease(bg);
     wgpuTextureViewRelease(src);
     wgpuTextureViewRelease(dst);
@@ -2041,6 +2081,10 @@ static void tex_recolor(t3_wgpu *w, t3_texture *t, struct tex *x, WGPUTextureFor
   x->fmt = fmt;
   (void)t;
 }
+WGPUTexture t3_wgpu_texture_handle(const t3_texture *t) {
+  const struct tex *x = t->_wgpu;
+  return x ? x->t : NULL;
+}
 WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
   struct tex *x = t->_wgpu;
   /* (a new version with no pixels to upload, the needsUpdate that follows a colour space change on a texture whose
@@ -2162,7 +2206,8 @@ static WGPUTextureFormat rt_depth_format(const t3_render_target *rt, bool revers
   return WGPUTextureFormat_Depth24Plus;
 }
 static WGPUTexture make_tex(t3_wgpu *w, int width, int height, WGPUTextureFormat fmt, uint32_t levels, uint32_t samples, WGPUTextureUsage usage) {
-  WGPUTextureDescriptor d = { .usage = usage, .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)width, (uint32_t)height, 1 },
+  /* (a mipmapped one is a copy's destination too: its small levels come through a scratch target, generate_mipmaps_layers) */
+  WGPUTextureDescriptor d = { .usage = usage | (levels > 1 ? WGPUTextureUsage_CopyDst : 0), .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)width, (uint32_t)height, 1 },
                               .format = fmt, .mipLevelCount = levels, .sampleCount = samples };
   return wgpuDeviceCreateTexture(w->dev, &d);
 }
@@ -2495,8 +2540,8 @@ WGPUTextureView t3_wgpu_viewport_copy(t3_wgpu *w, void **slot, WGPUTextureView s
     else { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); *slot = x; }
     uint32_t levels = 1;
     for (int m = width > height ? width : height; m > 1; m >>= 1) levels++;
-    WGPUTextureDescriptor d = { .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment, .dimension = WGPUTextureDimension_2D,
-      .size = { (uint32_t)width, (uint32_t)height, 1 }, .format = fmt, .mipLevelCount = levels, .sampleCount = 1 };
+    WGPUTextureDescriptor d = { .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopyDst,
+      .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)width, (uint32_t)height, 1 }, .format = fmt, .mipLevelCount = levels, .sampleCount = 1 };
     x->t = wgpuDeviceCreateTexture(w->dev, &d);
     x->v = wgpuTextureCreateView(x->t, NULL);
     x->w = width; x->h = height; x->fmt = fmt; x->levels = levels;

@@ -154,6 +154,10 @@ WGPUBuffer t3_wgpu_attribute(t3_wgpu *w, t3_attribute *a, bool index, uint32_t *
 WGPUBuffer t3_wgpu_attribute_uint(t3_wgpu *w, t3_attribute *a);   /* as uint32 (a uvecN shader input) */
 WGPUBuffer t3_wgpu_floats(t3_wgpu *w, void **slot, const float *data, size_t n_floats);   /* a vertex buffer of floats, reused */
 WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t);
+/* the WebGPU texture of a texture three.c has made (t3_wgpu_texture first); NULL when it has none */
+WGPUTexture t3_wgpu_texture_handle(const t3_texture *t);
+/* the smallest side of a target a mip pass has drawn into in this process (0: none yet): test_wgpu_mip_small */
+int t3_wgpu_mip_min_target(void);
 WGPUTextureView t3_wgpu_data_texture(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, const void *data, uint32_t bytes_per_row);
 WGPUSampler t3_wgpu_sampler(t3_wgpu *w, const t3_texture *t, bool compare);
 /* t3_wgpu_sampler with every filter nearest (a non-filtering sampler: an unfilterable texture's) */

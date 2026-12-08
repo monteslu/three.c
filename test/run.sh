@@ -608,6 +608,19 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   elif [ $st != 0 ] && grep -q "FAIL  a DataTexture of FloatType: .* WebGPU error" build/test/test_wgpu_float_filter_control.log \
     && grep -q "FAIL  a render target of FloatType: .* WebGPU error" build/test/test_wgpu_float_filter_control.log; then echo "ok    test_wgpu_float_filter_control"
   else echo "FAIL  test_wgpu_float_filter_control (the control passed)"; fail=1; fi
+  # mip levels under 8 texels on a side drawn through a scratch target (lavapipe drawing into such a level corrupts
+  # memory now and then): no mip pass draws into a smaller target, and a 37 x 20 and a 64 x 64 chain hold the bytes the
+  # levels drawn in place give; the control (T3_TEST_MIP_DIRECT=1, every level in place) must fail the target check
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_mip_small.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_mip_small
+  set +e; ./build/test/test_wgpu_mip_small > build/test/test_wgpu_mip_small.log 2>&1; st=$?
+  T3_TEST_MIP_DIRECT=1 ./build/test/test_wgpu_mip_small > build/test/test_wgpu_mip_small_control.log 2>&1; stc=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_mip_small (no WebGPU adapter)"
+  elif [ $st = 0 ] && cmp -s <(grep ' level ' build/test/test_wgpu_mip_small.log) <(grep ' level ' build/test/test_wgpu_mip_small_control.log); then echo "ok    test_wgpu_mip_small"
+  else echo "FAIL  test_wgpu_mip_small"; grep -v '^Warning' build/test/test_wgpu_mip_small.log | grep -v ' level ' ; fail=1; fi
+  if [ $st = 77 ]; then :
+  elif [ $stc != 0 ] && grep -q "FAIL  a mip pass drew into a target 1 texel" build/test/test_wgpu_mip_small_control.log; then echo "ok    test_wgpu_mip_small_control"
+  else echo "FAIL  test_wgpu_mip_small_control (the control passed)"; fail=1; fi
   # a per-draw uniform block that holds what was last streamed keeps its offset (its bind group set skipped): the
   # picture with every block streamed (T3_TEST_WGPU_BLOCKS=1) byte for byte in fewer pass sets; the control (=2, kept
   # unread) must fail on the picture

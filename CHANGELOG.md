@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.59 (2026-12-08)
+
+### Fixed
+- **WebGPU mip levels under 8 texels on a side are drawn through a scratch target, a workaround for a software rasterizer's memory fault on tiny mip levels; pictures are identical** (`src/gen_wgpu.c` generate_mipmaps_layers): each such level is drawn into a target of at least 8 x 8 with the level's size as the viewport and scissor, then copied into place, so the chain holds the same bytes (on lavapipe and a Radeon 890M, byte for byte against drawing in place). Mesa's lavapipe (26.0 and 26.2, x86-64) drawing straight into such a level of a mipmapped texture corrupts memory now and then: on CI runners about one run in a hundred of a lit scene with a mipmapped map came out with +Inf in every lit pixel; through the scratch target none did in over two thousand runs. `T3_TEST_MIP_DIRECT=1` draws in place as before.
+- Test `test_wgpu_mip_small` (new, in `test/run.sh`): a 37 x 20 and a 64 x 64 sRGB chain, no mip pass into a target under 8 on a side, every level the bytes the in-place path gives; its control (`T3_TEST_MIP_DIRECT=1`) must fail the target check.
+
 ## v0.187.58 (2026-12-08)
 
 ### Changed
