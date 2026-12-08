@@ -3380,15 +3380,14 @@ static bool pp_inline_takes(const t3_renderer *r, const render_item *it, const t
   const t3_material *m = it->material;
   if (!m->depth_write || !m->depth_test) return false;
   if (it->object->layers & r->prepass_layers) return true;
-  if (!pp_enclosing_on(r) || m->alpha_test > 0 || m->alpha_to_coverage || it->batch_count > 0 ||
-      (it->object->type != T3_MESH && it->object->type != T3_INSTANCED_MESH)) return false;
+  /* (a plain mesh: an InstancedMesh's bounds hold its instances spread over a scene, not one surface around the view) */
+  if (!pp_enclosing_on(r) || m->alpha_test > 0 || m->alpha_to_coverage || it->batch_count > 0 || it->object->type != T3_MESH) return false;
   /* (a light mesh only: its depth-only draw costs next to nothing, where a heavy one's vertex work would cost more
    * than the pixels it saves) */
   const t3_geometry *g = it->geometry;
   const t3_attribute *pos = g->attributes[T3_ATTR_POSITION];
   int64_t n = g->index ? g->index->count : pos ? pos->count : 0;
   if (g->draw_count >= 0 && g->draw_count < n) n = g->draw_count;
-  if (it->object->type == T3_INSTANCED_MESH) n *= ((const t3_instanced_mesh *)it->object)->count;
   if (n / 3 > pp_enclosing_max(r)) return false;
   const float *s = t3__world_sphere(it->object, it->geometry);
   const float *c = cam->base.matrix_world.e;

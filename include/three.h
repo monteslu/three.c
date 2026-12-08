@@ -1436,8 +1436,9 @@ void t3_renderer_render_prepass(t3_renderer *r, t3_scene *scene, t3_camera *came
  * its opaque list (not for an ArrayCamera's views, which draw as before) since T3_PREPASS_LAYERS_GL. */
 void t3_renderer_set_prepass_layers(t3_renderer *r, uint32_t layers);
 uint32_t t3_renderer_get_prepass_layers(const t3_renderer *r);
-/* The prepass inside the colour render also takes the plain opaque meshes (no alpha test or alpha to coverage) of at
- * most max_triangles triangles (instances included) whose world bounding sphere holds the camera: a sky box, a sea or
+/* The prepass inside the colour render also takes the plain opaque meshes (no alpha test or alpha to coverage, no
+ * InstancedMesh, whose bounds hold instances spread over the scene) of at most max_triangles triangles whose world
+ * bounding sphere holds the camera: a sky box, a sea or
  * ground plane, a room around the view. The painter sort orders by a sphere's centre, which for such a mesh says
  * nothing of where its pixels are, so it is often drawn before the meshes in front of it and shades every pixel they
  * cover; with its depth laid first those pixels fail the depth test before they are shaded. The colour draws keep their
