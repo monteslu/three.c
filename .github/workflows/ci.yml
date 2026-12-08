@@ -13,7 +13,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cmake ninja-build zlib1g-dev libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri
+          sudo apt-get install -y cmake ninja-build zlib1g-dev libegl-dev libgles-dev libegl-mesa0 libgl1-mesa-dri mesa-vulkan-drivers
 
       - name: Fetch Box2D and Box3D
         run: |
@@ -26,14 +26,20 @@ jobs:
         with:
           node-version: 24
 
+      # native-dawn (webgpu-node's): the WebGPU build and tests (test/run.sh skips them without it, on lavapipe here)
+      - name: Install the Node tools
+        run: npm ci --no-audit --no-fund
+
       - name: Build
         run: |
           ./build.sh
           T3_BUILDER=1 T3_TABLE=core ./build.sh
+          WGPU=1 ./build.sh
 
-      - name: Test (Mesa llvmpipe, headless)
+      - name: Test (Mesa llvmpipe and lavapipe, headless)
         env:
           LIBGL_ALWAYS_SOFTWARE: "1"
+          T3_REQUIRE_WGPU: "1"
         run: test/run.sh
 
   carts:

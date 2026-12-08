@@ -16,6 +16,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "backend.h"
 #include "gen_program.h"
@@ -2497,6 +2498,7 @@ static scene_flat *flatten_scene(t3_object *root) {
     flat_instances(f);
     return f;
   }
+  t3__ahead_settle();   /* (a cull-ahead run reads the list being made again) */
   f->n = f->ns = f->ninst = f->nskin = 0;
   f->inst_frame = 0; /* (a new list: its next render checks the instanced entries) */
   t3__flat_gen++;   /* (entries numbered by an earlier list are not this one's) */
@@ -2552,6 +2554,22 @@ static void cull_lazy(scene_flat *f, const t3_frustum *fr, bool shadow) {
   if (shadow) f->sfr = fr, f->sser = cull_serial;
   else f->vfr = fr, f->vser = cull_serial;
 }
+/* block b's 4 spheres against the planes: bit q set when sphere 4b + q is wholly outside one */
+static inline unsigned block_rejected4(const float *X, const float *Y, const float *Z, const float *R, const t3_plane *pl) {
+  t3v4 cx = v4_load(X), cy = v4_load(Y), cz = v4_load(Z);
+  t3v4 neg = -v4_load(R);
+  t3m4 out = { 0, 0, 0, 0 };
+  for (int p = 0; p < 6; p++) {
+    t3v4 d = v4_set1(pl[p].normal.x) * cx + v4_set1(pl[p].normal.y) * cy + v4_set1(pl[p].normal.z) * cz +
+             v4_set1(pl[p].constant);
+    out |= d < neg;
+  }
+  return m4_bits(out);
+}
+static inline unsigned flat_block_rejected(const scene_flat *f, int b, const t3_plane *pl) {
+  int i = b * 4;
+  return block_rejected4(f->cx + i, f->cy + i, f->cz + i, f->rad + i, pl);
+}
 static inline int vis_lazy(scene_flat *f, int k, bool shadow) {
   uint8_t *vis = shadow ? f->svis : f->vis;
   if (cull_eager()) return vis[k];
@@ -2560,15 +2578,7 @@ static inline int vis_lazy(scene_flat *f, int k, bool shadow) {
   if (blk[b] != ser) {
     const t3_plane *pl = (shadow ? f->sfr : f->vfr)->planes;
     int i = b * 4;
-    t3v4 cx = v4_load(f->cx + i), cy = v4_load(f->cy + i), cz = v4_load(f->cz + i);
-    t3v4 neg = -v4_load(f->rad + i);
-    t3m4 out = { 0, 0, 0, 0 };
-    for (int p = 0; p < 6; p++) {
-      t3v4 d = v4_set1(pl[p].normal.x) * cx + v4_set1(pl[p].normal.y) * cy + v4_set1(pl[p].normal.z) * cz +
-               v4_set1(pl[p].constant);
-      out |= d < neg;
-    }
-    unsigned rejected = m4_bits(out);
+    unsigned rejected = flat_block_rejected(f, b, pl);
     for (int q = 0; q < 4; q++) vis[i + q] = !(rejected >> q & 1);
     blk[b] = ser;
   }
@@ -2648,7 +2658,7 @@ static bool occl_pyr_seen_rect(int x0, int y0, int x1, int y1, float zmin, float
       if (occl_pyr_seen(k, x, y, x0, y0, x1, y1, zmin, grow)) return true;
   return false;
 }
-void t3_renderer_set_occlusion(t3_renderer *r, const t3_occlusion *o) { r->occl = o; occl_gen++; }
+void t3_renderer_set_occlusion(t3_renderer *r, const t3_occlusion *o) { t3__ahead_settle(); r->occl = o; occl_gen++; }
 static bool occl_hidden(const t3_occlusion *oc, float x0, float y0, float x1, float y1, float zmin);
 /* (test/test_occl_pyramid.c: one test with the pyramids (mode 1), without (0), or the control (2); the grid's contents
  * changed since the last call: changed true) */
@@ -2833,12 +2843,14 @@ static bool occl_sphere_hidden(const t3_occlusion *oc, float cx, float cy, float
   return occl_hidden(oc, x0, y0, x1, y1, wc - rad);
 }
 /* (t3__instance_runs: a block of instances the occlusion depth hides, for the camera that depth was drawn from) */
-bool t3__occl_block_hidden(void *user, const float c[3], float rad);
-bool t3__occl_block_hidden(void *user, const float c[3], float rad) {
+bool t3__occl_block_hidden(void *user, const t3_instanced_mesh *im, int idx, const float c[3], float rad);
+static int ahead_block_answer(const t3_renderer *r, const t3_instanced_mesh *im, int idx, const float c[3], float rad);
+bool t3__occl_block_hidden(void *user, const t3_instanced_mesh *im, int idx, const float c[3], float rad) {
   t3_renderer *r = user;
   const t3_occlusion *oc = r->occl;
   r->occl_tested++;
-  bool h = occl_sphere_hidden(oc, c[0], c[1], c[2], rad + oc->grow);
+  int a = ahead_block_answer(r, im, idx, c, rad);
+  bool h = a >= 0 ? a != 0 : occl_sphere_hidden(oc, c[0], c[1], c[2], rad + oc->grow);
   r->occl_culled += h;
   return h;
 }
@@ -2849,19 +2861,18 @@ static bool occl_box_on(void) {
   if (box < 0) { const char *e = getenv("T3_TEST_OCCL_BOX"); box = !(e && *e == '0'); }
   return box;
 }
-/* sphere k (in view) hidden by the occlusion depth? (vis[k] cleared, counted) */
-static void occlude_one(t3_renderer *r, scene_flat *f, int k) {
-  const t3_occlusion *oc = r->occl;
+/* sphere k's test by the occlusion depth oc (k in view): 0 not tested (it reaches the eye and no box test is made), 1
+ * tested and seen, 2 tested and hidden; -1 when may_compute is false and its geometry's box is not computed yet (the
+ * cull-ahead run computes nothing an object keeps) */
+static int occl_verdict_of(const t3_occlusion *oc, const scene_flat *f, int k, const float sv[4], bool may_compute) {
   const float *m = oc->view_proj.e;
   bool box = occl_box_on();
   {
-    if (!f->vis[k]) return;
-    float cx = f->cx[k], cy = f->cy[k], cz = f->cz[k], rad = f->rad[k] + oc->grow;
+    float cx = sv[0], cy = sv[1], cz = sv[2], rad = sv[3] + oc->grow;
     /* the sphere's nearest depth along that camera's axis (a perspective clip w is the view depth) */
     float wc = m[3] * cx + m[7] * cy + m[11] * cz + m[15];
     float dist = wc;
-    if (wc - rad <= 0.5f && !box) return;   /* reaching the eye or behind it */
-    r->occl_tested++;
+    if (wc - rad <= 0.5f && !box) return 0;   /* reaching the eye or behind it */
     bool hidden = false;
     if (wc - rad > 0.5f) {
     /* the sphere's box corners in the depth's clip space: the rectangle they span */
@@ -2872,13 +2883,28 @@ static void occlude_one(t3_renderer *r, scene_flat *f, int k) {
      * OCCL_BOX_RADIUS: a vertex program may move a mesh's vertices off its geometry (wind, a billboard turned to the eye,
      * a ripple), which the sphere's cube around them absorbs and a tight box would not; a mesh that large is ground or
      * buildings, and its box is still grown by a share of its size */
-    if (!hidden && box && f->sobj && f->rad[k] >= OCCL_BOX_RADIUS) {
+    if (!hidden && box && f->sobj && sv[3] >= OCCL_BOX_RADIUS) {
       const t3_object *o = f->obj[f->sobj[k]];
       const t3_geometry *g = f->geo[f->sobj[k]];
-      if (o->type == T3_MESH && g && g == ((const t3_mesh *)o)->geometry) hidden = occl_box_hidden(oc, o, g, f->rad[k]);
+      if (o->type == T3_MESH && g && g == ((const t3_mesh *)o)->geometry) {
+        if (!may_compute && !g->has_bounding_box) return -1;
+        hidden = occl_box_hidden(oc, o, g, sv[3]);
+      }
     }
-    if (hidden) { f->vis[k] = 0; r->occl_culled++; }
+    return hidden ? 2 : 1;
   }
+}
+static int occl_verdict(const t3_occlusion *oc, const scene_flat *f, int k, bool may_compute) {
+  const float sv[4] = { f->cx[k], f->cy[k], f->cz[k], f->rad[k] };
+  return occl_verdict_of(oc, f, k, sv, may_compute);
+}
+/* sphere k (in view) hidden by the occlusion depth? (vis[k] cleared, counted) */
+static void occlude_one(t3_renderer *r, scene_flat *f, int k) {
+  if (!f->vis[k]) return;
+  int v = occl_verdict(r->occl, f, k, true);
+  if (!v) return;
+  r->occl_tested++;
+  if (v == 2) { f->vis[k] = 0; r->occl_culled++; }
 }
 /* T3_TEST_OCCL_BULK=1: every sphere in view tested before the walk, as before (a reference): the walk tests only the
  * entries it reaches shown and on the camera's layers, the ones whose answer is read */
@@ -2891,10 +2917,324 @@ static void occlude_flat(t3_renderer *r, scene_flat *f) {
   for (int k = 0; k < f->ns; k++) occlude_one(r, f, k);
 }
 
+/* ── the camera's sphere tests made ahead (t3_renderer_cull_ahead) ──
+ * A run on another thread walks the flattened scene as project_scene will (visible, on the camera's layers) and makes
+ * the tests project_scene would make of the plain meshes it reaches: the frustum's, 4 spheres at a time as vis_lazy
+ * makes them, and the occlusion depth's (occl_verdict). For the instanced meshes it reaches it makes the occlusion
+ * tests of their blocks of instances (t3__instance_runs' blocks, computed again from the instances into its own
+ * buffers): a table from a block's sphere to its answer, which t3__occl_block_hidden reads. Every answer is the same
+ * function of the same values as the render's own test, so a render that reads them draws what it would have drawn.
+ * Nothing the run reads may change while it runs: what would (the flattened scene refreshed or rebuilt, the scene
+ * graph changed, the occlusion depth set again, an attribute freed, a render that builds lists) first waits for it
+ * (t3__ahead_settle). A sphere refreshed after the run (its object moved) loses its answer; a change of the bounds,
+ * the flattened list, the camera's frustum or the occlusion depth drops them all. Instanced meshes' own spheres are
+ * left to the render: a shadow pass drawn meanwhile may take them again (inst_live). */
+enum { AH_NONE, AH_OUT, AH_IN, AH_SEEN, AH_HIDDEN };
+static int ahead_cancel;   /* set by the thread that renders: the run stops early */
+/* the run's own copy of an InstancedMesh's blocks' spheres (in its space), kept while its instances are the same */
+struct ah_mesh { const t3_instanced_mesh *tag;   /* the slot's mesh, claimed once (never given back) */
+                 /* this run's answers (gen: the run they are of; 0 while written): the blocks' world spheres and super-blocks
+                  * as t3__iblk_world makes them, and each one's answer (0 none, 1 seen, 2 hidden) */
+                 uint32_t gen; int nb; float *W; int wcap; uint8_t *v; int vcap;
+                 const t3_instanced_mesh *im; const t3_attribute *attr; uint32_t ver, bounds; int n; const t3_geometry *g; float *loc; int cap; };
+static struct {
+  bool done;   /* the run ended and was waited for: its answers may be read */
+  t3_renderer *r;
+  t3_object *root;
+  const t3_camera *cam;
+  uint32_t layers;
+  t3_frustum fr;
+  bool occl_on;
+  const t3_occlusion *occl_ptr;
+  t3_occlusion occ;
+  uint32_t occl_gen, flat_gen, bounds_epoch, graph_epoch;
+  bool irflat, control;
+  uint8_t *ans; int ans_n, ans_cap;            /* per sphere of the flattened scene */
+  float *sv;                                   /* each sphere as the run read it (4 a sphere) */
+  uint32_t *wv;                                /* and its object's world version then */
+  uint32_t run_gen;                            /* names this run's answers in the meshes' slots */
+  float *scr; int scr_cap;                     /* a mesh's blocks, the run's own */
+  struct ah_mesh *meshes; int mesh_cap;        /* (open addressing by the mesh's address; a power of two) */
+  unsigned finished, run_us, cancels;
+  double t_begin, t_run;   /* (T3_CULL_AHEAD_TRACE: when the run was set up and when it began) */
+  t3_cull_wait_fn wait; t3_cull_for_fn pfor; void *user;
+  int *items; int items_cap;                   /* the entries the run's walk reached, tested in parts */
+  unsigned answered, used, blocks, blocks_used, drops;
+} ahead;
+
+static double ah_now_us(void);
+static void ahead_settle_slow(const char *why) {
+  if (!t3__ahead_pending) return;
+  static int tr = -1;   /* T3_CULL_AHEAD_TRACE=1: what waited for each run, and how far it had got */
+  if (tr < 0) tr = getenv("T3_CULL_AHEAD_TRACE") != NULL;
+  if (tr) fprintf(stderr, "cull_ahead: %s waits %.0f us after the start, the run began %.0f us after it (answered %u so far)\n", why,
+                  ah_now_us() - ahead.t_begin, ahead.t_run ? ahead.t_run - ahead.t_begin : -1.0, __atomic_load_n(&ahead.answered, __ATOMIC_RELAXED));
+  t3__ahead_pending = 0;
+  /* (a run still going stops at its next entry: what it answered stands, the render tests the rest) */
+  __atomic_store_n(&ahead_cancel, 1, __ATOMIC_RELAXED);
+  ahead.wait(ahead.user);
+  ahead.done = true;
+}
+
+/* the run: sphere k of entry e, tested as vis_lazy and occlude_one test it, from one copy of its block: the values and
+ * the object's world version are kept with the answer, and the render reads the answer only when its sphere is those
+ * values to the bit and the object has not moved (a shadow pass may take an instanced mesh's sphere again meanwhile,
+ * inst_live; something may move an object and the flattened scene refresh its sphere) */
+static void ah_sphere(const scene_flat *f, int e, int k, const t3_plane *pl, const t3_occlusion *oc) {
+  ahead.wv[k] = __atomic_load_n(&f->obj[e]->_world_version, __ATOMIC_ACQUIRE);
+  int i = k & ~3;
+  float X[4], Y[4], Z[4], R[4];
+  for (int q = 0; q < 4; q++) X[q] = f->cx[i + q], Y[q] = f->cy[i + q], Z[q] = f->cz[i + q], R[q] = f->rad[i + q];
+  unsigned rej = block_rejected4(X, Y, Z, R, pl);
+  int q = k & 3;
+  float *sv = ahead.sv + 4 * (size_t)k;
+  sv[0] = X[q], sv[1] = Y[q], sv[2] = Z[q], sv[3] = R[q];
+  uint8_t a;
+  if (rej >> q & 1) a = AH_OUT;
+  else if (!oc) a = AH_IN;
+  else {
+    int v = occl_verdict_of(oc, f, k, sv, false);
+    a = v < 0 ? AH_NONE : v == 0 ? AH_IN : v == 1 ? AH_SEEN : AH_HIDDEN;
+  }
+  if (a == AH_SEEN && ahead.control) a = AH_HIDDEN;   /* (T3_TEST_CULL_AHEAD_WRONG=1: a control that must draw less) */
+  ahead.ans[k] = a;
+  if (a != AH_NONE) __atomic_fetch_add(&ahead.answered, 1, __ATOMIC_RELAXED);
+}
+/* the run: an instanced mesh's blocks, as t3__instance_runs will ask about them (every block it may ask about) */
+static void ah_instanced(const scene_flat *f, int i, const t3_occlusion *oc) {
+  const t3_instanced_mesh *im = (const t3_instanced_mesh *)f->obj[i];
+  const t3_object *o = &im->mesh.base;
+  const t3_geometry *g = im->mesh.geometry;
+  if (!o->frustum_culled || im->_isph_fixed || !im->instance_matrix || !g || !g->has_bounding_sphere || g->bounding_sphere.radius < 0) return;
+  int n = im->count < im->instance_matrix->count ? im->count : im->instance_matrix->count;
+  if (n < 2 || t3__iblock_size(n) == 1) return;
+  int B = t3__iblock_size(n), nb = (n + B - 1) / B, need = t3__iblk_world_floats(nb);
+  /* the blocks in the mesh's space: the run's kept copy while the instances, count, geometry and bounds are the same */
+  if (!ahead.mesh_cap) return;
+  uint32_t mm = (uint32_t)ahead.mesh_cap - 1, h = (uint32_t)((uintptr_t)im >> 4) * 0x9E3779B1u & mm;
+  struct ah_mesh *e = NULL;
+  for (int t = 0; t < 16 && !e; t++, h = (h + 1) & mm) {
+    const t3_instanced_mesh *got = __atomic_load_n(&ahead.meshes[h].tag, __ATOMIC_ACQUIRE), *none = NULL;
+    if (got == im || (!got && __atomic_compare_exchange_n(&ahead.meshes[h].tag, &none, im, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) ||
+        none == im)
+      e = &ahead.meshes[h];
+  }
+  if (!e) return;   /* (a full neighbourhood: left to the render) */
+  if (e->im != im || e->attr != im->instance_matrix || e->ver != im->instance_matrix->version || e->n != n || e->g != g ||
+      e->bounds != t3__bounds_epoch || !e->loc) {
+    if (e->cap < nb * 4) {
+      free(e->loc);
+      e->cap = nb * 4;
+      e->loc = malloc(sizeof(float) * (size_t)e->cap);
+      if (!e->loc) { e->cap = 0; e->im = NULL; return; }
+    }
+    e->im = im, e->attr = im->instance_matrix, e->ver = im->instance_matrix->version, e->n = n, e->g = g, e->bounds = t3__bounds_epoch;
+    t3__iblk_local(im, g, n, e->loc);
+  }
+  __atomic_store_n(&e->gen, 0, __ATOMIC_RELAXED);
+  if (e->wcap < need) {
+    free(e->W);
+    e->wcap = need;
+    e->W = malloc(sizeof(float) * (size_t)need);
+    if (!e->W) { e->wcap = 0; return; }
+  }
+  int nv = nb + (nb + T3__IRUNS_SUPER - 1) / T3__IRUNS_SUPER;
+  if (e->vcap < nv) {
+    free(e->v);
+    e->vcap = nv;
+    e->v = malloc((size_t)nv);
+    if (!e->v) { e->vcap = 0; return; }
+  }
+  memset(e->v, 0, (size_t)nv);
+  e->nb = nb;
+  float *W = e->W;
+  t3__iblk_world(o, e->loc, nb, W);
+  const float *S = W + 4 * nb;
+  const t3_plane *pl = ahead.fr.planes;
+  bool sup = !ahead.irflat && nb > T3__IRUNS_SUPER;
+  for (int b = 0; b < nb; b++) {
+    if (sup && b % T3__IRUNS_SUPER == 0) {
+      const float *u = S + 4 * (b / T3__IRUNS_SUPER);
+      bool out = false;
+      for (int p = 0; p < 6 && !out; p++)
+        out = pl[p].normal.x * u[0] + pl[p].normal.y * u[1] + pl[p].normal.z * u[2] + pl[p].constant < -u[3];
+      if (out) { b += T3__IRUNS_SUPER - 1; continue; }
+      __atomic_fetch_add(&ahead.blocks, 1, __ATOMIC_RELAXED);
+      int v = occl_sphere_hidden(oc, u[0], u[1], u[2], u[3] + oc->grow) ? 2 : 1;
+      e->v[nb + b / T3__IRUNS_SUPER] = (uint8_t)v;
+      if (v == 2) { b += T3__IRUNS_SUPER - 1; continue; }
+    }
+    const float *w = W + 4 * b;
+    t3_sphere s = { t3_v3(w[0], w[1], w[2]), w[3] * T3__IRUNS_GROW };
+    if (!t3_frustum_intersects_sphere(&ahead.fr, s)) continue;
+    __atomic_fetch_add(&ahead.blocks, 1, __ATOMIC_RELAXED);
+    e->v[b] = (uint8_t)(occl_sphere_hidden(oc, w[0], w[1], w[2], s.radius + oc->grow) || ahead.control ? 2 : 1);   /* (the control: hidden) */
+  }
+  __atomic_store_n(&e->gen, ahead.run_gen, __ATOMIC_RELEASE);
+}
+/* the slot of mesh im in the run's mesh table, or NULL */
+static struct ah_mesh *ah_mesh_of(const t3_instanced_mesh *im) {
+  if (!ahead.mesh_cap) return NULL;
+  uint32_t mm = (uint32_t)ahead.mesh_cap - 1, h = (uint32_t)((uintptr_t)im >> 4) * 0x9E3779B1u & mm;
+  for (int t = 0; t < 16; t++, h = (h + 1) & mm) {
+    if (ahead.meshes[h].tag == im) return &ahead.meshes[h];
+    if (!ahead.meshes[h].tag) return NULL;
+  }
+  return NULL;
+}
+
+
+bool t3_renderer_cull_ahead(t3_renderer *r, t3_scene *scene, t3_camera *cam, t3_cull_wait_fn wait, t3_cull_for_fn pfor, void *user) {
+  t3__ahead_settle();
+  ahead.done = false;
+  ahead.r = NULL;
+  if (!r || !scene || !cam || !wait || cam->base.type == T3_ARRAY_CAMERA || cull_eager() || occl_bulk()) return false;
+  /* the camera's world as the render's view_camera brings it, then the flattened scene as the render will find it */
+  if (!cam->base.parent) t3_object_update_matrix_world(cam, false);
+  scene_flat *f = flatten_scene(&scene->base);
+  if (!f->spheres_valid || !f->ns) return false;
+  t3_mat4 ps;
+  t3_mat4_multiply(&ps, &cam->projection_matrix, &cam->matrix_world_inverse);
+  t3_frustum_from_matrix(&ahead.fr, &ps);
+  ahead.occl_on = r->occl && r->occl->depth && r->occl->camera == cam;
+  ahead.occl_ptr = ahead.occl_on ? r->occl : NULL;
+  if (ahead.occl_on) ahead.occ = *r->occl;
+  ahead.occl_gen = occl_gen;
+  ahead.flat_gen = t3__flat_gen, ahead.bounds_epoch = t3__bounds_epoch, ahead.graph_epoch = t3__graph_epoch;
+  /* (the settings read once, here: the run reads only their kept values) */
+  (void)occl_box_on(), (void)occl_pyr_off();
+  if (occl_rect_scalar < 0) occl_rect_scalar = getenv("T3_TEST_OCCL_RECT_SCALAR") != NULL;
+  ahead.irflat = getenv("T3_TEST_IRUNS_FLAT") != NULL || t3__instance_runs_mode() != 1;
+  ahead.control = getenv("T3_TEST_CULL_AHEAD_WRONG") != NULL;
+  int n = f->ns + 4;
+  if (ahead.ans_cap < n) {
+    free(ahead.ans), free(ahead.sv), free(ahead.wv);
+    ahead.ans_cap = n + n / 4;
+    ahead.ans = malloc((size_t)ahead.ans_cap);
+    ahead.sv = malloc((size_t)ahead.ans_cap * 4 * sizeof(float));
+    ahead.wv = malloc((size_t)ahead.ans_cap * sizeof(uint32_t));
+    T3_CHECK_ALLOC(ahead.ans); T3_CHECK_ALLOC(ahead.sv); T3_CHECK_ALLOC(ahead.wv);
+  }
+  memset(ahead.ans, 0, (size_t)n);
+  ahead.ans_n = n;
+  if (++ahead.run_gen == 0) ahead.run_gen = 1;
+  ahead.answered = ahead.used = ahead.blocks = ahead.blocks_used = 0;
+  ahead.r = r, ahead.root = &scene->base, ahead.cam = cam, ahead.layers = cam->base.layers;
+  ahead_cancel = 0;
+  ahead.finished = 0;
+  ahead.wait = wait, ahead.pfor = pfor, ahead.user = user;
+  ahead.t_begin = ah_now_us(), ahead.t_run = 0;
+  if (ahead.items_cap < f->n) {
+    free(ahead.items);
+    ahead.items_cap = f->n + f->n / 4;
+    ahead.items = malloc(sizeof(int) * (size_t)ahead.items_cap);
+    T3_CHECK_ALLOC(ahead.items);
+  }
+  if (!ahead.meshes) {
+    ahead.mesh_cap = 4096;
+    ahead.meshes = calloc((size_t)ahead.mesh_cap, sizeof *ahead.meshes);
+    T3_CHECK_ALLOC(ahead.meshes);
+  }
+  t3__ahead_settle_fn = ahead_settle_slow;
+  t3__ahead_pending = 1;
+  return true;
+}
+
+void t3_renderer_cull_ahead_finish(t3_renderer *r) { (void)r; t3__ahead_settle(); }
+static double ah_now_us(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec * 1e6 + (double)ts.tv_nsec * 1e-3;
+}
+/* the run's tests of listed entries [b, e) (any thread) */
+static void ah_part(int b, int e, void *ctx) {
+  (void)ctx;
+  const scene_flat *f = &g_flat;
+  const t3_plane *pl = ahead.fr.planes;
+  const t3_occlusion *oc = ahead.occl_on ? &ahead.occ : NULL;
+  for (int j = b; j < e; j++) {
+    if (__atomic_load_n(&ahead_cancel, __ATOMIC_RELAXED)) return;
+    int i = ahead.items[j], k = f->sph[i];
+    ah_sphere(f, i, k, pl, oc);
+    /* (an instanced mesh's blocks when its sphere, as the run read it, is in view and not hidden: else the render asks
+     * about none of them, or one taken again since, which the render then tests itself) */
+    if (f->qof[i] >= 0 && oc && !ahead.irflat && (ahead.ans[k] == AH_SEEN || ahead.ans[k] == AH_IN)) ah_instanced(f, i, oc);
+  }
+}
+void t3_renderer_cull_ahead_run(t3_renderer *r) {
+  if (!t3__ahead_pending || ahead.r != r) return;
+  double t0 = ah_now_us();
+  ahead.t_run = t0;
+  const scene_flat *f = &g_flat;
+  uint32_t lay = ahead.layers;
+  ahead.finished = 0;
+  /* the walk, as project_scene's: the entries it reaches shown with a sphere of their geometry */
+  int n = 0;
+  for (int i = 0; i < f->n;) {
+    const t3_object *o = f->obj[i];
+    if (!o->visible) { i = f->end[i]; continue; }
+    if ((o->layers & lay) && f->sph[i] >= 0 && ((const t3_mesh *)o)->geometry == f->geo[i]) ahead.items[n++] = i;
+    i++;
+  }
+  /* the occlusion depth's pyramids made here, once: the parts only read them (occl_pyramid makes them on first use) */
+  if (ahead.occl_on) (void)occl_pyramid(&ahead.occ);
+  /* then their tests, in parts on the embedder's threads */
+  if (ahead.pfor && n > 64) ahead.pfor(n, 32, ah_part, NULL, ahead.user);
+  else ah_part(0, n, NULL);
+  if (__atomic_load_n(&ahead_cancel, __ATOMIC_RELAXED)) ahead.cancels++;
+  else ahead.finished = 1;
+  ahead.run_us = (unsigned)(ah_now_us() - t0);
+}
+
+void t3_renderer_cull_ahead_stats(const t3_renderer *r, unsigned out[8]) {
+  bool mine = r && ahead.r == r;
+  out[0] = mine ? ahead.answered : 0, out[1] = mine ? ahead.used : 0, out[2] = mine ? ahead.blocks : 0;
+  out[3] = mine ? ahead.blocks_used : 0, out[4] = ahead.drops;
+  out[5] = mine ? ahead.finished : 0, out[6] = mine ? ahead.run_us : 0, out[7] = ahead.cancels;
+}
+
+static bool ahead_same_sphere(const scene_flat *f, int k) {
+  const float *sv = ahead.sv + 4 * (size_t)k, v[4] = { f->cx[k], f->cy[k], f->cz[k], f->rad[k] };
+  return !memcmp(sv, v, sizeof v);
+}
+/* the run's answers, for a render of r through its camera with this occlusion (occl: project_scene's) */
+static bool ahead_usable(const t3_renderer *r, const t3_object *root, bool occl) {
+  if (!ahead.done || ahead.r != r || ahead.root != root || ahead.cam != r->camera) return false;
+  if (ahead.flat_gen != t3__flat_gen || ahead.bounds_epoch != t3__bounds_epoch || ahead.graph_epoch != t3__graph_epoch ||
+      occl != ahead.occl_on || (occl && (r->occl != ahead.occl_ptr || occl_gen != ahead.occl_gen)) ||
+      memcmp(&ahead.fr, &r->frustum, sizeof ahead.fr)) {
+    ahead.done = false;
+    ahead.drops++;
+    return false;
+  }
+  return true;
+}
+static int ahead_block_answer(const t3_renderer *r, const t3_instanced_mesh *im, int idx, const float c[3], float rad) {
+  if (!ahead.done || ahead.r != r || !ahead.occl_on || r->occl != ahead.occl_ptr || occl_gen != ahead.occl_gen ||
+      r->camera != ahead.cam)
+    return -1;
+  static const t3_instanced_mesh *last_im;   /* (a mesh's blocks are asked about one after another) */
+  static struct ah_mesh *last_e;
+  static uint32_t last_gen;
+  struct ah_mesh *e = last_im == im && last_gen == ahead.run_gen ? last_e : ah_mesh_of(im);
+  last_im = im, last_e = e, last_gen = ahead.run_gen;
+  if (!e || e->gen != ahead.run_gen || idx < 0) return -1;
+  int nb = e->nb, nv = nb + (nb + T3__IRUNS_SUPER - 1) / T3__IRUNS_SUPER;
+  if (idx >= nv || !e->v[idx]) return -1;
+  /* the very sphere the run tested: a block's grown as the render grows it, a super-block's as it is */
+  const float *w = idx < nb ? e->W + 4 * idx : e->W + 4 * nb + 4 * (idx - nb);
+  float wr = idx < nb ? w[3] * T3__IRUNS_GROW : w[3];
+  if (memcmp(w, c, 3 * sizeof(float)) || memcmp(&wr, &rad, sizeof(float))) return -1;
+  ahead.blocks_used++;
+  return e->v[idx] == 2;
+}
+
 static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layers) {
   scene_flat *f = flatten_scene(root);
   bool batched = f->spheres_valid;
   bool occl = batched && r->occl && r->occl->depth && r->occl->camera == r->camera;
+  /* the cull-ahead run's answers for this camera: read in place of the tests (the same answers) */
+  bool ah = batched && ahead_usable(r, root, occl);
   if (batched) {
     cull_lazy(f, &r->frustum, false);
     /* (the bulk occlusion reference reads every sphere's answer: every block tested first) */
@@ -2908,6 +3248,37 @@ static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layer
      * are still projected, as three.js's projectObject */
     if (!(o->layers & camera_layers)) { i++; continue; }
     int k = f->sph[i];
+    uint8_t a;
+    if (ah && k >= 0 && (a = ahead.ans[k]) != AH_NONE && f->qof[i] < 0 && ((t3_mesh *)o)->geometry == f->geo[i] &&
+        ahead.wv[k] == o->_world_version && ahead_same_sphere(f, k)) {
+      int in_frustum = a != AH_OUT;
+      if (occl && a >= AH_SEEN) {
+        r->occl_tested++;
+        if (a == AH_HIDDEN) r->occl_culled++, in_frustum = 0;
+      }
+      ahead.used++;
+      project_one(r, o, in_frustum);
+      i++;
+      continue;
+    }
+    /* an instanced mesh: its answer when its sphere is still the one the run tested (inst_live may take it again first) */
+    if (ah && k >= 0 && ahead.ans[k] != AH_NONE && f->qof[i] >= 0 && !f->iscal[i] && ((t3_mesh *)o)->geometry == f->geo[i]) {
+      /* (its sphere taken again just now: the scalar test, as the walk below makes it then) */
+      if (inst_live(f, i, 1) < 0) { project_one(r, o, -1); i++; continue; }
+    }
+    if (ah && k >= 0 && ahead.ans[k] != AH_NONE && f->qof[i] >= 0 && !f->iscal[i] && ((t3_mesh *)o)->geometry == f->geo[i] &&
+        ahead_same_sphere(f, k)) {
+      a = ahead.ans[k];
+      int in_frustum = a != AH_OUT;
+      if (occl && a >= AH_SEEN) {
+        r->occl_tested++;
+        if (a == AH_HIDDEN) r->occl_culled++, in_frustum = 0;
+      }
+      ahead.used++;
+      project_one(r, o, in_frustum);
+      i++;
+      continue;
+    }
     int in_frustum = batched && k >= 0 && ((t3_mesh *)o)->geometry == f->geo[i] && !f->iscal[i] ? vis_lazy(f, k, false) : -1;
     if (in_frustum >= 0) in_frustum = inst_live(f, i, in_frustum);
     if (in_frustum > 0 && occl) { occlude_one(r, f, k); in_frustum = f->vis[k]; }
@@ -3550,6 +3921,7 @@ static void view_camera(t3_renderer *r, t3_camera *cam) {
 /* the lists of what a camera sees, from index o0 / t0 of the opaque / transparent lists on (0, 0: an ordinary
  * render; an ArrayCamera's views follow each other in the lists), each sorted for that camera */
 static void view_lists(t3_renderer *r, t3_scene *scene, t3_camera *cam, int o0, int t0) {
+  t3__ahead_settle();
   view_camera(r, cam);
   r->occl_tested = r->occl_culled = 0;
   r->opaque.n = o0, r->transparent.n = t0;

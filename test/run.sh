@@ -69,6 +69,11 @@ run test_inst_frame_control sh -c "! T3_TEST_INST_PER_PASS=1 EGL_PLATFORM=surfac
 run test_occlusion env EGL_PLATFORM=surfaceless ./build/test/test_occlusion
 # (every sphere in view tested before the walk, as before 0.187.50: the same answers)
 run test_occlusion_bulk env T3_TEST_OCCL_BULK=1 EGL_PLATFORM=surfaceless ./build/test/test_occlusion
+# the camera's tests made ahead on a thread (t3_renderer_cull_ahead) while a depth render draws give the same pictures
+# and counts over frames of moves, removals and a hidden group; the control reads seen spheres as hidden and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_cull_ahead.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -lpthread -o build/test/test_cull_ahead
+run test_cull_ahead env EGL_PLATFORM=surfaceless ./build/test/test_cull_ahead
+run test_cull_ahead_control sh -c "! T3_TEST_CULL_AHEAD_WRONG=1 EGL_PLATFORM=surfaceless ./build/test/test_cull_ahead >/dev/null"
 run test_occlusion_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_occlusion >/dev/null"
 run test_occlusion_box_control sh -c "! T3_TEST_OCCL_BOX=0 EGL_PLATFORM=surfaceless ./build/test/test_occlusion >/dev/null"
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_depth_cull.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_depth_cull
@@ -468,6 +473,16 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_IRUNS_KEY_OLD=1 ./build/test/test_instance_runs_again > /dev/null 2>&1; st=$?; set -e
   if [ $st = 77 ]; then echo "skip  test_instance_runs_again_control (no WebGPU adapter)"
   elif [ $st != 0 ]; then echo "ok    test_instance_runs_again_control"; else echo "FAIL  test_instance_runs_again_control (the control passed)"; fail=1; fi
+  # the camera's tests made ahead for an InstancedMesh's blocks of instances (t3_renderer_cull_ahead): the same pictures
+  # and occlusion counts with the blocks' answers read; the control reads every answer as hidden and must draw apart
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_cull_ahead_wgpu.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -lpthread -o build/test/test_cull_ahead_wgpu
+  set +e; ./build/test/test_cull_ahead_wgpu > build/test/test_cull_ahead_wgpu.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_cull_ahead_wgpu"; elif [ $st = 77 ]; then echo "skip  test_cull_ahead_wgpu (no WebGPU adapter)"
+  else echo "FAIL  test_cull_ahead_wgpu"; grep -v '^Warning' build/test/test_cull_ahead_wgpu.log; fail=1; fi
+  set +e; T3_TEST_CULL_AHEAD_WRONG=1 ./build/test/test_cull_ahead_wgpu > /dev/null 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_cull_ahead_wgpu_control (no WebGPU adapter)"
+  elif [ $st != 0 ]; then echo "ok    test_cull_ahead_wgpu_control"; else echo "FAIL  test_cull_ahead_wgpu_control (the control passed)"; fail=1; fi
   # InstancedMeshes partly in view draw the runs of their instances in view (colour and shadow passes): the picture every
   # instance draws, byte for byte, with instances left out; the control shrinks the tested spheres and must fail
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_instance_runs.c \
@@ -882,5 +897,7 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   else echo "FAIL  test_extension_wgpu_compat"; grep -v '^Warning' build/test/test_extension_wgpu_compat.log; fail=1; fi
 else
   echo "skip  test_wgpu_external, test_extension_wgpu (no WGPU=1 build or no native-dawn)"
+  # (CI sets T3_REQUIRE_WGPU=1: the WebGPU tests must run there, not be skipped unseen)
+  if [ -n "${T3_REQUIRE_WGPU:-}" ]; then echo "FAIL  the WebGPU tests did not run (T3_REQUIRE_WGPU)"; fail=1; fi
 fi
 exit $fail

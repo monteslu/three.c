@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.60"
+#define T3_VERSION "0.187.61"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1783,6 +1783,34 @@ void t3_renderer_set_occlusion(t3_renderer *r, const t3_occlusion *o);
 void t3_renderer_occlusion_stats(const t3_renderer *r, unsigned *tested, unsigned *occluded);
 /* t3_renderer_set_occlusion exists (an embedder can test for it) */
 #define T3_OCCLUSION 1
+/* The tests a render through cam makes of the scene (its frustum, and the occlusion depth set above for that camera),
+ * made ahead on another thread while this one goes on (drawing the shadow maps, say). t3_renderer_cull_ahead (on the
+ * thread that renders) brings the flattened scene up to date and takes the camera's frustum and the occlusion depth;
+ * when it returns true the embedder runs t3_renderer_cull_ahead_run(r) once, on any thread, and wait(user) must return
+ * only once that run has returned. The renderer calls wait before anything that reads what the run writes or changes
+ * what it reads: the next render that builds lists (through any camera), a refresh of the flattened scene (something
+ * moved), a change of the scene graph, t3_renderer_set_occlusion, an attribute freed. A render through cam then reads
+ * the run's answers in place of making those tests: the same arithmetic on the same values, so the same lists, the
+ * same instances drawn, the same counts in t3_renderer_occlusion_stats. Plain meshes' spheres are tested ahead, and
+ * the occlusion tests of the blocks of instances an InstancedMesh draws in runs; an InstancedMesh's own sphere is left
+ * to the render. Answers of an object that moved since are dropped; all of them when the camera's frustum, the
+ * occlusion depth, the scene graph or any bounds changed. false: nothing to run (wait is never called). Not with an
+ * ArrayCamera. */
+typedef void (*t3_cull_wait_fn)(void *user);
+/* the embedder's parallel for (optional): part(begin, end, ctx) over [0, count) in parts of at least min items, on any
+ * threads, returning once every part ran. NULL: the run tests everything on its own thread */
+typedef void (*t3_cull_part_fn)(int begin, int end, void *ctx);
+typedef void (*t3_cull_for_fn)(int count, int min, t3_cull_part_fn part, void *ctx, void *user);
+bool t3_renderer_cull_ahead(t3_renderer *r, t3_scene *scene, t3_camera *cam, t3_cull_wait_fn wait, t3_cull_for_fn pfor, void *user);
+void t3_renderer_cull_ahead_run(t3_renderer *r);
+/* waits (wait) for a run still out, if any: before the embedder changes what it reads behind the renderer's back (the
+ * occlusion depth's values in place) */
+void t3_renderer_cull_ahead_finish(t3_renderer *r);
+/* the last run's counts: [0] spheres answered, [1] answers a render read, [2] instance blocks answered, [3] block
+ * answers read, [4] runs dropped (since the start), [5] 1 when it ran to its end (a render that comes first stops it:
+ * the rest is tested by the render), [6] its microseconds, [7] runs stopped early (since the start) */
+void t3_renderer_cull_ahead_stats(const t3_renderer *r, unsigned out[8]);
+#define T3_CULL_AHEAD 1
 /* Render into t until set back with NULL (the renderer's own screen target,
  * framebuffer 0 on GLES). On GLES this is t3_renderer_set_framebuffer plus the
  * viewport, scissor and the clear the descriptor asks for (autoClear of only

@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.61 (2026-12-08)
+
+### Added
+- **The camera's culling tests made ahead, on other threads** (`t3_renderer_cull_ahead`, `t3_renderer_cull_ahead_run`, `t3_renderer_cull_ahead_finish`, `t3_renderer_cull_ahead_stats`; `T3_CULL_AHEAD`): an embedder can have the tests a render through a camera makes of the scene (each mesh's bounding sphere against the frustum and the occlusion depth of `t3_renderer_set_occlusion`, and the occlusion tests of the blocks of instances an InstancedMesh draws in runs) made on another thread while its own thread goes on, drawing the shadow maps, say. `t3_renderer_cull_ahead` brings the flattened scene up to date and takes the camera's frustum and the occlusion depth; the run walks the flattened scene as the render will and tests what it reaches, its tests in parts on the embedder's threads through an optional parallel-for callback. The render reads an answer in place of its test only when the sphere is still the very values the run tested and the object's world version is the same (a block's sphere likewise), so an object moved meanwhile is tested as before; a new frustum, occlusion depth, scene graph or bounds drops every answer; a render that comes before the run is done stops it and tests the rest itself. The renderer calls the embedder's wait before anything that reads what the run writes or changes what it reads (a render that builds lists, a change of the scene graph, a flattened scene made again, `t3_renderer_set_occlusion`, an attribute freed). The same arithmetic on the same values as the render's own tests: the same lists, the same instances, the same counts in `t3_renderer_occlusion_stats`. `test/test_cull_ahead.c` (GLES: twelve frames of moving boxes and fleets of instances, the run racing a depth render or stopped part way, its parts on three threads, a new depth mid-run; the same pictures and counts both ways) and its control `T3_TEST_CULL_AHEAD_WRONG=1` (seen spheres read as hidden), which must fail. `test/test_cull_ahead_wgpu.c` (WebGPU: four InstancedMeshes of 1,200 boxes behind an occlusion depth, two fleets moving, every frame the same picture and occlusion counts with the instance blocks' answers read; its control the same switch). `T3_CULL_AHEAD_TRACE=1` prints what waited for each run.
+
+### Changed
+- `t3__instance_runs`' occlusion callback (internal) takes the mesh and the block (or super-block) it asks about; the blocks' spheres are made by shared functions (`t3__iblk_local`, `t3__iblk_world`) the cull-ahead run computes its own copy with, so the same floats.
+
 ## v0.187.60 (2026-12-08)
 
 ### Changed

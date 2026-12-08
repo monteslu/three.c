@@ -82,12 +82,30 @@ int t3__batched_runs(t3_batched_mesh *b, const t3_frustum *f, const t3_mat4 *sor
  * few instances), else the number of runs (0: none in view). Blocks of consecutive instances are tested by their
  * spheres (grown by a tenth), and by hidden (when given) for the ones in view; instances out of view between two runs
  * are drawn with them unless they hold more than 32,768 triangles (tris: a drawn instance's) */
-int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f, bool (*hidden)(void *user, const float c[3], float rad),
+int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f,
+                      bool (*hidden)(void *user, const t3_instanced_mesh *im, int idx, const float c[3], float rad),
                       void *user, uint32_t key, int tris, const int **runs);
-/* (renderer.c: hidden for t3__instance_runs, the renderer as user: a block the occlusion depth hides) */
-bool t3__occl_block_hidden(void *user, const float c[3], float rad);
+/* (renderer.c: hidden for t3__instance_runs, the renderer as user: a block the occlusion depth hides; idx the block, or
+ * nb + the super-block, c and rad its sphere as tested) */
+bool t3__occl_block_hidden(void *user, const t3_instanced_mesh *im, int idx, const float c[3], float rad);
 /* (tests: the mode T3_TEST_INSTANCE_RUNS sets, 0 off, 1 on, 2 the control) */
 void t3__instance_runs_test(int mode);
+/* the mode itself (0 off, 1 on, 2 the control) */
+int t3__instance_runs_mode(void);
+/* t3__instance_runs' blocks: instances a block (1, 8 or 32 by the count), the blocks' spheres in the mesh's space (nb * 4
+ * floats), and through the mesh's world matrix followed by the super-blocks' spheres (t3__iblk_world_floats(nb) floats):
+ * the very values t3__instance_runs tests (renderer.c's cull-ahead run makes its own copy) */
+int t3__iblock_size(int n);
+void t3__iblk_local(const t3_instanced_mesh *im, const t3_geometry *g, int n, float *out);
+int t3__iblk_world_floats(int nb);
+void t3__iblk_world(const t3_object *o, const float *blk, int nb, float *w);
+#define T3__IRUNS_SUPER 8
+#define T3__IRUNS_GROW 1.1f
+/* A cull-ahead run (t3_renderer_cull_ahead) may be reading the flattened scene and its objects on another thread: what
+ * changes the scene graph waits for it first (renderer.c) */
+extern volatile int t3__ahead_pending;
+extern void (*t3__ahead_settle_fn)(const char *why);   /* (set by the renderer: core.c never links the renderer in) */
+#define t3__ahead_settle() do { if (t3__ahead_pending) t3__ahead_settle_fn(__func__); } while (0)
 #define T3_CHECK_ALLOC(p) do { if (!(p)) t3__fatal("out of memory"); } while (0)
 /* extension names (core.c): a process-wide id per name (1..), 0 for
  * NULL, for a name that is not [a-z0-9_]{1,31} or when the ids run out; and

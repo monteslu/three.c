@@ -766,7 +766,10 @@ What else it does:
   16 x 16 texels of the occlusion depth is not tested against it. Since
   0.187.51 every 8 blocks are bounded by one sphere too, tested first: a run
   of blocks wholly out of view, wholly in view or hidden is decided once
-  (`T3_TEST_IRUNS_FLAT=1`: each block on its own). Instances out of view draw nothing, so the picture is the
+  (`T3_TEST_IRUNS_FLAT=1`: each block on its own). Since 0.187.61 an embedder can have a
+  camera's tests made on other threads while its own goes on (`t3_renderer_cull_ahead`, three.h): the meshes' spheres
+  against the frustum and the occlusion depth and these blocks against the depth, read by the render only for the very
+  sphere values tested, so the same lists and runs to the bit. Instances out of view draw nothing, so the picture is the
   same to the bit; what goes is their vertex work, which RDNA3's Vulkan driver
   does not cull in the shader as its GL driver does (a city's trees and
   buildings seen from above: about a fifth of the triangles of a 1080p frame).

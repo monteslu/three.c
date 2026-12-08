@@ -91,6 +91,7 @@ void t3_release(void *thing) {
   }
   case T3_KIND_ATTRIBUTE: {
     t3_attribute *a = thing;
+    t3__ahead_settle();   /* (a cull-ahead run may be reading an instance matrix array) */
     if (t3__gl_release && a->_gl) t3__gl_release(T3_KIND_ATTRIBUTE, a);
     if (t3__wgpu_release && a->_wgpu) t3__wgpu_release(T3_KIND_ATTRIBUTE, a);
     free(a->array);
@@ -1127,6 +1128,7 @@ static void object_free(t3_object *o) {
 
 void t3_object_remove(t3_object *parent, void *child) {
   t3_object *c = child;
+  t3__ahead_settle();
   for (int i = 0; i < parent->child_count; i++) {
     if (parent->children[i] != c) continue;
     memmove(parent->children + i, parent->children + i + 1, (parent->child_count - i - 1) * sizeof c);
@@ -1144,6 +1146,7 @@ void t3_object_remove(t3_object *parent, void *child) {
 void t3_object_add(t3_object *parent, void *child) {
   t3_object *c = child;
   if (c == parent) return;
+  t3__ahead_settle();
   t3_retain(c);
   if (c->parent) t3_object_remove(c->parent, c);
   if (parent->child_count == parent->_child_cap) {
@@ -1284,6 +1287,8 @@ static bool mat4_is_identity(const t3_mat4 *m) {
  * so skipping the multiply changes nothing but the cost. */
 uint32_t t3__world_epoch = 1, t3__bounds_epoch = 1, t3__graph_epoch = 1;
 uint32_t t3__flat_gen = 1;
+volatile int t3__ahead_pending;
+void (*t3__ahead_settle_fn)(const char *why);
 uint32_t t3__frame_mark;
 int32_t t3__flat_moved_i[T3__FLAT_MOVED_MAX];
 int t3__flat_moved_n;
@@ -1339,17 +1344,10 @@ static void instanced_sphere(t3_instanced_mesh *im, const t3_geometry *g) {
  * each block's instances (the geometry's sphere through each instance matrix) bounded by one sphere, in the
  * mesh's space, kept until instance_matrix's version, the count, the geometry or bounds change */
 static int iblock_size(int n) { return n < 128 ? 1 : n < 2048 ? 8 : 32; }
-static void instance_blocks(t3_instanced_mesh *im, const t3_geometry *g, int n) {
+int t3__iblock_size(int n) { return iblock_size(n); }
+/* the blocks' spheres of n instances (nb * 4 floats into out, in the mesh's space): what instance_blocks keeps */
+void t3__iblk_local(const t3_instanced_mesh *im, const t3_geometry *g, int n, float *out) {
   int B = iblock_size(n), nb = (n + B - 1) / B;
-  if (im->_iblk && im->_iblk_ver == im->instance_matrix->version && im->_iblk_count == n && im->_iblk_geometry == g &&
-      im->_iblk_bounds == t3__bounds_epoch)
-    return;
-  if (im->_iblk_n < nb) {
-    free(im->_iblk);
-    im->_iblk = malloc(sizeof(float) * 4 * (size_t)nb);
-    T3_CHECK_ALLOC(im->_iblk);
-    im->_iblk_n = nb;
-  }
   const t3_vec3 c = g->bounding_sphere.center;
   const float R = g->bounding_sphere.radius;
   const float *M = (const float *)im->instance_matrix->array;
@@ -1366,7 +1364,7 @@ static void instance_blocks(t3_instanced_mesh *im, const t3_geometry *g, int n) 
       q[3] = R * t3_mat4_max_scale_on_axis((const t3_mat4 *)e);
       for (int k = 0; k < 3; k++) { if (q[k] - q[3] < lo[k]) lo[k] = q[k] - q[3]; if (q[k] + q[3] > hi[k]) hi[k] = q[k] + q[3]; }
     }
-    float *o = im->_iblk + 4 * b, rad = 0;
+    float *o = out + 4 * b, rad = 0;
     for (int k = 0; k < 3; k++) o[k] = (lo[k] + hi[k]) * 0.5f;
     for (int i = i0; i < i1; i++) {
       const float *q = cs[i - i0];
@@ -1375,6 +1373,19 @@ static void instance_blocks(t3_instanced_mesh *im, const t3_geometry *g, int n) 
     }
     o[3] = rad;
   }
+}
+static void instance_blocks(t3_instanced_mesh *im, const t3_geometry *g, int n) {
+  int B = iblock_size(n), nb = (n + B - 1) / B;
+  if (im->_iblk && im->_iblk_ver == im->instance_matrix->version && im->_iblk_count == n && im->_iblk_geometry == g &&
+      im->_iblk_bounds == t3__bounds_epoch)
+    return;
+  if (im->_iblk_n < nb) {
+    free(im->_iblk);
+    im->_iblk = malloc(sizeof(float) * 4 * (size_t)nb);
+    T3_CHECK_ALLOC(im->_iblk);
+    im->_iblk_n = nb;
+  }
+  t3__iblk_local(im, g, n, im->_iblk);
   im->_iblk_ver = im->instance_matrix->version;
   im->_iblk_count = n;
   im->_iblk_geometry = g;
@@ -1388,9 +1399,10 @@ static int instance_runs_mode(void) {
   return instance_runs_m;
 }
 void t3__instance_runs_test(int mode) { instance_runs_m = mode; }
+int t3__instance_runs_mode(void) { return instance_runs_mode(); }
 #define T3__IRUNS_MAX 32
-#define IRUNS_GROW 1.1f    /* a block's sphere grown by this in the tests (see below) */
-#define IRUNS_SUPER 8      /* blocks a super-block bounds */
+#define IRUNS_GROW T3__IRUNS_GROW    /* a block's sphere grown by this in the tests (see below) */
+#define IRUNS_SUPER T3__IRUNS_SUPER  /* blocks a super-block bounds */
 #define IRUNS_SUPERS(nb) (((nb) + IRUNS_SUPER - 1) / IRUNS_SUPER)
 #define T3__IRUNS_SPLIT 32768.0   /* triangles: a run is split only around more than this many out of view */
 /* T3_TEST_IRUNS_KEY_OLD=1 (a control): a shadow pass leaves the kept runs' key standing, as 0.187.54 did (renderer_wgpu.inc
@@ -1400,7 +1412,42 @@ static bool iruns_old(void) {
   if (v < 0) v = getenv("T3_TEST_IRUNS_KEY_OLD") != NULL;
   return v;
 }
-int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f, bool (*hidden)(void *user, const float c[3], float rad),
+/* the blocks' spheres (nb of them, in the mesh's space) through o's world matrix into w, then after them each run of
+ * IRUNS_SUPER blocks' grown spheres bounded by one (a margin over rounding), so a run wholly out of view, wholly in view,
+ * or hidden by the occlusion depth is decided once for its blocks: (nb + IRUNS_SUPERS(nb)) * 4 floats */
+int t3__iblk_world_floats(int nb) { return (nb + IRUNS_SUPERS(nb)) * 4; }
+void t3__iblk_world(const t3_object *o, const float *blk, int nb, float *W) {
+  const float *e = o->matrix_world.e;
+  float sc = t3_mat4_max_scale_on_axis(&o->matrix_world);
+  for (int b = 0; b < nb; b++) {
+    const float *q = blk + 4 * b;
+    float *w = W + 4 * b;
+    w[0] = e[0] * q[0] + e[4] * q[1] + e[8] * q[2] + e[12];
+    w[1] = e[1] * q[0] + e[5] * q[1] + e[9] * q[2] + e[13];
+    w[2] = e[2] * q[0] + e[6] * q[1] + e[10] * q[2] + e[14];
+    w[3] = q[3] * sc;
+  }
+  float *S = W + 4 * nb;
+  for (int b0 = 0; b0 < nb; b0 += IRUNS_SUPER) {
+    int b1 = b0 + IRUNS_SUPER < nb ? b0 + IRUNS_SUPER : nb;
+    float lo[3] = { INFINITY, INFINITY, INFINITY }, hi[3] = { -INFINITY, -INFINITY, -INFINITY };
+    for (int b = b0; b < b1; b++) {
+      const float *w = W + 4 * b;
+      float rr = w[3] * IRUNS_GROW;
+      for (int k = 0; k < 3; k++) { if (w[k] - rr < lo[k]) lo[k] = w[k] - rr; if (w[k] + rr > hi[k]) hi[k] = w[k] + rr; }
+    }
+    float *u = S + 4 * (b0 / IRUNS_SUPER), rad = 0;
+    for (int k = 0; k < 3; k++) u[k] = (lo[k] + hi[k]) * 0.5f;
+    for (int b = b0; b < b1; b++) {
+      const float *w = W + 4 * b;
+      float dx = w[0] - u[0], dy = w[1] - u[1], dz = w[2] - u[2], d = sqrtf(dx * dx + dy * dy + dz * dz) + w[3] * IRUNS_GROW;
+      if (d > rad) rad = d;
+    }
+    u[3] = rad * 1.0001f + 1e-5f * (fabsf(u[0]) + fabsf(u[1]) + fabsf(u[2]) + rad) + 1e-4f;
+  }
+}
+int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f,
+                      bool (*hidden)(void *user, const t3_instanced_mesh *im, int idx, const float c[3], float rad),
                       void *user, uint32_t key, int tris, const int **runs) {
   int mode = instance_runs_mode();
   t3_object *o = &im->mesh.base;
@@ -1437,36 +1484,7 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
         T3_CHECK_ALLOC(im->_iblkw);
         im->_iblkw_n = nb;
       }
-      const float *e = o->matrix_world.e;
-      float sc = t3_mat4_max_scale_on_axis(&o->matrix_world);
-      for (int b = 0; b < nb; b++) {
-        const float *q = im->_iblk + 4 * b;
-        float *w = im->_iblkw + 4 * b;
-        w[0] = e[0] * q[0] + e[4] * q[1] + e[8] * q[2] + e[12];
-        w[1] = e[1] * q[0] + e[5] * q[1] + e[9] * q[2] + e[13];
-        w[2] = e[2] * q[0] + e[6] * q[1] + e[10] * q[2] + e[14];
-        w[3] = q[3] * sc;
-      }
-      /* after the blocks: each run of IRUNS_SUPER blocks' grown spheres bounded by one (a margin over rounding), so a
-       * run wholly out of view, wholly in view, or hidden by the occlusion depth is decided once for its blocks */
-      float *S = im->_iblkw + 4 * nb;
-      for (int b0 = 0; b0 < nb; b0 += IRUNS_SUPER) {
-        int b1 = b0 + IRUNS_SUPER < nb ? b0 + IRUNS_SUPER : nb;
-        float lo[3] = { INFINITY, INFINITY, INFINITY }, hi[3] = { -INFINITY, -INFINITY, -INFINITY };
-        for (int b = b0; b < b1; b++) {
-          const float *w = im->_iblkw + 4 * b;
-          float rr = w[3] * IRUNS_GROW;
-          for (int k = 0; k < 3; k++) { if (w[k] - rr < lo[k]) lo[k] = w[k] - rr; if (w[k] + rr > hi[k]) hi[k] = w[k] + rr; }
-        }
-        float *u = S + 4 * (b0 / IRUNS_SUPER), rad = 0;
-        for (int k = 0; k < 3; k++) u[k] = (lo[k] + hi[k]) * 0.5f;
-        for (int b = b0; b < b1; b++) {
-          const float *w = im->_iblkw + 4 * b;
-          float dx = w[0] - u[0], dy = w[1] - u[1], dz = w[2] - u[2], d = sqrtf(dx * dx + dy * dy + dz * dz) + w[3] * IRUNS_GROW;
-          if (d > rad) rad = d;
-        }
-        u[3] = rad * 1.0001f + 1e-5f * (fabsf(u[0]) + fabsf(u[1]) + fabsf(u[2]) + rad) + 1e-4f;
-      }
+      t3__iblk_world(o, im->_iblk, nb, im->_iblkw);
       im->_iblkw_world = o->_world_version, im->_iblkw_ver = im->_iblk_ver, im->_iblkw_count = n, im->_iblkw_geometry = g;
       im->_iblkw_bounds = im->_iblk_bounds;
     }
@@ -1498,12 +1516,12 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
           sin = all;
         }
         /* hidden whole: each of its blocks is (its rectangle within the run's, no nearer) */
-        if (hidden && hidden(user, u, u[3])) { b += IRUNS_SUPER - 1; continue; }
+        if (hidden && hidden(user, im, nb + b / IRUNS_SUPER, u, u[3])) { b += IRUNS_SUPER - 1; continue; }
       }
       const float *w = im->_iblkw + 4 * b;
       t3_sphere s = { t3_v3(w[0], w[1], w[2]), w[3] * grow };
       if (!sin && !t3_frustum_intersects_sphere(f, s)) continue;
-      if (hidden && mode != 2 && hidden(user, w, s.radius)) continue;
+      if (hidden && mode != 2 && hidden(user, im, b, w, s.radius)) continue;
       int i0 = b * B, i1 = i0 + B < n ? i0 + B : n;
       /* instances out of view between two runs are drawn with them unless they hold more triangles than a draw of its
        * own costs (a draw is dear to submit, a cart's above all: the run is split only past T3__IRUNS_SPLIT) */
