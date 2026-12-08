@@ -331,6 +331,13 @@ run test_prepass_layers_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfa
 # its colour draws of the meshes the prepass drew write no depth; the control leaves every opaque draw's depth unwritten
 # (the meshes off the prepass's layer too) and must fail
 run test_prepass_layers_gl_loaded_control sh -c "! T3_TEST_PREPASS_LOADED_ALL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_layers_gl >/dev/null 2>&1"
+# the meshes around the camera on the inline prepass (t3_renderer_set_prepass_enclosing) draw the picture without it byte
+# for byte, the room and the floor drawn depth-only first; the control draws the prepass nearer and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_prepass_enclosing_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_enclosing_gl
+run test_prepass_enclosing_gl env EGL_PLATFORM=surfaceless ./build/test/test_prepass_enclosing_gl
+run test_prepass_enclosing_gl_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_enclosing_gl >/dev/null 2>&1"
+# (a limit below the room's and the floor's triangles takes neither: the draw count check must fail)
+run test_prepass_enclosing_gl_limit_control sh -c "! T3_TEST_PREPASS_ENCLOSING=1 EGL_PLATFORM=surfaceless ./build/test/test_prepass_enclosing_gl >/dev/null 2>&1"
 # the GLES depth prepass of its own (t3_renderer_render_prepass) with the depth programs, then the colour render over it,
 # draws the colour render's picture byte for byte; the control draws every prepass with the plain caster and must fail
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_prepass_depth_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_prepass_depth_gl

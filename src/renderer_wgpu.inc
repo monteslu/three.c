@@ -1048,12 +1048,12 @@ static void wgpu_draw_item(t3_renderer *r, const render_item *it, const t3_camer
  * render's own pass and from its own sorted list (no second walk, sort or pass): the colour draws after them shade each
  * of their pixels once */
 static void wgpu_inline_prepass(t3_renderer *r, const t3_camera *cam, int o0, int o1) {
-  if (!r->prepass_layers || r->depth_prepass || r->transparent_only || !r->wg_depth_format) return;
+  if (!(r->prepass_layers || pp_enclosing_on(r)) || r->depth_prepass || r->transparent_only || !r->wg_depth_format) return;
   r->depth_prepass = true;
   pp_reset(r);
   for (int i = o0; i < o1; i++) {
     const render_item *it = &r->opaque.items[i];
-    if (!(it->object->layers & r->prepass_layers) || !it->material->depth_write || !it->material->depth_test) continue;
+    if (!pp_inline_takes(r, it, cam)) continue;
     wgpu_draw_item(r, it, cam);
   }
   r->depth_prepass = false;

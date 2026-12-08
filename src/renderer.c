@@ -390,6 +390,7 @@ struct t3_renderer {
   struct cast_memo prepass_memo[256];
   unsigned prepass_memo_serial;
   uint32_t prepass_layers;
+  int prepass_enclosing;    /* t3_renderer_set_prepass_enclosing: the most triangles such a mesh draws (0: none) */
   /* the draws the last depth prepass made (object, material, group hashed; open addressing, 0 empty), and whether the
    * colour draws now load its depth (t3_renderer_set_prepass_loaded, or the prepass inside the colour render) */
   uint64_t *pp_keys;
@@ -3216,6 +3217,10 @@ static void issue_draw(t3_renderer *r, const render_item *it, t3_object *o, t3_g
 }
 
 static const t3_camera *mv_enter(t3_renderer *r, int k);
+/* the prepass inside the colour render takes an opaque mesh whose world bounds hold the camera (t3_renderer_set_prepass_enclosing) */
+int t3__prepass_enclosing = -1;
+static bool pp_inline_takes(const t3_renderer *r, const render_item *it, const t3_camera *cam);
+static bool pp_enclosing_on(const t3_renderer *r);
 /* the prepass's draws (below, t3_renderer_set_prepass_loaded) */
 static void pp_add(t3_renderer *r, const render_item *it);
 static bool pp_drawn(const t3_renderer *r, const render_item *it);
@@ -3361,6 +3366,35 @@ void t3_renderer_init_texture(t3_renderer *r, t3_texture *t) {
 }
 
 void t3_renderer_set_prepass_layers(t3_renderer *r, uint32_t layers) { if (r) r->prepass_layers = layers; }
+void t3_renderer_set_prepass_enclosing(t3_renderer *r, int max_triangles) { if (r) r->prepass_enclosing = max_triangles > 0 ? max_triangles : 0; }
+/* T3_TEST_PREPASS_ENCLOSING=<n>: the most triangles whatever the renderer was told (0: none), for tests */
+static int pp_enclosing_max(const t3_renderer *r) {
+  if (t3__prepass_enclosing == -1) { const char *e = getenv("T3_TEST_PREPASS_ENCLOSING"); t3__prepass_enclosing = e ? atoi(e) : -2; }
+  return t3__prepass_enclosing == -2 ? r->prepass_enclosing : t3__prepass_enclosing;
+}
+static bool pp_enclosing_on(const t3_renderer *r) { return pp_enclosing_max(r) > 0; }
+/* an opaque mesh drawn depth-only first: on the prepass layers, or (t3_renderer_set_prepass_enclosing) a plain mesh
+ * whose world bounding sphere holds the camera (a sky box, a sea or ground plane, a room around the view): the painter
+ * sort cannot place it behind the meshes in front of it, so without its depth first it shades every pixel they cover */
+static bool pp_inline_takes(const t3_renderer *r, const render_item *it, const t3_camera *cam) {
+  const t3_material *m = it->material;
+  if (!m->depth_write || !m->depth_test) return false;
+  if (it->object->layers & r->prepass_layers) return true;
+  if (!pp_enclosing_on(r) || m->alpha_test > 0 || m->alpha_to_coverage || it->batch_count > 0 ||
+      (it->object->type != T3_MESH && it->object->type != T3_INSTANCED_MESH)) return false;
+  /* (a light mesh only: its depth-only draw costs next to nothing, where a heavy one's vertex work would cost more
+   * than the pixels it saves) */
+  const t3_geometry *g = it->geometry;
+  const t3_attribute *pos = g->attributes[T3_ATTR_POSITION];
+  int64_t n = g->index ? g->index->count : pos ? pos->count : 0;
+  if (g->draw_count >= 0 && g->draw_count < n) n = g->draw_count;
+  if (it->object->type == T3_INSTANCED_MESH) n *= ((const t3_instanced_mesh *)it->object)->count;
+  if (n / 3 > pp_enclosing_max(r)) return false;
+  const float *s = t3__world_sphere(it->object, it->geometry);
+  const float *c = cam->base.matrix_world.e;
+  float dx = s[0] - c[12], dy = s[1] - c[13], dz = s[2] - c[14];
+  return dx * dx + dy * dy + dz * dz < s[3] * s[3];
+}
 /* ── the prepass's draws, for the colour draws over its depth (t3_renderer_set_prepass_loaded) ── */
 static uint64_t pp_key(const render_item *it) {
   uint64_t h = (uint64_t)(uintptr_t)it->object * 0x9E3779B97F4A7C15ull;
@@ -3429,7 +3463,7 @@ void t3_renderer_set_triangle_culling(t3_renderer *r, int min_triangles) { if (r
  * (as WebGPU's wgpu_inline_prepass): the depth programs where they draw the same depth, no colour written; the colour
  * draws after them shade each of their pixels once. No second walk, sort or render of the scene */
 static void gl_inline_prepass(t3_renderer *r, const t3_camera *cam) {
-  if (!r->prepass_layers || r->depth_prepass || r->transparent_only) return;
+  if (!(r->prepass_layers || pp_enclosing_on(r)) || r->depth_prepass || r->transparent_only) return;
   /* T3_TEST_PREPASS_NEAR=1: the prepass's depth pulled nearer (the control of test/test_prepass_layers_gl.c: the colour
    * draws behind it are lost, the picture changes) */
   static int near = -1;
@@ -3439,7 +3473,7 @@ static void gl_inline_prepass(t3_renderer *r, const t3_camera *cam) {
   pp_reset(r);
   for (int i = 0; i < r->opaque.n; i++) {
     const render_item *it = &r->opaque.items[i];
-    if (!(it->object->layers & r->prepass_layers) || !it->material->depth_write || !it->material->depth_test) continue;
+    if (!pp_inline_takes(r, it, cam)) continue;
     draw_item(r, it, cam);
   }
   r->depth_prepass = false;
