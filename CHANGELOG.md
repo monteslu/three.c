@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.56 (2026-12-08)
+
+### Added
+- **The inline depth prepass takes the light opaque meshes around the camera** (`t3_renderer_set_prepass_enclosing(r, max_triangles)`, `T3_PREPASS_ENCLOSING`, `src/renderer.c`): the painter sort places a mesh by its bounding sphere's centre, and a mesh whose bounds hold the camera (a sky box, a sea or ground plane, a room) has no meaningful centre, so it sorts near the front and its pixels are shaded before the meshes in front of it cover them. With a limit set, the depth prepass inside the colour render (`t3_renderer_set_prepass_layers`) also takes the plain opaque meshes (no alpha test or alpha to coverage, not an InstancedMesh, whose bounds hold instances spread over the scene) of at most that many triangles whose world bounding sphere holds the camera: their depth is laid first, so the pixels the meshes in front of them cover fail the depth test before they are shaded. The colour draws keep their order, so equal depths resolve as before and the picture is the same. 0 (the default): none. Slop New York (a harbour plane under the city), 2048 triangles: GL per-draw timers on an RX 7600 at the street, the water 0.748 to 0.009 ms and the scene pass 3.88 to 3.26 ms; on a Radeon 780M the scene pass 8.57 to 7.30 ms on GL and 7.55 to 6.66 on WebGPU; its route frames byte for byte on WebGPU and GL.
+- Test `test_prepass_enclosing_gl` (new, in `test/run.sh`): a room and a floor around the camera, a rug at the floor's depth drawn after it, boxes and an alpha-tested box: byte for byte over three frames with the room and the floor in the prepass; controls `T3_TEST_CONTROL=1` (the prepass drawn nearer) and `T3_TEST_PREPASS_ENCLOSING=1` (a limit under their triangles) must fail. Rendering notes (`docs/r187-renderer.md`).
+
 ## v0.187.55 (2026-12-07)
 
 ### Fixed

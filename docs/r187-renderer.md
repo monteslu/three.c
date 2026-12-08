@@ -588,6 +588,15 @@ For an embedder that composes three.c's drawing with its own:
   `t3_render_info.prepass_alpha` counts those draws;
   `T3_TEST_PREPASS_ALPHA_OFF=1` draws the colour program as before.
   `test/test_prepass_alpha_gl.c`.
+- Since 0.187.56 `t3_renderer_set_prepass_enclosing(r, max_triangles)`
+  adds to the prepass inside the colour render the plain opaque meshes (no
+  alpha test or alpha to coverage, not an InstancedMesh) of at most that many
+  triangles whose world bounding sphere holds the camera (a sky box, a sea or
+  ground plane, a room). The painter sort has no meaningful place for such a
+  mesh, so it was shaded before what lies in front of it covered it; with its
+  depth laid first those pixels fail the depth test. The colour draws keep
+  their order, so the picture is the same. 0 (the default): none.
+  `test/test_prepass_enclosing_gl.c`.
 - Texture update ranges (`t3_texture_add_update_range`, r187's
   `Texture.addUpdateRange`, in components): the next upload after a version
   bump sends only the texels they cover, on GLES and WebGPU, when the GPU
