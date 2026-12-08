@@ -5,6 +5,16 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.58 (2026-12-08)
+
+### Changed
+- **GLES: fewer GL calls a draw** (`src/gen_program.c` `gl_texture_units`, `src/renderer_gen.inc` `gen_group_share`, `src/renderer.c`). In a browser each WebGL call is validated and sent to the GPU process, so on a scene of about a thousand draws the calls take much of the main thread. Redundant calls (a state already set) were already skipped; what remained were calls made because programs did not share what they could:
+  - A sampler that reads a texture from a source every program shares (the DFG table, a light's shadow map, the environment, an extension texture of one name, such as an embedder's lighting grid) has one texture unit for every program (units 17 to 30, given out as programs are built; a material's own textures take the units from 0). Each program put such a texture on the unit its manifest order gave it, so a program change bound it again on another unit.
+  - A group block (but the per-draw one) is read from the buffer of any program whose block there holds the same bytes this render: the camera, lights and fog, and an extension's render-hook values, are uploaded once and a program change leaves the binding where it is. Each program held its own copy in buffers of its own, uploaded each render and bound at each program change.
+  - Culling is enabled only from off and its face set only when it changes; 2D array and 3D texture bindings are cached as 2D and cube ones are.
+  Slop New York's browser route on GL (about 1,200 draws a frame): 7,583 WebGL calls a frame to 4,597 (bindTexture 956 to 86, activeTexture 990 to 65, glBindBufferBase 966 to 183, bufferSubData 202 to 33, bindBuffer 218 to 49, cullFace 75 to 4); on a Radeon 780M V8's sampler puts the page's WebGL calls at 5.2 ms a frame from 7.2. Its route frames are the same byte for byte on GL and WebGPU. `T3_TEST_GL_CALLS_OLD=1` makes the calls as before.
+- Test `test_gl_calls` (new, in `test/run.sh`): every GL call of a frame counted through wrappers over every GLES 3.0 entry point (`test/gl_count_gen.mjs` writes them from GLES3/gl3.h), a scene of shared and own geometries, textured and plain materials, an InstancedMesh, PCF shadows and the inline prepass: the frame inside its call budget (274 calls; the old calls take 283), no redundant state call past the three the test names, and the old calls' picture byte for byte over four frames; controls `T3_TEST_CONTROL=1` (every budget one call under) and `T3_TEST_GL_CALLS_OLD=1` must fail. Rendering notes (`docs/r187-renderer.md`).
+
 ## v0.187.56 (2026-12-08)
 
 ### Added
