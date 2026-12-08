@@ -169,6 +169,7 @@ void t3_wgpu_set_forward_shadows(t3_wgpu *w, bool on) { w->forward_shadows = on;
 #define SHADOW_FMT(w) (SHADOW_REV(w) ? WGPUTextureFormat_Depth32Float : WGPUTextureFormat_Depth24Plus)
 WGPUTextureFormat t3_wgpu_depth_format(const t3_wgpu *w) { return w->reversed ? WGPUTextureFormat_Depth32Float : WGPUTextureFormat_Depth24Plus; }
 bool t3_wgpu_compat(t3_wgpu *w) { return !wgpuDeviceHasFeature(w->dev, WGPUFeatureName_CoreFeaturesAndLimits); }
+bool t3_wgpu_has_bc(t3_wgpu *w) { return wgpuDeviceHasFeature(w->dev, WGPUFeatureName_TextureCompressionBC); }
 
 /* every live t3_wgpu, for forget_*: a program or an attribute is freed without naming its device's t3_wgpu */
 #define MAX_LIVE 16
@@ -2089,6 +2090,44 @@ static void tex_recolor(t3_wgpu *w, t3_texture *t, struct tex *x, WGPUTextureFor
   x->fmt = fmt;
   (void)t;
 }
+/* a CompressedArrayTexture: its levels as given, in the BC format (the device has texture-compression-bc) */
+static WGPUTextureView compressed_array(t3_wgpu *w, t3_texture *t, struct tex *x) {
+  bool srgb = t->color_space == T3_SRGB_COLOR_SPACE;
+  WGPUTextureFormat fmt = t->format == T3_RGBA_BPTC_FORMAT ? (srgb ? WGPUTextureFormat_BC7RGBAUnormSrgb : WGPUTextureFormat_BC7RGBAUnorm)
+                        : t->format == T3_RGBA_S3TC_DXT5_FORMAT ? (srgb ? WGPUTextureFormat_BC3RGBAUnormSrgb : WGPUTextureFormat_BC3RGBAUnorm)
+                        : t->format == T3_RED_RGTC1_FORMAT ? WGPUTextureFormat_BC4RUnorm : WGPUTextureFormat_BC5RGUnorm;
+  uint32_t levels = (uint32_t)t->compressed_levels, layers = (uint32_t)t->depth;
+  if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers) {
+    if (!x) { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); t->_wgpu = x; }
+    else { wgpuTextureViewRelease(x->v); wgpuTextureRelease(x->t); view_epoch++; }
+    WGPUTextureBindingViewDimension bvd = { .chain = { .sType = WGPUSType_TextureBindingViewDimension },
+                                            .textureBindingViewDimension = WGPUTextureViewDimension_2DArray };
+    WGPUTextureDescriptor d = { .nextInChain = &bvd.chain, .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst,
+      .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)t->width, (uint32_t)t->height, layers }, .format = fmt,
+      .mipLevelCount = levels, .sampleCount = 1 };
+    x->t = wgpuDeviceCreateTexture(w->dev, &d);
+    WGPUTextureViewDescriptor vd = { .format = fmt, .dimension = WGPUTextureViewDimension_2DArray, .mipLevelCount = levels,
+                                     .arrayLayerCount = layers, .aspect = WGPUTextureAspect_All };
+    x->v = wgpuTextureCreateView(x->t, &vd);
+    x->w = t->width; x->h = t->height; x->fmt = fmt; x->levels = levels; x->layers = layers; x->is3d = false;
+  }
+  size_t bb = t3_texture_block_bytes(t->format), off = 0;
+  const uint32_t bs = 4;
+  for (uint32_t l = 0; l < levels; l++) {
+    uint32_t lw = (uint32_t)t->width >> l, lh = (uint32_t)t->height >> l;
+    lw = lw ? lw : 1, lh = lh ? lh : 1;
+    uint32_t bw = (lw + bs - 1) / bs, bh = (lh + bs - 1) / bs;
+    WGPUTexelCopyTextureInfo dst = { .texture = x->t, .mipLevel = l, .aspect = WGPUTextureAspect_All };
+    WGPUTexelCopyBufferLayout lay = { .offset = 0, .bytesPerRow = bw * (uint32_t)bb, .rowsPerImage = bh };
+    WGPUExtent3D ext = { bw * bs, bh * bs, layers };   /* (the level's physical size, whole blocks) */
+    size_t n = (size_t)bw * bh * bb * layers;
+    wgpuQueueWriteTexture(w->q, &dst, t->pixels + off, n, &lay, &ext);
+    off += n;
+  }
+  x->version = t->version;
+  if (t->on_update) t->on_update(t);
+  return x->v;
+}
 WGPUTexture t3_wgpu_texture_handle(const t3_texture *t) {
   const struct tex *x = t->_wgpu;
   return x ? x->t : NULL;
@@ -2108,6 +2147,7 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
     return x->v;
   }
   if (!t->pixels) return x ? x->v : NULL;
+  if (t->compressed_levels > 0) return compressed_array(w, t, x);
   bool srgb = t->color_space == T3_SRGB_COLOR_SPACE;
   bool half = t->type == T3_HALF_FLOAT_TYPE, flt = t->type == T3_FLOAT_TYPE;
   bool integer = t->format == T3_RED_INTEGER_FORMAT || t->format == T3_RG_INTEGER_FORMAT || t->format == T3_RGBA_INTEGER_FORMAT;

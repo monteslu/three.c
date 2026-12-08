@@ -212,6 +212,8 @@ bool t3_wgpu_read_rgba8(t3_wgpu *w, void *texture_slot, int width, int height, u
 WGPUDevice t3_wgpu_device(t3_wgpu *w);
 /* the device lacks core-features-and-limits (WebGPU compatibility mode, as wasmcart gives carts) */
 bool t3_wgpu_compat(t3_wgpu *w);
+/* the device samples BC1 to BC7 textures (texture-compression-bc) */
+bool t3_wgpu_has_bc(t3_wgpu *w);
 /* reversedDepthBuffer: depth clears to 0, shadow compares mirror, the renderer's own depth buffers are 32-bit float */
 void t3_wgpu_set_reversed_depth(t3_wgpu *w, bool on);
 /* shadow maps stay forward under it: their format and compare (t3_renderer_set_forward_shadows) */

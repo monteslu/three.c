@@ -70,7 +70,11 @@ static int setup(void) {
   wgpuInstanceRequestAdapter(inst, &ao, (WGPURequestAdapterCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = adapter_cb, .userdata1 = &ad, .userdata2 = &done });
   while (!done) wgpuInstanceProcessEvents(inst);
   if (!ad) return 77;
-  WGPUDeviceDescriptor dd = { .uncapturedErrorCallbackInfo = { .callback = error_cb } };
+  /* (texture-compression-bc where the adapter has it: the compressed array check) */
+  WGPUFeatureName bcf = WGPUFeatureName_TextureCompressionBC;
+  bool bc = wgpuAdapterHasFeature(ad, bcf);
+  WGPUDeviceDescriptor dd = { .requiredFeatureCount = bc ? 1 : 0, .requiredFeatures = bc ? &bcf : NULL,
+                              .uncapturedErrorCallbackInfo = { .callback = error_cb } };
   done = 0;
   wgpuAdapterRequestDevice(ad, &dd, (WGPURequestDeviceCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = device_cb, .userdata1 = &dev, .userdata2 = &done });
   while (!done) wgpuInstanceProcessEvents(inst);
@@ -455,6 +459,46 @@ int main(int argc, char **argv) {
       t3_object_set_position(cam, 0, 0, 3);
       layer_map = keep_map;
       t3_release(mc); t3_release(mg);
+    }
+    /* a CompressedArrayTexture (BC7) sampled per layer as the DataArrayTexture is: four layers of one colour each,
+     * BC7 blocks that decode to those colours exactly (bc7e's), draw the picture of the same colours in RGBA8 byte for
+     * byte. T3_TEST_BC_WRONG=1 (the control) gives layers 0 and 1 each other's block: the picture must change */
+    if (t3_renderer_texture_format_supported(r5, T3_RGBA_BPTC_FORMAT)) {
+      static const uint8_t bc[4][16] = {
+        { 0x20, 0x80, 0x5e, 0xf9, 0xbf, 0xf9, 0xff, 0xff, 0xaf, 0xaa, 0xaa, 0xaa, 0x00, 0x00, 0x00, 0x00 },
+        { 0x20, 0x8c, 0x3f, 0xd0, 0xbf, 0xf9, 0xff, 0xff, 0xaf, 0xaa, 0xaa, 0xaa, 0x00, 0x00, 0x00, 0x00 },
+        { 0x20, 0x39, 0xff, 0xe6, 0xbf, 0xf9, 0xff, 0xff, 0xaf, 0xaa, 0xaa, 0xaa, 0x00, 0x00, 0x00, 0x00 },
+        { 0x20, 0xe5, 0x3f, 0x40, 0xbd, 0xf9, 0xff, 0xff, 0xaf, 0xaa, 0xaa, 0xaa, 0x00, 0x00, 0x00, 0x00 },
+      };
+      static const uint8_t col[4][4] = { { 40, 220, 120, 255 }, { 100, 170, 120, 255 }, { 160, 120, 120, 255 }, { 220, 70, 120, 255 } };
+      uint8_t flat[4 * 16 * 4], blocks[4 * 16];
+      bool wrong = getenv("T3_TEST_BC_WRONG") != NULL;
+      for (int l = 0; l < 4; l++) {
+        for (int i = 0; i < 16; i++) memcpy(flat + (l * 16 + i) * 4, col[l], 4);
+        memcpy(blocks + l * 16, bc[wrong && l < 2 ? 1 - l : l], 16);
+      }
+      t3_texture *keep_map = layer_map;
+      t3_texture *mr = t3_data_array_texture_new(4, 4, 4, flat, T3_RGBA_FORMAT, T3_UNSIGNED_BYTE_TYPE);
+      t3_texture *mb = t3_compressed_array_texture_new(4, 4, 4, T3_RGBA_BPTC_FORMAT, 1, blocks, sizeof blocks);
+      CHECK(mb && mb->compressed_levels == 1 && mb->depth == 4, "the compressed array's fields");
+      mr->mag_filter = mr->min_filter = T3_LINEAR;
+      static uint8_t fr[W * H * 4], fb[W * H * 4];
+      for (int pass = 0; pass < 2; pass++) {   /* (layer 0, then layer 1 by the index) */
+        uint32_t *ix2 = (uint32_t *)layer_index->pixels;
+        for (int i = 0; i < 16; i++) ix2[i] = (uint32_t)pass;
+        layer_index->version++;
+        layer_map = mr; render(r5, fr);
+        layer_map = mb; render(r5, fb);
+        d = differ(fr, fb, 0, W);
+        CHECK(d == 0, "layer %d: the BC7 array draws %d texels apart from the RGBA8 one", pass, d);
+      }
+      uint32_t *ix3 = (uint32_t *)layer_index->pixels;
+      for (int i = 0; i < 16; i++) ix3[i] = 0;
+      layer_index->version++;
+      layer_map = keep_map;
+      t3_release(mr); t3_release(mb);
+    } else {
+      printf("test_extension: the device samples no BC7: the compressed array check skipped\n");
     }
     t3_renderer_set_extension(r5, "layers", NULL, NULL);
     render(r5, le);

@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.62"
+#define T3_VERSION "0.187.63"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -153,7 +153,10 @@ typedef enum {
  * filtered: keep such a texture's filters T3_NEAREST, as DataTexture's are. */
 typedef enum {
   T3_RGBA_FORMAT = 1023, T3_DEPTH_FORMAT = 1026, T3_DEPTH_STENCIL_FORMAT = 1027,
-  T3_RED_INTEGER_FORMAT = 1029, T3_RG_INTEGER_FORMAT = 1031, T3_RGBA_INTEGER_FORMAT = 1033
+  T3_RED_INTEGER_FORMAT = 1029, T3_RG_INTEGER_FORMAT = 1031, T3_RGBA_INTEGER_FORMAT = 1033,
+  /* block-compressed (a CompressedArrayTexture: t3_compressed_array_texture_new), three.js's constants: BC3, BC7,
+   * BC4 and BC5, each block 4 x 4 texels */
+  T3_RGBA_S3TC_DXT5_FORMAT = 33779, T3_RGBA_BPTC_FORMAT = 36492, T3_RED_RGTC1_FORMAT = 36283, T3_RED_GREEN_RGTC2_FORMAT = 36285
 } t3_texture_format;
 
 typedef struct t3_texture {
@@ -211,6 +214,10 @@ typedef struct t3_texture {
    * A texture whose pixels are kept, a DataTexture an app writes into, must
    * not drop them. t3_renderer_init_texture uploads at once. */
   void (*on_update)(struct t3_texture *texture);
+  /* a CompressedArrayTexture (format one of the block-compressed ones): its mip levels in pixels (texture.mipmaps.length,
+   * each level's layers one after another, each layer its 4 x 4 blocks row by row, the next level after it); 0 for any
+   * other texture */
+  int compressed_levels;
   /* texture.updateRanges (t3_texture_add_update_range): up to T3_TEXTURE_UPDATE_RANGES ranges, in components */
   int update_range_n;
   struct { int start, count; } update_ranges[16];
@@ -245,6 +252,15 @@ t3_texture *t3_data_texture_new_format(int w, int h, const void *data, t3_textur
  * three.js's default); sampled per layer by r187's texture(...).depth(layer).
  * Nearest filtered, no mipmaps, no flipY, as three.js makes it. */
 t3_texture *t3_data_array_texture_new(int w, int h, int depth, const void *data, t3_texture_format format, t3_texture_type type);
+/* CompressedArrayTexture(mipmaps, w, h, depth, format): depth layers of w*h texels in a block-compressed format (BC3,
+ * BC7, BC4 or BC5; w and h multiples of 4), with levels mip levels given (data: level 0's layers one after another,
+ * then level 1's, each level half the size, at least one block; bytes in all). Sampled per layer as a DataArrayTexture
+ * is (texture(...).depth(layer)); linear filtered with its mip levels (LinearMipmapLinear when levels > 1), never
+ * flipped, no mipmaps generated. A device must have the format: t3_renderer_texture_format_supported. */
+t3_texture *t3_compressed_array_texture_new(int w, int h, int depth, t3_texture_format format, int levels, const void *data, size_t bytes);
+/* the bytes of one 4 x 4 block of a block-compressed format (8 or 16), 0 for any other format */
+size_t t3_texture_block_bytes(t3_texture_format format);
+#define T3_COMPRESSED_ARRAY_TEXTURE 1
 /* Data3DTexture(data, w, h, depth): a volume of depth slices of w*h texels,
  * one after another (slice 0 first, each row 0 first), in a format and type
  * (T3_RGBA_FORMAT with T3_UNSIGNED_BYTE_TYPE, T3_HALF_FLOAT_TYPE or
@@ -1830,6 +1846,9 @@ void t3_renderer_set_mrt(t3_renderer *r, int count, bool blended);
  * of t3_external_target are ignored and the colour alone is drawn. The MRT outputs reach an embedder's attachments
  * only when the renders draw straight into its target (a linear output colour space and no tone mapping), not
  * through the renderer's own output pass. */
+/* whether the renderer's device samples a texture format (the block-compressed ones: WebGPU texture-compression-bc,
+ * GLES the format's extension; true for every other format) */
+bool t3_renderer_texture_format_supported(const t3_renderer *r, t3_texture_format format);
 bool t3_renderer_mrt_supported(const t3_renderer *r);
 /* WebGPU: record every pass of the next renders on the embedder's
  * WGPUCommandEncoder and never submit (0 = the renderer owns encoding and

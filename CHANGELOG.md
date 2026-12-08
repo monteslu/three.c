@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.63 (2026-12-08)
+
+### Added
+- **CompressedArrayTexture** (`t3_compressed_array_texture_new(w, h, depth, format, levels, data, bytes)`, `T3_COMPRESSED_ARRAY_TEXTURE`, `src/core.c`, `src/gen_wgpu.c`, `src/renderer.c`): a 2D array texture in a block-compressed format, three.js's `RGBA_S3TC_DXT5_Format` (BC3), `RGBA_BPTC_Format` (BC7), `RED_RGTC1_Format` (BC4) and `RED_GREEN_RGTC2_Format` (BC5), with its mip levels given (each level's layers one after another), sampled per layer as a DataArrayTexture is. WebGPU uploads each level in its BC format (the device needs texture-compression-bc); GLES uploads each level with `glCompressedTexImage3D`. `t3_renderer_texture_format_supported(r, format)` says whether the device samples a format (WebGPU: the device feature; GLES: the format's extension). `t3_texture_block_bytes` gives a format's block size. An sRGB colour space takes the format's sRGB form (BC3, BC7).
+- Test `test_extension` (GLES and WebGPU): four layers of BC7 blocks that decode exactly to four colours draw the picture of the same colours in RGBA8 byte for byte, through the per-layer index; its control (`T3_TEST_BC_WRONG=1`, two layers' blocks swapped) must fail. The WebGPU test device asks for texture-compression-bc where the adapter has it.
+
 ## v0.187.62 (2026-12-08)
 
 ### Fixed

@@ -112,6 +112,7 @@ run test_render_transparent_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surf
 # t3_extension_camera: the control expects the first camera for a render with another and must fail
 run test_extension_camera_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_extension >/dev/null 2>&1"
 run test_extension_miss_control sh -c "! T3_TEST_CONTROL_MISS=1 EGL_PLATFORM=surfaceless ./build/test/test_extension >/dev/null 2>&1"
+run test_extension_bc_control sh -c "! T3_TEST_BC_WRONG=1 EGL_PLATFORM=surfaceless ./build/test/test_extension >/dev/null 2>&1"
 # extension names and hooks have room for hundreds of composed names of up to 63 characters; the control asks for the
 # old limits (64 names of 31 characters) to hold and must fail
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_extension_names.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_extension_names
@@ -766,6 +767,9 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; ./build/test/test_extension_wgpu > build/test/test_extension_wgpu.log 2>&1; st=$?; set -e
   if [ $st = 0 ]; then echo "ok    test_extension_wgpu"; elif [ $st = 77 ]; then echo "skip  test_extension_wgpu (no WebGPU adapter)"
   else echo "FAIL  test_extension_wgpu"; grep -v '^Warning' build/test/test_extension_wgpu.log; fail=1; fi
+  set +e; T3_TEST_BC_WRONG=1 ./build/test/test_extension_wgpu > /dev/null 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_extension_wgpu_bc_control (no WebGPU adapter)"
+  elif [ $st != 0 ]; then echo "ok    test_extension_wgpu_bc_control"; else echo "FAIL  test_extension_wgpu_bc_control (the control passed)"; fail=1; fi
   if [ -f build/test/exttab/exttab_wgpu.c ]; then
     "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_extension_batch.c \
       build/test/exttab/exttab_gl.c build/test/exttab/exttab_wgpu.c build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn \

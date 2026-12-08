@@ -300,6 +300,29 @@ t3_texture *t3_data_array_texture_new(int w, int h, int depth, const void *data,
   return t;
 }
 
+size_t t3_texture_block_bytes(t3_texture_format format) {
+  switch (format) {
+  case T3_RGBA_S3TC_DXT5_FORMAT: case T3_RGBA_BPTC_FORMAT: case T3_RED_GREEN_RGTC2_FORMAT: return 16;
+  case T3_RED_RGTC1_FORMAT: return 8;
+  default: return 0;
+  }
+}
+t3_texture *t3_compressed_array_texture_new(int w, int h, int depth, t3_texture_format format, int levels, const void *data, size_t bytes) {
+  if (!t3_texture_block_bytes(format) || w <= 0 || h <= 0 || depth <= 0 || levels <= 0) return NULL;
+  t3_texture *t = t3_data_texture_new(w, h, NULL);
+  t->format = format;
+  t->depth = depth;
+  t->compressed_levels = levels;
+  t->generate_mipmaps = false;
+  t->mag_filter = T3_LINEAR;
+  t->min_filter = levels > 1 ? T3_LINEAR_MIPMAP_LINEAR : T3_LINEAR;
+  free(t->pixels);
+  t->pixels = malloc(bytes ? bytes : 1);
+  T3_CHECK_ALLOC(t->pixels);
+  if (data) memcpy(t->pixels, data, bytes);
+  return t;
+}
+
 t3_texture *t3_data3d_texture_new(int w, int h, int depth, const void *data, t3_texture_format format, t3_texture_type type) {
   t3_texture *t = t3_data_array_texture_new(w, h, depth > 0 ? depth : 1, data, format, type);
   t->is_3d = true;

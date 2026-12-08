@@ -1544,7 +1544,24 @@ static void bind_array_texture(t3_texture *t, int unit) {
   glBindTexture(0x8C1A /* GL_TEXTURE_2D_ARRAY */, tg->tex);
   tu_arr[unit] = tg->tex;
   tu_arr_valid |= 1u << unit;
-  if (upload) {
+  if (upload && t->compressed_levels > 0) {
+    /* a CompressedArrayTexture: each of its levels as given (uploadTexture's compressed branch) */
+    bool srgb = t->color_space == T3_SRGB_COLOR_SPACE && t3_get_color_management();
+    GLenum ifmt = t->format == T3_RGBA_BPTC_FORMAT ? (srgb ? 0x8E8D : 0x8E8C) : t->format == T3_RGBA_S3TC_DXT5_FORMAT ? (srgb ? 0x8C4F : 0x83F3)
+                : t->format == T3_RED_RGTC1_FORMAT ? 0x8DBB : 0x8DBD;
+    size_t bb = t3_texture_block_bytes(t->format), off = 0;
+    for (int l = 0; l < t->compressed_levels; l++) {
+      int lw = t->width >> l, lh = t->height >> l;
+      lw = lw > 0 ? lw : 1, lh = lh > 0 ? lh : 1;
+      size_t n = (size_t)((lw + 3) / 4) * (size_t)((lh + 3) / 4) * bb * (size_t)t->depth;
+      glCompressedTexImage3D(0x8C1A, l, ifmt, lw, lh, t->depth, 0, (GLsizei)n, t->pixels + off);
+      off += n;
+    }
+    glTexParameteri(0x8C1A, 0x813D /* GL_TEXTURE_MAX_LEVEL */, t->compressed_levels - 1);
+    texture_params(0x8C1A, t);
+    tg->version = t->version;
+    if (t->on_update) t->on_update(t);
+  } else if (upload) {
     int align = t->unpack_alignment ? t->unpack_alignment : 4;
     glPixelStorei(GL_UNPACK_ALIGNMENT, align);
     glTexImage3D(0x8C1A, 0, gl_internal_format(t), t->width, t->height, t->depth, 0, gl_format(t), gl_type(t->type), t->pixels);
@@ -2036,6 +2053,22 @@ static void set_mrt_buffers(t3_renderer *r, int outputs, bool blended, bool colo
   for (int i = 1; i <= r->mrt_count && i < 4; i++) b[i] = i <= n ? (GLenum)(GL_COLOR_ATTACHMENT0 + i) : GL_NONE;
   glDrawBuffers(1 + (r->mrt_count < 3 ? r->mrt_count : 3), b);
   r->cur_mrt = n + 1;
+}
+bool t3_renderer_texture_format_supported(const t3_renderer *r, t3_texture_format format) {
+  if (!r) return false;
+  if (!t3_texture_block_bytes(format)) return true;
+#ifdef T3_WGPU
+  if (r->wgpu) return t3_wgpu_has_bc(r->wgpu);
+#endif
+  const char *want = format == T3_RGBA_BPTC_FORMAT ? "texture_compression_bptc" : format == T3_RGBA_S3TC_DXT5_FORMAT ? "texture_compression_s3tc"
+                   : "texture_compression_rgtc";
+  GLint n = 0;
+  glGetIntegerv(0x821D /* GL_NUM_EXTENSIONS */, &n);
+  for (GLint i = 0; i < n; i++) {
+    const char *e = (const char *)glGetStringi(GL_EXTENSIONS, (GLuint)i);
+    if (e && strstr(e, want)) return true;
+  }
+  return false;
 }
 bool t3_renderer_mrt_supported(const t3_renderer *r) {
   if (!r) return false;
