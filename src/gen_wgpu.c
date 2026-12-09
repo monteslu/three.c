@@ -30,6 +30,8 @@ static uint32_t view_epoch;
  * arena grown or started over, a vertex set or instance record made again): what a draw found earlier in the render
  * holds while both are the same (t3_wgpu_geometry_interleaved, t3_wgpu_instance_record) */
 static uint32_t memo_epoch = 1, buf_moves;
+static uint32_t partial_writes;   /* instance records written again in place, their changed rows alone */
+uint32_t t3_wgpu_irec_partial_writes(void) { return partial_writes; }
 uint32_t t3_wgpu_memo_epoch(void) { return memo_epoch; }
 uint32_t t3_wgpu_buf_moves(void) { return buf_moves; }
 
@@ -1904,21 +1906,46 @@ static void irec_column(float *m, int n, int fl, int off, const t3_attribute *ac
 }
 /* the same for a record whose columns sit where they sat in the record before (data already holds its first
  * min(n, n0) rows, copied whole): only the rows that record lacked and the ones the input's version moved */
-static void irec_column_in_place(float *m, int n, int fl, int off, const t3_attribute *ac, int n0, uint32_t ver0) {
+/* (the rows it wrote are added to [*lo, *hi)) */
+static void irec_column_in_place(float *m, int n, int fl, int off, const t3_attribute *ac, int n0, uint32_t ver0, int *lo, int *hi) {
   t3_attribute *a = (t3_attribute *)ac;
   int item = a->item_size, kept = n < n0 ? n : n0;
   const float *src = a->array;
   irec_rows(m, fl, off, src, item, item, 0, kept, n);
+  if (kept < n) { if (kept < *lo) *lo = kept; if (n > *hi) *hi = n; }
   if (a->version == ver0) return;
   int from = 0, to = n;
   if (a->update_count > 0) { from = a->update_start; to = a->update_start + a->update_count; if (to > n) to = n; }
-  if (from < to) irec_rows(m, fl, off, src, item, item, 0, from, to);
+  if (from < to) {
+    irec_rows(m, fl, off, src, item, item, 0, from, to);
+    if (from < *lo) *lo = from;
+    if (to > *hi) *hi = to;
+  }
   a->update_start = a->update_count = 0;
 }
 static int irec_whole_off(void) {
   static int v = -1;   /* T3_TEST_IREC_COLUMNS=1: every column copied row by row from the record before, as before (a reference) */
   if (v < 0) v = getenv("T3_TEST_IREC_COLUMNS") != NULL;
   return v;
+}
+/* the record's columns are the ones g's draw would make: the same per-instance attributes of the geometry (none, for
+ * most), so InstancedMeshes of other geometries sharing one instance attribute (a model's parts drawing one set of
+ * instances) share its record, made once, instead of making it again at each part's draw. Its own geometry, unchanged,
+ * is the quick answer. T3_TEST_IREC_GEOMETRY=1: the record follows the geometry it was made for, as before (a reference) */
+static bool irec_geometry_ok(const struct irec *R, const t3_geometry *g) {
+  if (R->g == g && R->gver == g->version) return true;
+  static int old = -1;
+  if (old < 0) old = getenv("T3_TEST_IREC_GEOMETRY") != NULL;
+  if (old) return false;
+  int k = 0;
+  for (int i = 0; i < g->named_count; i++) {
+    const t3_attribute *a = g->named[i].attribute;
+    if (!a || a->mesh_per_attribute != 1 || a->type != T3_FLOAT32 || a->item_size < 1 || a->item_size > 4 || !a->array) continue;
+    if (k == T3_WGPU_IREC_NAMED) break;
+    if (k >= R->nn || R->named[k] != a) return false;
+    k++;
+  }
+  return k == R->nn;
 }
 bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometry *g, t3_wgpu_irec *out) {
   t3_attribute *ma = im->instance_matrix;
@@ -1933,19 +1960,19 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   struct irec *R = mv->rec;
   if (!R) { R = calloc(1, sizeof *R); T3_CHECK_ALLOC(R); mv->rec = R; }
   if (R->off_for_good) return false;
-  if (R->made && R->m_w == w && R->m_epoch == memo_epoch && R->m_moves == buf_moves && R->g == g && !inter_memo_off()) {
+  if (R->made && R->m_w == w && R->m_epoch == memo_epoch && R->m_moves == buf_moves && irec_geometry_ok(R, g) && !inter_memo_off()) {
     out->buf = R->m_buf;   /* (found earlier in this render, nothing moved since) */
     goto answer;
   }
   const t3_attribute *ca = im->instance_color;
   struct rarena *A = R->own ? NULL : R->w == w ? arena_by_gen(w, R->gen) : NULL;
-  bool current = R->made && (R->own ? R->vb && R->vb->current && R->w == w : A != NULL) && R->g == g && R->gver == g->version &&
+  bool current = R->made && (R->own ? R->vb && R->vb->current && R->w == w : A != NULL) && irec_geometry_ok(R, g) &&
                  R->color == ca && R->mver == ma->version && (!ca || R->cver == ca->version);
   for (int k = 0; k < R->nn && current; k++) current = R->named[k]->version == R->nver[k];
   if (!current) {
     /* the inputs: the matrices, the colours (an instance colour attribute of rgb float32), the geometry's float32
      * per-instance attributes of one to four floats (at most T3_WGPU_IREC_NAMED) */
-    bool same_inputs = R->made && R->g == g && R->gver == g->version && R->color == ca && R->mver == ma->version &&
+    bool same_inputs = R->made && irec_geometry_ok(R, g) && R->color == ca && R->mver == ma->version &&
                        (!ca || R->cver == ca->version);
     for (int k = 0; k < R->nn && same_inputs; k++) same_inputs = R->named[k]->version == R->nver[k];
     if (R->made && (same_inputs || R->w != w)) buf_moves++;
@@ -1958,7 +1985,17 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     uint8_t offn0[T3_WGPU_IREC_NAMED];
     for (uint32_t k = 0; k < nn0; k++) { nser0[k] = R->nser[k]; nver0[k] = R->nver[k]; offn0[k] = R->off_named[k]; }
     int n = ma->count, fl = 16;
-    irec_leave(R);
+    /* where the record before sits (its arena slot, or its own buffer's store), and whether it still holds it, so a
+     * record made again in place at the same size writes only its changed rows there */
+    bool was_own = R->own;
+    uint32_t gen0 = R->gen, base0 = R->base;
+    bool slot0 = R->made && R->w == w && (was_own ? R->vb && R->vb->current : gen0 && arena_by_gen(w, gen0) != NULL);
+    /* (the arena's buffer bound by a draw recorded since the last submit: a draw kept with its plan reads the slot
+     * without asking for the record, so the buffer's own uses say it) */
+    struct rarena *A0 = slot0 && !was_own ? arena_by_gen(w, gen0) : NULL;
+    bool used_now = A0 && A0->vb->current && vb_busy(A0->vb->current);
+    struct vbstore *store0 = was_own && R->vb ? R->vb->current : NULL;
+    t3_wgpu *w0 = R->w;
     R->w = w;
     R->g = g; R->gver = g->version; R->color = ca; R->nn = 0;
     if (ca) {
@@ -1996,12 +2033,13 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     bool reuse = in_place && R->mirror_bytes >= bytes;
     float *data = reuse ? m0 : in_place ? malloc(bytes) : calloc(1, bytes);
     T3_CHECK_ALLOC(data);
+    int dlo = INT32_MAX, dhi = -1;
     if (in_place) {
       int kept = n < n0 ? n : n0;
       if (kept && !reuse) memcpy(data, m0, (size_t)kept * (size_t)fl * 4);
-      irec_column_in_place(data, n, fl, 0, ma, n0, mver0);
-      if (ca) irec_column_in_place(data, n, fl, R->off_color, ca, n0, cver0);
-      for (int k = 0; k < R->nn; k++) irec_column_in_place(data, n, fl, R->off_named[k], R->named[k], n0, okv[k]);
+      irec_column_in_place(data, n, fl, 0, ma, n0, mver0, &dlo, &dhi);
+      if (ca) irec_column_in_place(data, n, fl, R->off_color, ca, n0, cver0, &dlo, &dhi);
+      for (int k = 0; k < R->nn; k++) irec_column_in_place(data, n, fl, R->off_named[k], R->named[k], n0, okv[k], &dlo, &dhi);
     } else {
       irec_column(data, n, fl, 0, ma, m0, n0, fl0, m0 ? 0 : 255, mver0);
       if (ca) irec_column(data, n, fl, R->off_color, ca, m0, n0, fl0, offc0, cver0);
@@ -2016,6 +2054,43 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
       R->mirror = data;
       R->mirror_bytes = bytes;
     }
+    /* the same place and size, every column in place in the record before's mirror: only the rows written (dlo, dhi)
+     * go up, where they were (T3_TEST_IREC_ROWS=0: the whole record written to a place taken again, as before, a
+     * reference; =2: nothing written, =3: written in place even into a slot a draw since the last submit reads, both a
+     * test's controls that must draw a different picture). A slot a draw recorded since the last submit reads keeps its
+     * rows for that draw: the record takes a new one, written whole, as before */
+    static int rows_mode = -1;
+    if (rows_mode < 0) { const char *e = getenv("T3_TEST_IREC_ROWS"); rows_mode = e ? atoi(e) : 1; }
+    bool partial = rows_mode && slot0 && in_place && reuse && n == n0 && fl == fl0 && R->own == was_own;
+    if (partial && !was_own && (!used_now || rows_mode == 3)) {
+      R->gen = gen0, R->base = base0;
+      A = arena_by_gen(w, gen0);
+      if (dlo < dhi && rows_mode == 1)
+        wgpuQueueWriteBuffer(w->q, A->vb->current->b, ((uint64_t)base0 + (uint64_t)dlo) * fl * 4, data + (size_t)dlo * fl,
+                             (size_t)(dhi - dlo) * fl * 4);
+      R->made = true;
+      partial_writes++;
+      goto made;
+    }
+    if (partial && was_own && rows_mode != 3) {
+      struct vbstore *b = vb_select(w, R->vb, bytes, bytes, WGPUBufferUsage_Vertex);
+      if (b == store0) {
+        if (dlo < dhi && rows_mode == 1)
+          wgpuQueueWriteBuffer(w->q, b->b, (uint64_t)dlo * fl * 4, data + (size_t)dlo * fl, (size_t)(dhi - dlo) * fl * 4);
+        R->made = true;
+        partial_writes++;
+        goto made;
+      }
+      wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);   /* (another store: all of it) */
+      R->made = true;
+      goto made;
+    }
+    if (gen0) {   /* (the record before's slot given up: its place, size and device) */
+      int nn = R->n;
+      R->n = n0, R->gen = gen0, R->w = w0;
+      irec_leave(R);
+      R->n = nn, R->w = w;
+    }
     A = R->own ? NULL : arena_of(w, (uint32_t)R->stride * 4, false);
     uint32_t at = A ? arena_take(w, A, recs) : 0;
     if (at == UINT32_MAX) A = NULL;   /* (past the device's buffer size: its own) */
@@ -2029,6 +2104,7 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
       wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
     }
     R->made = true;
+  made:
     if (!R->own) A = arena_by_gen(w, R->gen);
   }
   out->buf = R->own ? R->vb->current->b : A->vb->current->b;

@@ -51,6 +51,8 @@ void t3__fatal(const char *what);
  * (t3__world_epoch), and when any geometry bounding sphere is computed
  * (t3__bounds_epoch): caches built from world-space bounds key on them. */
 extern uint32_t t3__world_epoch, t3__bounds_epoch;
+struct t3_skeleton;
+void t3__skeleton_refresh(struct t3_skeleton *sk);   /* (renderer.c: a render's skeleton update, kept while no world moved) */
 /* bumped when the scene graph's shape changes (an add or a remove) */
 extern uint32_t t3__graph_epoch;
 /* The renderer's flattened scene (renderer.c) numbers its entries: an object in it carries the list's generation

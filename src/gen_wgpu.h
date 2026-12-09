@@ -259,6 +259,7 @@ unsigned t3_wgpu_vertex_buffer_creates(const t3_wgpu *w);
  * same as when it was made, and its inputs' versions are */
 uint32_t t3_wgpu_memo_epoch(void);
 uint32_t t3_wgpu_buf_moves(void);
+uint32_t t3_wgpu_irec_partial_writes(void);   /* instance records written again in place, their changed rows alone (tests) */
 void t3_wgpu_floats_free(void **slot);
 
 #endif

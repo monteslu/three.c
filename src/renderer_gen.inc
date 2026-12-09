@@ -1808,6 +1808,7 @@ static void gen_collect_casters(t3_renderer *r, t3_object *root, const t3_camera
   static int stale = -1;
   if (stale < 0) stale = getenv("T3_TEST_DEPTH_VIEWS_STALE") != NULL;
   for (int i = 0; i < f->n;) {
+    if (f->inert[i]) { i = f->end[i]; continue; }
     t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
     int k = f->sph[i];

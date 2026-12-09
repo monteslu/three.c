@@ -59,6 +59,16 @@ run test_world_walk_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_world_w
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_cull_caches.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_cull_caches
 run test_cull_caches env EGL_PLATFORM=surfaceless ./build/test/test_cull_caches
 run test_cull_caches_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_cull_caches >/dev/null"
+# a render keeps a skeleton's bone matrices while no world matrix changed, and updates them after any move (bones,
+# their parent, set world matrices, a depth pass); the control keeps them after a move and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_skeleton_keep.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_skeleton_keep
+run test_skeleton_keep env EGL_PLATFORM=surfaceless ./build/test/test_skeleton_keep
+run test_skeleton_keep_control sh -c "! T3_TEST_SKELETON_KEEP=2 EGL_PLATFORM=surfaceless ./build/test/test_skeleton_keep >/dev/null"
+# the flattened scene's walks skip inert subtrees (bones, empty groups, cameras) and still find the meshes and lights a
+# bone holds, skinned meshes and hidden parents; the control skips every bone's subtree whole and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_flat_inert.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_flat_inert
+run test_flat_inert env EGL_PLATFORM=surfaceless ./build/test/test_flat_inert
+run test_flat_inert_control sh -c "! T3_TEST_FLAT_INERT=2 EGL_PLATFORM=surfaceless ./build/test/test_flat_inert >/dev/null"
 # instanced culling spheres checked once a frame with t3_renderer_begin_frame; the control checks every render (must fail)
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_inst_frame.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_inst_frame
 run test_inst_frame env EGL_PLATFORM=surfaceless ./build/test/test_inst_frame
@@ -667,6 +677,19 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   if [ $st = 77 ]; then echo "skip  test_wgpu_block_keep_control (no WebGPU adapter)"
   elif [ $st != 0 ] && grep -q "FAIL  the picture differs" build/test/test_wgpu_block_keep_control.log; then echo "ok    test_wgpu_block_keep_control"
   else echo "FAIL  test_wgpu_block_keep_control (the control passed)"; fail=1; fi
+  # instance records shared by a model's parts and written again by their changed rows: every frame byte for byte against
+  # the whole-record references; the control leaves the changed rows unwritten and must fail
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_irec_rows.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_irec_rows
+  set +e; T3_TEST_IREC_ROWS=0 T3_TEST_IREC_GEOMETRY=1 ./build/test/test_wgpu_irec_rows --write build/test/irec-rows-ref.bin > build/test/test_wgpu_irec_rows.log 2>&1; st=$?
+  if [ $st = 0 ]; then ./build/test/test_wgpu_irec_rows --compare build/test/irec-rows-ref.bin >> build/test/test_wgpu_irec_rows.log 2>&1; st=$?; fi; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_irec_rows"; elif [ $st = 77 ]; then echo "skip  test_wgpu_irec_rows (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_irec_rows"; grep -v '^Warning' build/test/test_wgpu_irec_rows.log; fail=1; fi
+  set +e; T3_TEST_IREC_ROWS=2 ./build/test/test_wgpu_irec_rows --compare build/test/irec-rows-ref.bin > build/test/test_wgpu_irec_rows_control.log 2>&1; st=$?
+  T3_TEST_IREC_ROWS=3 ./build/test/test_wgpu_irec_rows --compare build/test/irec-rows-ref.bin > build/test/test_wgpu_irec_rows_control3.log 2>&1; st3=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_wgpu_irec_rows_control (no WebGPU adapter)"
+  elif [ $st != 0 ] && [ $st3 != 0 ] && grep -q "FAIL  frame" build/test/test_wgpu_irec_rows_control.log && grep -q "FAIL  frame 14" build/test/test_wgpu_irec_rows_control3.log; then echo "ok    test_wgpu_irec_rows_control"
+  else echo "FAIL  test_wgpu_irec_rows_control (the control passed)"; fail=1; fi
   # texture sampling (mipmaps, anisotropy, sampler fields changed after the upload): GLES and WebGPU draw the same
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_texture_parity.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_texture_parity

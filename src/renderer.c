@@ -2174,6 +2174,23 @@ T3_HOT static bool intersects_frustum(t3_renderer *r, t3_object *o, t3_geometry 
 T3_HOT static bool batchable_matrix(const t3_mat4 *m);
 static void batch_add(t3_renderer *r, t3_object *o, t3_geometry *g, t3_material *m, const t3_group *grp);
 
+/* a renderer's once-a-render skeleton update (WebGLRenderer.projectObject's skeleton.update()): skipped when no world
+ * matrix changed since this skeleton was last updated, its bones, count and inverses the same (bone_matrices would come
+ * out the same bytes). T3_TEST_SKELETON_KEEP=0: every render updates (three.js's rule, a reference); =2: kept even
+ * after a world change (a test's control that must draw a different picture) */
+void t3__skeleton_refresh(t3_skeleton *sk) {
+  static int mode = -1;
+  if (mode < 0) { const char *e = getenv("T3_TEST_SKELETON_KEEP"); mode = e ? atoi(e) : 1; }
+  if (mode && sk->_kept && sk->_kept_inv == sk->bone_inverses && sk->_kept_n == sk->bone_count &&
+      (sk->_kept_epoch == t3__world_epoch || mode == 2))
+    return;
+  t3_skeleton_update(sk);
+  sk->_kept = true;
+  sk->_kept_epoch = t3__world_epoch;
+  sk->_kept_inv = sk->bone_inverses;
+  sk->_kept_n = sk->bone_count;
+}
+
 /* The projected depth three.js sorts by: the object's origin through
  * projection * view. */
 static float item_z(const t3_renderer *r, t3_object *o, t3_geometry *g, bool opaque) {
@@ -2238,7 +2255,7 @@ T3_HOT static void project_one(t3_renderer *r, t3_object *o, int in_frustum) {
        * before culling */
       t3_skeleton *sk = ((t3_skinned_mesh *)o)->skeleton;
       if (sk && sk->frame != r->info.frame) {
-        t3_skeleton_update(sk);
+        t3__skeleton_refresh(sk);
         sk->frame = r->info.frame;
       }
     }
@@ -2300,6 +2317,11 @@ typedef struct {
    * checked in (t3_renderer_begin_frame's frames: each is checked when a walk first reaches it shown, inst_live) */
   int *qof; uint32_t *ichk;
   int *skin, nskin, skincap; /* the entries that are skinned meshes (depth passes update their skeletons) */
+  /* inert[i]: nothing in entry i's subtree is anything a walk acts on (no mesh, line, point, sprite, light or LOD: a
+   * skeleton's bones, empty groups, cameras), so a walk goes on at end[i] without reading the objects; the type alone
+   * decides, so it holds while the graph does */
+  uint8_t *inert;
+  int n_inert; /* (entries in inert subtrees: t3_renderer_flat_stats) */
   uint8_t *svis; /* a shadow pass's frustum test, as vis */
   /* the frustum tests are made 4 spheres at a time when a walk first reads a block of 4 (cull_lazy): the render (vcull,
    * scull) each block was last tested for, and the frustum and serial of the render's test */
@@ -2321,7 +2343,22 @@ static bool sphere_kind(const t3_object *o) {
   }
 }
 
-static void flat_add(scene_flat *f, t3_object *o) {
+/* an object no walk of the flattened scene acts on (project_one, the caster and cull-ahead walks, the lights' walk) */
+static bool inert_kind(const t3_object *o) {
+  switch (o->type) {
+  case T3_OBJECT3D: case T3_GROUP: case T3_BONE: case T3_PERSPECTIVE_CAMERA: case T3_ORTHOGRAPHIC_CAMERA: case T3_ARRAY_CAMERA:
+    return true;
+  default: return false;
+  }
+}
+/* T3_TEST_FLAT_INERT=0: no subtree skipped as inert (a reference); =2: every bone's subtree skipped, the meshes a bone
+ * holds too (a test's control that must draw a different picture) */
+static int flat_inert_mode(void) {
+  static int v = -1;
+  if (v < 0) { const char *e = getenv("T3_TEST_FLAT_INERT"); v = e ? atoi(e) : 1; }
+  return v;
+}
+static bool flat_add(scene_flat *f, t3_object *o) {
   if (f->n == f->cap) {
     f->cap = f->cap ? f->cap * 2 : 256;
     f->obj = realloc(f->obj, (size_t)f->cap * sizeof *f->obj);
@@ -2331,6 +2368,8 @@ static void flat_add(scene_flat *f, t3_object *o) {
     f->iscal = realloc(f->iscal, (size_t)f->cap);
     f->qof = realloc(f->qof, (size_t)f->cap * sizeof *f->qof);
     T3_CHECK_ALLOC(f->qof);
+    f->inert = realloc(f->inert, (size_t)f->cap);
+    T3_CHECK_ALLOC(f->inert);
     T3_CHECK_ALLOC(f->obj); T3_CHECK_ALLOC(f->end); T3_CHECK_ALLOC(f->sph); T3_CHECK_ALLOC(f->geo); T3_CHECK_ALLOC(f->iscal);
   }
   int i = f->n++;
@@ -2399,8 +2438,13 @@ static void flat_add(scene_flat *f, t3_object *o) {
     }
     f->geo[i] = g;
   }
-  for (int c = 0; c < o->child_count; c++) flat_add(f, o->children[c]);
+  bool inert = inert_kind(o);
+  for (int c = 0; c < o->child_count; c++) inert &= flat_add(f, o->children[c]);
   f->end[i] = f->n;
+  int mode = flat_inert_mode();
+  if (mode == 2 && o->type == T3_BONE) inert = true;
+  f->inert[i] = (uint8_t)(inert && mode != 0);
+  return inert;
 }
 
 /* an instanced mesh's sphere moves with its instances, not only its world matrix: one whose instance attribute (its
@@ -2537,6 +2581,10 @@ static scene_flat *flatten_scene(t3_object *root) {
   t3__flat_gen++;   /* (entries numbered by an earlier list are not this one's) */
   t3__flat_moved_n = 0;
   flat_add(f, root);
+  f->n_inert = 0;
+  for (int i = 0; i < f->n;) {   /* (the entries inside inert subtrees, counted once a build) */
+    if (f->inert[i]) { f->n_inert += f->end[i] - i; i = f->end[i]; } else i++;
+  }
   f->root = root;
   f->graph_epoch = t3__graph_epoch;
   f->spheres_valid = true;
@@ -3242,6 +3290,7 @@ static void ahead_run(t3_renderer *r) {
   /* the walk, as project_scene's: the entries it reaches shown with a sphere of their geometry */
   int n = 0;
   for (int i = 0; i < f->n;) {
+    if (f->inert[i]) { i = f->end[i]; continue; }
     const t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
     if ((o->layers & lay) && f->sph[i] >= 0 && ((const t3_mesh *)o)->geometry == f->geo[i]) ahead.items[n++] = i;
@@ -3311,6 +3360,7 @@ static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layer
   }
   if (occl && occl_bulk()) { occlude_flat(r, f); occl = false; }
   for (int i = 0; i < f->n;) {
+    if (f->inert[i]) { i = f->end[i]; continue; }
     t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
     /* object.layers.test(camera.layers): this object only; its children
@@ -3360,6 +3410,7 @@ static void project_scene(t3_renderer *r, t3_object *root, uint32_t camera_layer
 static void project_lights(t3_renderer *r, t3_object *root, uint32_t camera_layers) {
   scene_flat *f = flatten_scene(root);
   for (int i = 0; i < f->n;) {
+    if (f->inert[i]) { i = f->end[i]; continue; }
     t3_object *o = f->obj[i];
     if (!o->visible) { i = f->end[i]; continue; }
     if ((o->layers & camera_layers) && (o->type == T3_AMBIENT_LIGHT || o->type == T3_HEMISPHERE_LIGHT || o->type == T3_DIRECTIONAL_LIGHT ||

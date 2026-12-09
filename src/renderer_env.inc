@@ -696,7 +696,7 @@ static void depth_skeleton(t3_renderer *r, t3_object *o) {
   if (!o->visible) return;
   t3_skeleton *sk = ((t3_skinned_mesh *)o)->skeleton;
   if (sk && sk->frame != r->info.frame + 1 && sk->frame != r->info.frame) {
-    t3_skeleton_update(sk);
+    t3__skeleton_refresh(sk);
     sk->frame = r->info.frame + 1;
   }
 }
