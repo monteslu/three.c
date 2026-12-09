@@ -225,6 +225,15 @@ physics demos need Box2D v3 and Box3D checkouts (`BOX2D`, `BOX3D`, default
 `../box2d`, `../box3d`). The compare scenes and their assets come from a
 three.lua checkout (`THREE_LUA`, default `../three.lua`).
 
+The carts `wasm/build.sh` packs are bench and test scenes, so they carry no
+launcher art. A game built on three.c and packed as a cart should carry it: an icon, a
+cover and screenshots (`wasmcart-pack --art art/`), with a title, description
+and author, then `npx wasmcart check game.wasc`. wasmcart's
+[notes for agents making a cart](https://github.com/wasmcart/wasmcart/blob/main/docs/AGENTS-cart.md)
+have the loop and the checklist, and its
+[art guide](https://github.com/wasmcart/wasmcart/blob/main/docs/art.md) the
+sizes and shapes.
+
 ## Tools
 
 `npm install` brings webgl-node, webgpu-node and Playwright (run
