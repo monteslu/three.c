@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.67 (2026-12-09)
+
+### Changed
+- **A skeleton's bone matrices are computed again only for the bones that moved** (`src/renderer.c` `t3__skeleton_refresh`): after a world change anywhere in the scene (most frames of a game), a render's skeleton update computed every bone's matrix again; it now computes again only the rows whose bone's world matrix was recomputed (its world version) or whose bone was replaced, each row the same product the whole update makes, so `bone_matrices` holds the same bytes. A figure standing still, or animated every few frames at a distance, costs a comparison a bone. Change for embedders: a bone's `matrix_world` written directly (not through an update or `t3_object_set_matrix_world`), or `bone_inverses` changed in place, is now seen when that bone's own world matrix is next recomputed, not at the next world change anywhere. `T3_TEST_SKELETON_KEEP=1` is 0.187.65's rule (a reference), `=4` keeps a row while its bone is the same object however it moved (a test's control). Test test_skeleton_keep (controls `T3_TEST_SKELETON_KEEP=2` and `=4`; also run under `=1`).
+
 ## v0.187.66 (2026-12-09)
 
 ### Changed

@@ -4,14 +4,19 @@
  *  - two renders with nothing moved: the second leaves bone_matrices (and the version) alone;
  *  - a bone moved between them: its matrix in bone_matrices is the new world x inverse, bit for bit;
  *  - a world matrix set through t3_object_set_matrix_world, a parent moved, a depth pass first: the same;
- *  - another object moving (not a bone) updates it again (the key is any world change), with the same bytes.
- * The control (T3_TEST_SKELETON_KEEP=2: kept even after a world change) must fail. GLES (EGL surfaceless). */
+ *  - another object moving (not a bone): by row (the default) every row kept, the version too; with
+ *    T3_TEST_SKELETON_KEEP=1 (0.187.65's rule) updated again (the key is any world change), with the same bytes;
+ *  - one bone of three moved, by row: that row alone computed again (t3__skeleton_rows), the bytes right.
+ * The controls (T3_TEST_SKELETON_KEEP=2: kept even after a world change; =4: a row kept while its bone is the same
+ * object) must fail. GLES (EGL surfaceless). */
 #include <EGL/egl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "three.h"
+
+void t3__skeleton_rows(unsigned out[2]);
 
 static int fails;
 static void check(int ok, const char *what) {
@@ -87,7 +92,17 @@ int main(void) {
   v = sk->version;
   t3_object_set_position(other, 3, 0, 0);
   t3_renderer_render(r, s, cam);
-  check(sk->version != v && all_ok(sk), "another object moved: updated again, the same bytes");
+  const char *km = getenv("T3_TEST_SKELETON_KEEP");
+  int mode = km ? atoi(km) : 3;
+  if (mode == 1) check(sk->version != v && all_ok(sk), "another object moved: updated again, the same bytes");
+  else if (mode == 3) check(sk->version == v && all_ok(sk), "another object moved: every row kept, the bytes right");
+  unsigned r0[2], r1[2];
+  t3__skeleton_rows(r0);
+  t3_object_set_position(b[2], 0.25f, 1, 0);   /* the last bone alone */
+  t3_renderer_render(r, s, cam);
+  t3__skeleton_rows(r1);
+  check(all_ok(sk), "the last bone moved: its row right");
+  if (mode == 3) check(r1[0] - r0[0] == 1 && r1[1] - r0[1] == 2, "the last bone moved: that row alone computed again");
   t3_object_set_position(b[0], 0, -1, 0);
   t3_renderer_render(r, s, cam);
   check(all_ok(sk), "the root bone moved: updated");

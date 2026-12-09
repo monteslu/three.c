@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.66"
+#define T3_VERSION "0.187.67"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -742,8 +742,11 @@ typedef struct t3_skeleton {
   /* internal: the world epoch (t3__world_epoch) and inverses the renderer's last update read, so a render that finds
    * no world matrix changed since (another render of the same frame: the prepass, the colour pass, the transparent
    * pass) keeps bone_matrices as they are; a bone's world matrix written directly, not through an update or
-   * t3_object_set_matrix_world, and inverses changed in place are seen at the next world change */
+   * t3_object_set_matrix_world, and inverses changed in place are seen at the next world change of that bone. After a
+   * world change elsewhere, each bone's world version (_world_version) and object as the last update read them
+   * (_kept_wv, _kept_bone): a row whose bone and version are the same keeps its bone matrix */
   uint32_t _kept_epoch; const t3_mat4 *_kept_inv; int _kept_n; bool _kept;
+  uint32_t *_kept_wv; const t3_object **_kept_bone; int _kept_cap;
 } t3_skeleton;
 
 typedef enum { T3_BIND_ATTACHED, T3_BIND_DETACHED } t3_bind_mode;

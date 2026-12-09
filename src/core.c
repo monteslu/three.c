@@ -899,6 +899,8 @@ static void skeleton_destroy(void *p) {
   free(sk->bones);
   free(sk->bone_inverses);
   free(sk->bone_matrices);
+  free(sk->_kept_wv);
+  free(sk->_kept_bone);
 }
 
 t3_skeleton *t3_skeleton_new(t3_object *const *bones, int n, const t3_mat4 *inverses) {

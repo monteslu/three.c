@@ -2182,19 +2182,64 @@ static void batch_add(t3_renderer *r, t3_object *o, t3_geometry *g, t3_material 
 
 /* a renderer's once-a-render skeleton update (WebGLRenderer.projectObject's skeleton.update()): skipped when no world
  * matrix changed since this skeleton was last updated, its bones, count and inverses the same (bone_matrices would come
- * out the same bytes). T3_TEST_SKELETON_KEEP=0: every render updates (three.js's rule, a reference); =2: kept even
- * after a world change (a test's control that must draw a different picture) */
-void t3__skeleton_refresh(t3_skeleton *sk) {
+ * out the same bytes); after a world change elsewhere, only the rows whose bone was moved (its world version) or
+ * replaced are computed again, each row the product its bone alone gives (the same bytes as the whole update).
+ * T3_TEST_SKELETON_KEEP=0: every render updates (three.js's rule, a reference); =1: kept only while no world matrix
+ * changed anywhere, else every row (0.187.65's rule, a reference); =2: kept even after a world change (a test's control
+ * that must draw a different picture); =3 (the default): by row; =4: by row, a row kept while its bone is the same object
+ * however it moved (a test's control that must draw a different picture) */
+static int skeleton_keep_mode(void) {
   static int mode = -1;
-  if (mode < 0) { const char *e = getenv("T3_TEST_SKELETON_KEEP"); mode = e ? atoi(e) : 1; }
-  if (mode && sk->_kept && sk->_kept_inv == sk->bone_inverses && sk->_kept_n == sk->bone_count &&
-      (sk->_kept_epoch == t3__world_epoch || mode == 2))
+  if (mode < 0) { const char *e = getenv("T3_TEST_SKELETON_KEEP"); mode = e ? atoi(e) : 3; }
+  return mode;
+}
+static unsigned skel_rows_done;   /* rows computed again by the row rule, and kept by it (t3__skeleton_rows: tests) */
+static unsigned skel_rows_kept;
+void t3__skeleton_rows(unsigned out[2]);
+void t3__skeleton_rows(unsigned out[2]) { out[0] = skel_rows_done; out[1] = skel_rows_kept; }
+static void skeleton_note_rows(t3_skeleton *sk) {
+  if (sk->_kept_cap < sk->bone_count) {
+    int cap = sk->bone_count;
+    sk->_kept_wv = realloc(sk->_kept_wv, sizeof *sk->_kept_wv * (size_t)cap);
+    sk->_kept_bone = realloc(sk->_kept_bone, sizeof *sk->_kept_bone * (size_t)cap);
+    T3_CHECK_ALLOC(sk->_kept_wv);
+    T3_CHECK_ALLOC(sk->_kept_bone);
+    sk->_kept_cap = cap;
+  }
+  for (int i = 0; i < sk->bone_count; i++) {
+    sk->_kept_bone[i] = sk->bones[i];
+    sk->_kept_wv[i] = sk->bones[i] ? sk->bones[i]->_world_version : 0;
+  }
+}
+void t3__skeleton_refresh(t3_skeleton *sk) {
+  int mode = skeleton_keep_mode();
+  bool same = sk->_kept && sk->_kept_inv == sk->bone_inverses && sk->_kept_n == sk->bone_count;
+  if (mode && same && (sk->_kept_epoch == t3__world_epoch || mode == 2)) return;
+  if ((mode == 3 || mode == 4) && same && sk->_kept_cap >= sk->bone_count) {
+    /* the rows whose bone moved or was replaced (a row of no bone is its inverse, which moves with no world) */
+    bool any = false;
+    for (int i = 0; i < sk->bone_count; i++) {
+      const t3_object *b = sk->bones[i];
+      if (b == sk->_kept_bone[i] && (!b || mode == 4 || b->_world_version == sk->_kept_wv[i])) { skel_rows_kept++; continue; }
+      t3_mat4 m;
+      if (b) t3_mat4_multiply(&m, &b->matrix_world, &sk->bone_inverses[i]);
+      else m = sk->bone_inverses[i];
+      memcpy(sk->bone_matrices + i * 16, m.e, sizeof m.e);
+      sk->_kept_bone[i] = b;
+      sk->_kept_wv[i] = b ? b->_world_version : 0;
+      skel_rows_done++;
+      any = true;
+    }
+    if (any) sk->version++;
+    sk->_kept_epoch = t3__world_epoch;
     return;
+  }
   t3_skeleton_update(sk);
   sk->_kept = true;
   sk->_kept_epoch = t3__world_epoch;
   sk->_kept_inv = sk->bone_inverses;
   sk->_kept_n = sk->bone_count;
+  if (mode >= 3) skeleton_note_rows(sk);
 }
 
 /* The projected depth three.js sorts by: the object's origin through

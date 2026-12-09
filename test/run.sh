@@ -64,6 +64,8 @@ run test_cull_caches_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_skeleton_keep.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_skeleton_keep
 run test_skeleton_keep env EGL_PLATFORM=surfaceless ./build/test/test_skeleton_keep
 run test_skeleton_keep_control sh -c "! T3_TEST_SKELETON_KEEP=2 EGL_PLATFORM=surfaceless ./build/test/test_skeleton_keep >/dev/null"
+run test_skeleton_keep_old env T3_TEST_SKELETON_KEEP=1 EGL_PLATFORM=surfaceless ./build/test/test_skeleton_keep
+run test_skeleton_keep_rows_control sh -c "! T3_TEST_SKELETON_KEEP=4 EGL_PLATFORM=surfaceless ./build/test/test_skeleton_keep >/dev/null"
 # the flattened scene's walks skip inert subtrees (bones, empty groups, cameras) and still find the meshes and lights a
 # bone holds, skinned meshes and hidden parents; the control skips every bone's subtree whole and must fail
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_flat_inert.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_flat_inert
