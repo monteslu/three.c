@@ -2964,6 +2964,8 @@ static void occlude_flat(t3_renderer *r, scene_flat *f) {
  * left to the render: a shadow pass drawn meanwhile may take them again (inst_live). */
 enum { AH_NONE, AH_OUT, AH_IN, AH_SEEN, AH_HIDDEN };
 static int ahead_cancel;   /* set by the thread that renders: the run stops early */
+static int ahead_ended;    /* set by the run as it returns (however it returns) */
+static double ah_now_us(void);
 /* the run's own copy of an InstancedMesh's blocks' spheres (in its space), kept while its instances are the same */
 struct ah_mesh { const t3_instanced_mesh *tag;   /* the slot's mesh, claimed once (never given back) */
                  /* this run's answers (gen: the run they are of; 0 while written): the blocks' world spheres and super-blocks
@@ -2988,7 +2990,8 @@ static struct {
   uint32_t run_gen;                            /* names this run's answers in the meshes' slots */
   float *scr; int scr_cap;                     /* a mesh's blocks, the run's own */
   struct ah_mesh *meshes; int mesh_cap;        /* (open addressing by the mesh's address; a power of two) */
-  unsigned finished, run_us, cancels;
+  unsigned finished, run_us, cancels, abandons;
+  bool abandoned;   /* a render went on without the run (ahead_settle_slow): none of its answers are read */
   double t_begin, t_run;   /* (T3_CULL_AHEAD_TRACE: when the run was set up and when it began) */
   t3_cull_wait_fn wait; t3_cull_for_fn pfor; void *user;
   int *items; int items_cap;                   /* the entries the run's walk reached, tested in parts */
@@ -2996,8 +2999,27 @@ static struct {
 } ahead;
 
 static double ah_now_us(void);
+/* A render that builds lists comes to a run still going: it stops the run and waits for it at most AH_GRACE_US (50 us) (its parts
+ * leave at their next entry; what they answered stands, the render tests the rest). A run whose thread does not get to
+ * stop in that time (its thread not on a CPU: more threads than the machine gives the program) is left to end on its
+ * own: the render reads none of its answers, and the next wait that must not let it run on (a change of the scene graph,
+ * the flattened scene made again, the occlusion depth set again, an attribute freed, the next run) waits for it. */
+#define AH_GRACE_US 50.0
 static void ahead_settle_slow(const char *why) {
   if (!t3__ahead_pending) return;
+  bool render = !strcmp(why, "view_lists");
+  if (render && ahead.abandoned) return;   /* (left to end on its own already: this render tests everything too) */
+  if (render && !__atomic_load_n(&ahead_ended, __ATOMIC_ACQUIRE)) {
+    __atomic_store_n(&ahead_cancel, 1, __ATOMIC_RELAXED);
+    double t0 = ah_now_us();
+    while (!__atomic_load_n(&ahead_ended, __ATOMIC_ACQUIRE) && ah_now_us() - t0 < AH_GRACE_US) {}
+    if (!__atomic_load_n(&ahead_ended, __ATOMIC_ACQUIRE)) {
+      ahead.abandoned = true;
+      ahead.done = false;
+      ahead.abandons++;
+      return;
+    }
+  }
   static int tr = -1;   /* T3_CULL_AHEAD_TRACE=1: what waited for each run, and how far it had got */
   if (tr < 0) tr = getenv("T3_CULL_AHEAD_TRACE") != NULL;
   if (tr) fprintf(stderr, "cull_ahead: %s waits %.0f us after the start, the run began %.0f us after it (answered %u so far)\n", why,
@@ -3006,7 +3028,7 @@ static void ahead_settle_slow(const char *why) {
   /* (a run still going stops at its next entry: what it answered stands, the render tests the rest) */
   __atomic_store_n(&ahead_cancel, 1, __ATOMIC_RELAXED);
   ahead.wait(ahead.user);
-  ahead.done = true;
+  ahead.done = !ahead.abandoned;
 }
 
 /* the run: sphere k of entry e, tested as vis_lazy and occlude_one test it, from one copy of its block: the values and
@@ -3154,7 +3176,12 @@ bool t3_renderer_cull_ahead(t3_renderer *r, t3_scene *scene, t3_camera *cam, t3_
   ahead.answered = ahead.used = ahead.blocks = ahead.blocks_used = 0;
   ahead.r = r, ahead.root = &scene->base, ahead.cam = cam, ahead.layers = cam->base.layers;
   ahead_cancel = 0;
+  ahead_ended = 0;
+  ahead.abandoned = false;
   ahead.finished = 0;
+  /* the occlusion depth's pyramids made here, on the thread that renders: the run and the render only read them
+   * (occl_pyramid makes them on first use) */
+  if (ahead.occl_on) (void)occl_pyramid(&ahead.occ);
   ahead.wait = wait, ahead.pfor = pfor, ahead.user = user;
   ahead.t_begin = ah_now_us(), ahead.t_run = 0;
   if (ahead.items_cap < f->n) {
@@ -3200,8 +3227,13 @@ static void ah_part(int b, int e, void *ctx) {
     if (f->qof[i] >= 0 && oc && !ahead.irflat && (ahead.ans[k] == AH_SEEN || ahead.ans[k] == AH_IN)) ah_instanced(f, i, oc);
   }
 }
+static void ahead_run(t3_renderer *r);
 void t3_renderer_cull_ahead_run(t3_renderer *r) {
-  if (!t3__ahead_pending || ahead.r != r) return;
+  ahead_run(r);
+  __atomic_store_n(&ahead_ended, 1, __ATOMIC_RELEASE);
+}
+static void ahead_run(t3_renderer *r) {
+  if (!t3__ahead_pending || ahead.r != r || __atomic_load_n(&ahead_cancel, __ATOMIC_RELAXED)) return;
   double t0 = ah_now_us();
   ahead.t_run = t0;
   const scene_flat *f = &g_flat;
@@ -3215,8 +3247,6 @@ void t3_renderer_cull_ahead_run(t3_renderer *r) {
     if ((o->layers & lay) && f->sph[i] >= 0 && ((const t3_mesh *)o)->geometry == f->geo[i]) ahead.items[n++] = i;
     i++;
   }
-  /* the occlusion depth's pyramids made here, once: the parts only read them (occl_pyramid makes them on first use) */
-  if (ahead.occl_on) (void)occl_pyramid(&ahead.occ);
   /* then their tests, in parts on the embedder's threads */
   if (ahead.pfor && n > 64) ahead.pfor(n, 32, ah_part, NULL, ahead.user);
   else ah_part(0, n, NULL);
@@ -3229,7 +3259,7 @@ void t3_renderer_cull_ahead_stats(const t3_renderer *r, unsigned out[8]) {
   bool mine = r && ahead.r == r;
   out[0] = mine ? ahead.answered : 0, out[1] = mine ? ahead.used : 0, out[2] = mine ? ahead.blocks : 0;
   out[3] = mine ? ahead.blocks_used : 0, out[4] = ahead.drops;
-  out[5] = mine ? ahead.finished : 0, out[6] = mine ? ahead.run_us : 0, out[7] = ahead.cancels;
+  out[5] = mine ? ahead.finished : 0, out[6] = mine ? ahead.run_us : 0, out[7] = ahead.cancels + ahead.abandons;
 }
 
 static bool ahead_same_sphere(const scene_flat *f, int k) {

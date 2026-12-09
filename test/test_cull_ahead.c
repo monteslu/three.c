@@ -4,7 +4,8 @@
  * takes their spheres again while the run reads them), behind an occlusion depth with a hole, with a shadow-casting sun;
  * over twelve frames the camera turns and moves, boxes move (some while the run reads them), one is removed and one
  * added, a group is hidden and shown, the depth is set again.
- * Each frame is rendered twice: with nothing ahead (the reference), then with a run on a thread of its own (its tests in
+ * Each frame is rendered twice: with nothing ahead (the reference), then with a run on a thread of its own (on every
+ * fourth frame kept off the CPU for 20 ms, so the render goes on without it; its tests in
  * parts on three more threads every other frame) started
  * before a depth render through the sun's camera (what the engine draws meanwhile) and waited for by the renderer.
  * The pictures (read back) and the draw and occlusion counts must be the same, and the run's answers must have been
@@ -16,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "three.h"
 
@@ -30,7 +32,14 @@ static void check(int ok, const char *what, int frame) {
 static pthread_t th;
 static int th_on;
 static volatile int th_started, th_ended;
-static void *th_run(void *r) { th_started = 1; t3_renderer_cull_ahead_run(r); th_ended = 1; return NULL; }
+static volatile int th_late;
+static void *th_run(void *r) {
+  th_started = 1;
+  if (th_late) { struct timespec ts = { 0, 20000000 }; nanosleep(&ts, NULL); }   /* (a thread kept off the CPU 20 ms) */
+  t3_renderer_cull_ahead_run(r);
+  th_ended = 1;
+  return NULL;
+}
 static void th_wait(void *u) {
   (void)u;
   if (th_on) pthread_join(th, NULL);
@@ -160,6 +169,7 @@ int main(void) {
     if (t3_renderer_cull_ahead(r, s, cam, th_wait, f % 2 ? pfor : NULL, NULL)) {
       th_on = 1;
       th_started = th_ended = 0;
+      th_late = f % 4 == 2;   /* every fourth frame the run starts late: the render goes on without it, the same picture */
       pthread_create(&th, NULL, th_run, r);
       /* every fourth frame the run ends before this thread goes on (all its answers); else it races the depth render
        * and may be stopped part way by the camera's render (some answers): the same picture either way */

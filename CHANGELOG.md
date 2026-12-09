@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.64 (2026-12-08)
+
+### Fixed
+- **A render no longer waits long for a cull-ahead run whose thread is off the CPU** (`t3_renderer_cull_ahead`, 0.187.61): a render that comes to a run still going stops it and waits for it at most 50 us (its parts leave at their next entry; what they answered stands, the render tests the rest). A run that does not stop in that time, its threads preempted (more threads than the machine gives the program), is left to end on its own: the render tests everything itself and reads none of its answers, and the next wait that must not let it run on (a change of the scene graph, the flattened scene made again, the occlusion depth set again, an attribute or a geometry freed, the next run, `t3_renderer_cull_ahead_finish`) waits for it. Before, the render waited for every part, so on a browser held to 4 CPUs with a pool sized for the whole machine the scene render waited 20 ms and more for preempted workers. The occlusion depth's pyramids are made when the run is set up, on the thread that renders. `t3_renderer_cull_ahead_stats` counts such runs with the ones stopped early. `test/test_cull_ahead.c` keeps the run off the CPU for 20 ms every fourth frame: the same pictures and counts.
+
 ## v0.187.63 (2026-12-08)
 
 ### Added

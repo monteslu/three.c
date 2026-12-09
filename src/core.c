@@ -68,7 +68,7 @@ void t3_release(void *thing) {
   if (!h || --h->refs > 0) return;
   switch (h->kind) {
   case T3_KIND_OBJECT: object_free(thing); break;
-  case T3_KIND_GEOMETRY: geometry_free(thing); break;
+  case T3_KIND_GEOMETRY: t3__ahead_settle(); geometry_free(thing); break;   /* (a cull-ahead run may read its bounds) */
   case T3_KIND_MATERIAL: {
     t3_material *m = thing;
     t3_release(m->map);

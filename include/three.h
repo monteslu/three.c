@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.63"
+#define T3_VERSION "0.187.64"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1824,7 +1824,9 @@ void t3_renderer_cull_ahead_run(t3_renderer *r);
 void t3_renderer_cull_ahead_finish(t3_renderer *r);
 /* the last run's counts: [0] spheres answered, [1] answers a render read, [2] instance blocks answered, [3] block
  * answers read, [4] runs dropped (since the start), [5] 1 when it ran to its end (a render that comes first stops it:
- * the rest is tested by the render), [6] its microseconds, [7] runs stopped early (since the start) */
+ * the rest is tested by the render), [6] its microseconds, [7] runs stopped early (since the start; a run that did not
+ * stop within 50 us of the render's asking, its thread off the CPU, is left to end on its own and none of its answers
+ * read: counted here too) */
 void t3_renderer_cull_ahead_stats(const t3_renderer *r, unsigned out[8]);
 #define T3_CULL_AHEAD 1
 /* Render into t until set back with NULL (the renderer's own screen target,
