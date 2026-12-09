@@ -113,10 +113,17 @@ run test_gltf_materials_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_glt
   src/{math,core,geometry,curves,animation,raycaster,loaders,gltf,renderer,backend_gles,gen_program}.c \
   src/gen/programs_gl.c src/gen/programs_dfg.c -w -lGLESv2 -lm -o build/test/test_free
 run test_free ./build/test/test_free
-for t in test_backend_seam test_shared_geometry test_instance_color test_gl_transmission_fbo test_extension test_vertex_color_rgba test_blend_modes test_render_transparent; do
+for t in test_backend_seam test_shared_geometry test_instance_color test_gl_transmission_fbo test_extension test_vertex_color_rgba test_blend_modes test_render_transparent test_scissor_forget; do
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src "test/$t.c" build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o "build/test/$t"
   run "$t" env EGL_PLATFORM=surfaceless "./build/test/$t"
 done
+# the scene update's world matrices with the parents' identity checked by the children that recompute: the same bits as
+# checked for every parent (T3_TEST_WORLD_IDENT=1); the control takes every parent as the identity and must differ
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_world_ident.c build/native/libthree.a -lGLESv2 -lz -lm -o build/test/test_world_ident
+run test_world_ident sh -c "./build/test/test_world_ident > build/test/wi_a.txt && T3_TEST_WORLD_IDENT=1 ./build/test/test_world_ident > build/test/wi_b.txt && cmp -s build/test/wi_a.txt build/test/wi_b.txt"
+run test_world_ident_control sh -c "T3_TEST_WORLD_IDENT=2 ./build/test/test_world_ident > build/test/wi_c.txt && ! cmp -s build/test/wi_a.txt build/test/wi_c.txt"
+# the renderer's scissor box set again after T3_FORGET_SCISSOR: the control trusts the box set last and must fail
+run test_scissor_forget_control sh -c "! T3_TEST_SCISSOR_KEEP_BOX=1 EGL_PLATFORM=surfaceless ./build/test/test_scissor_forget >/dev/null 2>&1"
 # t3_renderer_render_transparent: the control draws the second half with t3_renderer_render and must fail
 run test_render_transparent_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_render_transparent >/dev/null 2>&1"
 # t3_extension_camera: the control expects the first camera for a render with another and must fail

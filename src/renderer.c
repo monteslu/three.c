@@ -773,12 +773,18 @@ static void gl_clear_color(t3_renderer *r, float cr, float cg, float cb, float c
   r->clear_known = true;
 }
 /* the main pass's scissor: renderer.setScissorTest / setScissor */
+/* (the box is set again whenever the test is turned on from off or unknown: the embedder may have moved it while the
+ * test was off, as it may turn the test itself, which it says with T3_FORGET_SCISSOR. T3_TEST_SCISSOR_KEEP_BOX=1: the
+ * box three.c set last is trusted, as before, test_scissor_forget's control) */
 static void gl_scissor_box(t3_renderer *r, bool on, int x, int y, int w, int h) {
+  static int keep = -1;
+  if (keep < 0) { const char *e = getenv("T3_TEST_SCISSOR_KEEP_BOX"); keep = e && *e == '1'; }
+  bool was_on = r->cur_scissor == 1 || keep;
   if (r->cur_scissor != (int)on) {
     if (on) glEnable(GL_SCISSOR_TEST); else glDisable(GL_SCISSOR_TEST);
     r->cur_scissor = on;
   }
-  if (on && (r->csc_x != x || r->csc_y != y || r->csc_w != w || r->csc_h != h)) {
+  if (on && (!was_on || r->csc_x != x || r->csc_y != y || r->csc_w != w || r->csc_h != h)) {
     glScissor(x, y, w, h);
     r->csc_x = x; r->csc_y = y; r->csc_w = w; r->csc_h = h;
   }

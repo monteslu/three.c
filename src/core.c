@@ -1645,6 +1645,15 @@ void t3_object_set_matrix_world_d(void *p, const double e[16]) {
   set_world_external(o);
 }
 
+/* T3_TEST_WORLD_IDENT: 0 (default) a parent's world is checked for the identity only by a child that recomputes its
+ * own (the same answer as checking it for every parent first, without reading the matrix of every parent a frame);
+ * 1 checked for every parent before its children, as before (a reference); 2 every parent taken as the identity (a
+ * test's control that must draw another picture) */
+static int ident_mode(void) {
+  static int m = -1;
+  if (m < 0) { const char *e = getenv("T3_TEST_WORLD_IDENT"); m = e ? atoi(e) : 0; }
+  return m;
+}
 static void update_world(t3_object *o, bool force, bool parent_identity) {
   if (o->on_update_matrix_world) o->on_update_matrix_world(o);
   if (o->matrix_world_external) {
@@ -1652,7 +1661,7 @@ static void update_world(t3_object *o, bool force, bool parent_identity) {
      * set_matrix_world) changed */
     o->matrix_world_needs_update = false;
     if (!o->child_count) return;
-    bool ident = mat4_is_identity(&o->matrix_world);
+    bool ident = ident_mode() == 1 && mat4_is_identity(&o->matrix_world);
     for (int i = 0; i < o->child_count; i++) update_world(o->children[i], false, ident);
     return;
   }
@@ -1670,6 +1679,9 @@ static void update_world(t3_object *o, bool force, bool parent_identity) {
     world_d(o, o->_mwd);
     round16(o->matrix_world.e, o->_mwd);
 #else
+    int im = ident_mode();
+    if (im == 0) parent_identity = o->parent && mat4_is_identity(&o->parent->matrix_world);
+    else if (im == 2) parent_identity = true;
     if (!o->parent || parent_identity) o->matrix_world = o->matrix;
     else t3_mat4_multiply(&o->matrix_world, &o->parent->matrix_world, &o->matrix);
 #endif
@@ -1688,7 +1700,7 @@ static void update_world(t3_object *o, bool force, bool parent_identity) {
 #ifdef T3_F64_MATH
   bool ident = false;   /* (the double path multiplies regardless) */
 #else
-  bool ident = mat4_is_identity(&o->matrix_world);
+  bool ident = ident_mode() == 1 && mat4_is_identity(&o->matrix_world);
 #endif
   for (int i = 0; i < o->child_count; i++) update_world(o->children[i], force, ident);
 }

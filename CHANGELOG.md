@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.66 (2026-12-09)
+
+### Changed
+- **The scene update checks a parent's world matrix for the identity only when a child recomputes its own** (`src/core.c` `update_world`): a child of an untransformed parent takes its local matrix as its world matrix without the multiply, and the check (a read of the parent's whole world matrix) was made for every parent of the scene every update, before its children were looked at; most children of most parents do not move in a frame. The same matrices, bit for bit. `T3_TEST_WORLD_IDENT=1` checks every parent, as before (a reference); `=2` takes every parent as the identity (a control that must draw another picture). Test test_world_ident (its control fails).
+
+### Fixed
+- **The renderer's scissor box is set again when the scissor test is turned on after `T3_FORGET_SCISSOR`** (`src/renderer.c`): an embedder that moved the GL scissor box while the test was off (a pass of its own that drew in another rectangle) and said so with `t3_renderer_forget(r, T3_FORGET_SCISSOR)` got the renderer's next scissored render in the embedder's rectangle, as the box three.c set last was trusted. Test test_scissor_forget (control `T3_TEST_SCISSOR_KEEP_BOX=1`, the old rule, fails).
+
 ## v0.187.65 (2026-12-09)
 
 ### Changed
