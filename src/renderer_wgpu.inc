@@ -863,8 +863,9 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
 static bool tc_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl, const t3_material *state, const struct wgpu_plan *P,
                     int instances, uint32_t first_instance, int count) {
   if (!r->tc_live || r->rendering_shadows || P->topology != 0 || instances != 1 || first_instance) return false;
-  ptrdiff_t i = it - r->opaque.items;
-  if (i < 0 || i >= r->opaque.n || r->tc_job[i] < 0) return false;
+  /* (it may be an item of another list, the transparent one say: t3__item_index, not a pointer subtraction) */
+  int i = t3__item_index(r->opaque.items, r->opaque.n, sizeof *it, it);
+  if (i < 0 || r->tc_job[i] < 0) return false;
   uint8_t cull = state->side == T3_DOUBLE_SIDE ? 0 : state->side == T3_BACK_SIDE ? 2 : 1;
   if (cull != r->tc_cull[i] || (int32_t)P->base_vertex != t3_wgpu_cull_base_vertex(r->wgpu, r->tc_job[i]) || !gl_plain_position(gl)) return false;
   if (!t3_wgpu_cull_draw(r->wgpu, r->tc_job[i])) return false;

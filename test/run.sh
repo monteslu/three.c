@@ -49,6 +49,11 @@ run test_occl_rect_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_occl_rec
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_graph_version.c build/native/libthree.a -lz -lm -o build/test/test_graph_version
 run test_graph_version ./build/test/test_graph_version
 run test_graph_version_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_graph_version >/dev/null"
+# an item of another render list (the transparent one) has no index in the opaque one: tc_draw read its culled-draw
+# table out of bounds when a pointer subtraction gave it one; the control is that subtraction as compiled (must fail)
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_item_index.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_item_index
+run test_item_index ./build/test/test_item_index
+run test_item_index_control sh -c "! T3_TEST_ITEM_INDEX_SUB=1 ./build/test/test_item_index >/dev/null"
 # the world-matrix update gives a plain recursive updateMatrixWorld's matrices bit for bit while objects move and the
 # graph changes (an onUpdateMatrixWorld reshaping it mid-walk too); the control moves objects after the update (must fail)
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include test/test_world_walk.c build/native/libthree.a -lz -lm -o build/test/test_world_walk

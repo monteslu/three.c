@@ -94,6 +94,11 @@ bool t3__occl_block_hidden(void *user, const t3_instanced_mesh *im, int idx, con
 void t3__instance_runs_test(int mode);
 /* the mode itself (0 off, 1 on, 2 the control) */
 int t3__instance_runs_mode(void);
+/* the index of the item at it in the list items[0..n) of size-byte items, or -1 when it is not one of them (an item of
+ * another list, or one made on the stack). A pointer subtraction between different arrays is undefined: compilers
+ * divide the byte difference exactly by the item size, so an item of another list got any index, negative ones too.
+ * T3_TEST_ITEM_INDEX_SUB=1: that subtraction as compiled before 0.187.69 (a test's control) */
+int t3__item_index(const void *items, int n, size_t size, const void *it);
 /* t3__instance_runs' blocks: instances a block (1, 8 or 32 by the count), the blocks' spheres in the mesh's space (nb * 4
  * floats), and through the mesh's world matrix followed by the super-blocks' spheres (t3__iblk_world_floats(nb) floats):
  * the very values t3__instance_runs tests (renderer.c's cull-ahead run makes its own copy) */

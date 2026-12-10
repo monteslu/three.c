@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.69 (2026-12-10)
+
+### Fixed
+- **A transparent draw no longer reads the culled-draw table out of bounds on WebGPU** (`src/renderer_wgpu.inc` `tc_draw`): with triangle culling on, every draw asked which opaque item it was by subtracting the opaque list's start from the item's address, transparent items too. A pointer subtraction between different arrays is undefined; clang divides the byte difference exactly by the item size (88 bytes), so an item of another list got any index, and a negative one passed the `index < n` check and read `tc_job` far out of bounds: a native WebGPU game crashed with SIGSEGV every few runs (where the lists sat in memory decided it), and an index that landed in range could draw a transparent item with an opaque item's culled list. The index now comes from `t3__item_index` (internal): the item must lie in the list, on an item's start. `T3_TEST_ITEM_INDEX_SUB=1` is the subtraction as compiled (a test's control). Test test_item_index (control: an item 0x7820 bytes on, the crash's distance, gets index -1561805940).
+
 ## v0.187.68 (2026-12-10)
 
 ### Fixed

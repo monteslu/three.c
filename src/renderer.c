@@ -54,6 +54,30 @@ typedef struct {
   unsigned ro_stamp;
 } render_item;
 
+int t3__item_index(const void *items, int n, size_t size, const void *it) {
+  static int sub = -1;
+  if (sub < 0) { const char *e = getenv("T3_TEST_ITEM_INDEX_SUB"); sub = e && *e == '1'; }
+  if (!items || !it || !size || n <= 0) return -1;
+  uintptr_t b = (uintptr_t)items, p = (uintptr_t)it;
+  if (sub) {
+    /* (the control: what clang made of `it - items` with a bounds check: the byte difference's sign, then an exact
+     * division (a multiply by the size's inverse), then index < n; an item of another list passed with any index) */
+    intptr_t d = (intptr_t)(p - b);
+    if (d < 0) return -1;
+    size_t s = size;
+    unsigned tz = 0;
+    while (!(s & 1)) s >>= 1, tz++;
+    uintptr_t inv = s;   /* (Newton: the inverse of the odd part, modulo 2^bits) */
+    for (int k = 0; k < 6; k++) inv *= 2 - s * inv;
+    intptr_t q = (intptr_t)(((uintptr_t)d >> tz) * inv);
+    return q >= n ? -1 : (int)q;
+  }
+  if (p < b) return -1;
+  uintptr_t d = p - b;
+  if (d % size || d / size >= (uintptr_t)n) return -1;
+  return (int)(d / size);
+}
+
 typedef struct {
   render_item *items;
   int n, cap;
