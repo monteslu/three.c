@@ -93,13 +93,29 @@ if (argv.includes('--minimize')) {
 const have = (s) => existsSync(join(CACHE, `${s}.gl.json`)) && existsSync(join(CACHE, `${s}.wgpu.json`));
 const todo = states.filter((s) => !have(s));
 const gen = join(ROOT, 'tools', 'gen-programs.mjs');
+// the state lists go to the generators in files, never one comma-joined argument: Linux caps a single argument at
+// 128 KiB (MAX_ARG_STRLEN), which a few thousand states pass (spawn then fails with E2BIG before the child runs)
+// (T3_TEST_STATES_ARGV=1, test/test_long_state_list.mjs's control: one comma-joined argument again, as before)
+const listFile = (tag, list) => {
+  if (process.env.T3_TEST_STATES_ARGV === '1') return list.join(',');
+  const f = join(CACHE, `.${NAME}.${tag}.txt`);
+  writeFileSync(f, list.join('\n') + '\n');
+  return f;
+};
+// a child that did not run, or ended without saying why, still says what happened (the caller sees only this process's exit)
+const ran = (what, r) => {
+  if (r.status === 0) return;
+  const why = r.error ? `could not run: ${r.error.code || ''} ${r.error.message}`.trim() : r.signal ? `killed by ${r.signal}` : `exit ${r.status}`;
+  console.error(`gen-project-table ${NAME}: ${what} failed (${why})`);
+  process.exit(r.status || 1);
+};
 if (todo.length) {
   console.log(`capturing ${todo.length} state(s) into ${CACHE}`);
   for (const pass of argv.includes('--check') ? ['', '--check'] : ['']) {
     const gpu = argv.includes('--real-gpu') ? [] : ['--mock-gpu', join(ROOT, 'tools', 'gpu-answers.json')];
-    const r = spawnSync(process.execPath, [gen, '--states', todo.join(','), '--out', CACHE, ...gpu, ...all('--extend').flatMap((f) => ['--extend', resolve(f)]), ...(pass ? [pass] : [])], { stdio: 'inherit' });
-    if (r.status !== 0) process.exit(r.status ?? 1);
+    const r = spawnSync(process.execPath, [gen, '--states', listFile('capture', todo), '--out', CACHE, ...gpu, ...all('--extend').flatMap((f) => ['--extend', resolve(f)]), ...(pass ? [pass] : [])], { stdio: 'inherit' });
+    ran(`tools/gen-programs.mjs${pass ? ' ' + pass : ''} (${todo.length} state(s))`, r);
   }
 }
-const r = spawnSync(process.execPath, [join(ROOT, 'tools', 'emit-programs.mjs'), '--in', CACHE, '--states', states.join(','), '--table', NAME, '--out', OUT], { stdio: 'inherit' });
-process.exit(r.status ?? 1);
+const r = spawnSync(process.execPath, [join(ROOT, 'tools', 'emit-programs.mjs'), '--in', CACHE, '--states', listFile('table', states), '--table', NAME, '--out', OUT], { stdio: 'inherit' });
+ran(`tools/emit-programs.mjs (${states.length} state(s))`, r);

@@ -3,7 +3,7 @@
 // manifest of every binding the program needs and which three.js property
 // feeds each uniform byte range.
 //
-//   node tools/gen-programs.mjs [--states basic,standard+map] [--backend wgpu|gl|both]
+//   node tools/gen-programs.mjs [--states basic,standard+map | --states <list file>] [--backend wgpu|gl|both]
 //                               [--out build/gen-programs] [--check]
 //
 // three.js is pinned (THREE_VERSION); the package is fetched once into
@@ -75,7 +75,10 @@ const { parseState, allStates, capture } = core;
 // per line, # comments: tools/gen-states.txt
 const EXTRA = existsSync(join(ROOT, 'tools', 'gen-states.txt'))
   ? readFileSync(join(ROOT, 'tools', 'gen-states.txt'), 'utf8').split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean) : [];
-const states = opt.states === 'all' ? [...new Set([...allStates(), ...EXTRA])] : opt.states.split(',');
+// --states: a comma list, or a file of states (one per line, # comments), as tools/emit-programs.mjs reads it: a
+// project table's thousands of states do not fit one argument (Linux caps one at 128 KiB)
+const listOf = (f) => readFileSync(f, 'utf8').split('\n').map((l) => l.replace(/#.*/, '').trim()).filter(Boolean);
+const states = opt.states === 'all' ? [...new Set([...allStates(), ...EXTRA])] : existsSync(opt.states) ? listOf(opt.states) : opt.states.split(',');
 for (const st of states) parseState(st);   // every name parses before any capture runs
 async function loadExtension(name) {
   const cands = [...(opt.extend || []), join(ROOT, 'tools', 'extensions', name + '.mjs')].filter((f) => existsSync(f) && basename(f) === name + '.mjs');   // (exactly: xcsm must not load clustercsm.mjs)

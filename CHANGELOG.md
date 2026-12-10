@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.68 (2026-12-10)
+
+### Fixed
+- **A project table of thousands of states is generated** (`tools/gen-project-table.mjs`): the state lists went to `tools/gen-programs.mjs` and `tools/emit-programs.mjs` as one comma-joined argument, and Linux caps one argument at 128 KiB, so a table of a few thousand states (a racing game's 3,582) could not start the child (E2BIG) and the regeneration ended with exit 1 and no message. The lists now go in files beside the captures; `tools/gen-programs.mjs --states` takes a file of states (one per line, # comments) as well as a comma list, as `tools/emit-programs.mjs` already did. A step that fails now says which and why (the step, its state count, the exit, signal or spawn error). `T3_TEST_STATES_ARGV=1` passes the old argument (a test's control). Test test_long_state_list (8,000 states; control `T3_TEST_STATES_ARGV=1`).
+
 ## v0.187.67 (2026-12-09)
 
 ### Changed
