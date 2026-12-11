@@ -367,9 +367,10 @@ static uint64_t ro_signature(t3_renderer *r, const render_item *it, uint8_t pass
   RO_H(h, (uint64_t)it->material->side | (uint64_t)o->receive_shadow << 8 | (uint64_t)o->type << 16);
   if (o->type == T3_INSTANCED_MESH) {
     const t3_instanced_mesh *im = (const t3_instanced_mesh *)o;
-    RO_H(h, (uintptr_t)im->instance_matrix);
+    const bool ad = t3_wgpu_by_address();   /* (a test's control) */
+    RO_H(h, ad ? (uintptr_t)im->instance_matrix : im->instance_matrix ? im->instance_matrix->id : 0);
     if (im->instance_matrix) RO_H(v, im->instance_matrix->version);
-    RO_H(h, (uintptr_t)im->instance_color);
+    RO_H(h, ad ? (uintptr_t)im->instance_color : im->instance_color ? im->instance_color->id : 0);
     if (im->instance_color) RO_H(v, im->instance_color->version);
   }
   RO_H(h, (uintptr_t)g);

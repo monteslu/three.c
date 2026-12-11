@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.69"
+#define T3_VERSION "0.187.70"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -387,6 +387,7 @@ typedef struct t3_attribute {
   /* InstancedBufferAttribute.meshPerAttribute: 0 for a BufferAttribute (one item per vertex), else one item per that
    * many instances of an InstancedMesh (a GL divisor; WebGPU steps per instance, so only 1 draws there) */
   int mesh_per_attribute;
+  uint32_t id;              /* never another attribute's, a freed one's included (as t3_geometry.id) */
 } t3_attribute;
 
 t3_attribute *t3_attribute_new(t3_attr_type type, const void *data, int count, int item_size);
@@ -772,7 +773,7 @@ typedef struct t3_instanced_mesh {
    * is frustum culled as a whole, so chunk instances spatially (one mesh a
    * region) to cull the regions out of view. */
   float _isph[4];
-  uint32_t _isph_ver, _isph_bounds;
+  uint32_t _isph_ver, _isph_bounds, _isph_matrix;   /* (_isph_matrix and the like: the id of the instance_matrix it was made from) */
   int _isph_count;
   const void *_isph_geometry;
   bool _isph_fixed; /* set by t3_instanced_mesh_set_bounding_sphere */
@@ -780,17 +781,17 @@ typedef struct t3_instanced_mesh {
    * _isph is, so a draw of the mesh leaves out the runs of blocks out of view (t3__instance_runs) */
   float *_iblk;
   int _iblk_n, _iblk_count;
-  uint32_t _iblk_ver, _iblk_bounds;
+  uint32_t _iblk_ver, _iblk_bounds, _iblk_matrix;
   const void *_iblk_geometry;
   /* the blocks' spheres in the world (kept while the world matrix and the blocks are the same), and the runs found for
    * the last view (a key a render gives: its prepass and colour pass, and a mesh's groups, test once) */
   float *_iblkw;
   int _iblkw_n, _iblkw_count;
-  uint32_t _iblkw_world, _iblkw_ver, _iblkw_bounds;
+  uint32_t _iblkw_world, _iblkw_ver, _iblkw_bounds, _iblkw_matrix;
   const void *_iblkw_geometry;
   int *_iruns;
   int _iruns_nr, _iruns_count;
-  uint32_t _iruns_key, _iruns_world, _iruns_ver;
+  uint32_t _iruns_key, _iruns_world, _iruns_ver, _iruns_matrix;
   const void *_iruns_geometry;
 } t3_instanced_mesh;
 

@@ -84,7 +84,7 @@ struct vbuf { struct vbstore *current, *pool; uint32_t version; bool uint; uint3
                * 16-byte arena, the same fields as the index's */
               t3_wgpu *cw; uint32_t cgen, cbase, cn, cver; bool cmade;
               /* the tile spheres of triangle culling (t3_wgpu_cull_tiles), on the index (or the unindexed positions) */
-              t3_wgpu *tw; uint32_t tgen, tbase, tn, tiver, tpver; bool tmade; };
+              t3_wgpu *tw; uint32_t tgen, tbase, tn, tiver, tpver, tiid, tpid, tepoch; bool tmade; };
 static void arena_leave(t3_wgpu *w, uint32_t gen, uint32_t n);
 static void irec_free(struct irec *R);
 struct sampler_entry { uint32_t key; WGPUSampler s; };
@@ -1849,10 +1849,10 @@ struct irec {
   t3_wgpu *w; uint32_t gen;     /* the arena's generation it was written to (0: none, or its own buffer) */
   uint32_t base;                /* its first instance in the arena */
   struct vbuf *vb;              /* its own buffer, once it has moved there */
-  const t3_geometry *g; uint32_t gver;
+  const t3_geometry *g; uint32_t gid, gver;
   const t3_attribute *color;
   uint32_t mver, cver, nver[T3_WGPU_IREC_NAMED];
-  uint32_t cser, nser[T3_WGPU_IREC_NAMED];   /* the colour's and the named inputs' serials (attr_serial) */
+  uint32_t cser, nser[T3_WGPU_IREC_NAMED];   /* the colour's and the named inputs' ids */
   const t3_attribute *named[T3_WGPU_IREC_NAMED];
   uint8_t nn, stride, off_color, off_named[T3_WGPU_IREC_NAMED];
   int n, remakes;
@@ -1932,8 +1932,16 @@ static int irec_whole_off(void) {
  * most), so InstancedMeshes of other geometries sharing one instance attribute (a model's parts drawing one set of
  * instances) share its record, made once, instead of making it again at each part's draw. Its own geometry, unchanged,
  * is the quick answer. T3_TEST_IREC_GEOMETRY=1: the record follows the geometry it was made for, as before (a reference) */
+bool t3_wgpu_by_address(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_IREC_ADDRESS") != NULL;
+  return v;
+}
+static bool irec_color_ok(const struct irec *R, const t3_attribute *ca) {
+  return R->color == ca && (!ca || ((R->cser == ca->id || t3_wgpu_by_address()) && R->cver == ca->version));
+}
 static bool irec_geometry_ok(const struct irec *R, const t3_geometry *g) {
-  if (R->g == g && R->gver == g->version) return true;
+  if (R->g == g && (R->gid == g->id || t3_wgpu_by_address()) && R->gver == g->version) return true;
   static int old = -1;
   if (old < 0) old = getenv("T3_TEST_IREC_GEOMETRY") != NULL;
   if (old) return false;
@@ -1942,7 +1950,7 @@ static bool irec_geometry_ok(const struct irec *R, const t3_geometry *g) {
     const t3_attribute *a = g->named[i].attribute;
     if (!a || a->mesh_per_attribute != 1 || a->type != T3_FLOAT32 || a->item_size < 1 || a->item_size > 4 || !a->array) continue;
     if (k == T3_WGPU_IREC_NAMED) break;
-    if (k >= R->nn || R->named[k] != a) return false;
+    if (k >= R->nn || R->named[k] != a || R->nser[k] != a->id) return false;
     k++;
   }
   return k == R->nn;
@@ -1967,20 +1975,19 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   const t3_attribute *ca = im->instance_color;
   struct rarena *A = R->own ? NULL : R->w == w ? arena_by_gen(w, R->gen) : NULL;
   bool current = R->made && (R->own ? R->vb && R->vb->current && R->w == w : A != NULL) && irec_geometry_ok(R, g) &&
-                 R->color == ca && R->mver == ma->version && (!ca || R->cver == ca->version);
+                 irec_color_ok(R, ca) && R->mver == ma->version;
   for (int k = 0; k < R->nn && current; k++) current = R->named[k]->version == R->nver[k];
   if (!current) {
     /* the inputs: the matrices, the colours (an instance colour attribute of rgb float32), the geometry's float32
      * per-instance attributes of one to four floats (at most T3_WGPU_IREC_NAMED) */
-    bool same_inputs = R->made && irec_geometry_ok(R, g) && R->color == ca && R->mver == ma->version &&
-                       (!ca || R->cver == ca->version);
+    bool same_inputs = R->made && irec_geometry_ok(R, g) && irec_color_ok(R, ca) && R->mver == ma->version;
     for (int k = 0; k < R->nn && same_inputs; k++) same_inputs = R->named[k]->version == R->nver[k];
     if (R->made && (same_inputs || R->w != w)) buf_moves++;
     bool changed = R->made && R->w == w && !same_inputs;   /* (not its first making, nor an arena replaced: its inputs changed) */
     /* the record before (its columns are kept for inputs whose version did not move) */
     float *m0 = R->made ? R->mirror : NULL;
     int n0 = R->n, fl0 = R->stride;
-    uint8_t offc0 = m0 && ca && R->color && R->cser == attr_serial((t3_attribute *)ca) ? R->off_color : 255;
+    uint8_t offc0 = m0 && ca && R->color && R->cser == ca->id ? R->off_color : 255;
     uint32_t mver0 = R->mver, cver0 = R->cver, nn0 = R->nn, nser0[T3_WGPU_IREC_NAMED], nver0[T3_WGPU_IREC_NAMED];
     uint8_t offn0[T3_WGPU_IREC_NAMED];
     for (uint32_t k = 0; k < nn0; k++) { nser0[k] = R->nser[k]; nver0[k] = R->nver[k]; offn0[k] = R->off_named[k]; }
@@ -1997,11 +2004,11 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     struct vbstore *store0 = was_own && R->vb ? R->vb->current : NULL;
     t3_wgpu *w0 = R->w;
     R->w = w;
-    R->g = g; R->gver = g->version; R->color = ca; R->nn = 0;
+    R->g = g; R->gid = g->id; R->gver = g->version; R->color = ca; R->nn = 0;
     if (ca) {
       if (ca->type != T3_FLOAT32 || ca->item_size != 3 || !ca->array) { R->off_for_good = true; return false; }
       R->off_color = (uint8_t)fl; fl += 3;
-      R->cser = attr_serial((t3_attribute *)ca);
+      R->cser = ca->id;
       if (ca->count < n) n = ca->count;
     } else R->off_color = 255;
     for (int i = 0; i < g->named_count; i++) {
@@ -2010,7 +2017,7 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
       if (R->nn == T3_WGPU_IREC_NAMED) break;
       int k = R->nn++;
       R->named[k] = a; R->off_named[k] = (uint8_t)fl; fl += a->item_size;
-      R->nser[k] = attr_serial((t3_attribute *)a);
+      R->nser[k] = a->id;
       if (a->count < n) n = a->count;
     }
     if (changed && ++R->remakes > ARENA_REMAKES) R->own = true;

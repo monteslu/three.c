@@ -199,6 +199,14 @@ run test_render_objects_lit_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surf
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_cast_batch.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_cast_batch
 run test_cast_batch env EGL_PLATFORM=surfaceless ./build/test/test_cast_batch
 run test_cast_batch_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_cast_batch >/dev/null 2>&1"
+# an InstancedMesh draws the geometry and instance attributes it holds now, whatever it drew before (the same versions, or
+# made at a freed one's address); the controls keep its vertex array by the geometry's version, and bounds by a freed
+# geometry's address, and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_instance_geometry.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_instance_geometry
+run test_instance_geometry env EGL_PLATFORM=surfaceless ./build/test/test_instance_geometry
+for c in T3_TEST_INSTANCE_VAO T3_TEST_FREED_BOUNDS; do
+  run "test_instance_geometry_$c (control)" sh -c "! $c=1 EGL_PLATFORM=surfaceless ./build/test/test_instance_geometry >/dev/null 2>&1"
+done
 # t3_mesh_set_shadow_geometry: shadow maps (three.c's own and depth renders marked shadow_map) draw a mesh's shadow
 # geometry, every other render its geometry; the control draws the geometry in the shadow maps too and must fail
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_shadow_geometry.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_shadow_geometry
@@ -273,6 +281,8 @@ if node tools/gen-project-table.mjs --name namedtab --out build/test/namedtab --
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_named_attributes.c build/test/namedtab/namedtab_gl.c \
     build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_named_attributes
   run test_named_attributes env EGL_PLATFORM=surfaceless ./build/test/test_named_attributes
+  # (an InstancedMesh's vertex array kept by its geometry's version alone: drawn with another geometry it must fail)
+  run test_named_attributes_vao_control sh -c "! T3_TEST_INSTANCE_VAO=1 EGL_PLATFORM=surfaceless ./build/test/test_named_attributes >/dev/null 2>&1"
   run test_named_attributes_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_named_attributes >/dev/null 2>&1"
 else
   echo "FAIL  test_named_attributes (gen-project-table)"; fail=1
@@ -536,6 +546,10 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; T3_TEST_TRICULL_REGROW=1 ./build/test/test_triangle_cull_wgpu > build/test/test_triangle_cull_wgpu_regrow.log 2>&1; st=$?; set -e
   if [ $st = 0 ]; then echo "ok    test_triangle_cull_wgpu_regrow"; elif [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_regrow (no WebGPU adapter)"
   else echo "FAIL  test_triangle_cull_wgpu_regrow"; grep -v '^Warning' build/test/test_triangle_cull_wgpu_regrow.log; fail=1; fi
+  # (two geometries of one index: the second culled by the first's tiles)
+  set +e; T3_TEST_TILES_VERSION=1 ./build/test/test_triangle_cull_wgpu > /dev/null 2>&1; st=$?; set -e
+  if [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_tiles_control (no WebGPU adapter)"
+  elif [ $st != 0 ]; then echo "ok    test_triangle_cull_wgpu_tiles_control"; else echo "FAIL  test_triangle_cull_wgpu_tiles_control (the control passed)"; fail=1; fi
   set +e; T3_TEST_TRICULL_WRONG=1 ./build/test/test_triangle_cull_wgpu > /dev/null 2>&1; st=$?; set -e
   if [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_control (no WebGPU adapter)"
   elif [ $st != 0 ]; then echo "ok    test_triangle_cull_wgpu_control"; else echo "FAIL  test_triangle_cull_wgpu_control (the control passed)"; fail=1; fi
@@ -872,6 +886,16 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     set +e; ./build/test/test_shadow_geometry_wgpu > build/test/test_shadow_geometry_wgpu.log 2>&1; st=$?; set -e
     if [ $st = 0 ]; then echo "ok    test_shadow_geometry_wgpu"; elif [ $st = 77 ]; then echo "skip  test_shadow_geometry_wgpu (no WebGPU adapter)"
     else echo "FAIL  test_shadow_geometry_wgpu"; grep -v "^Warning" build/test/test_shadow_geometry_wgpu.log; fail=1; fi
+    "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_instance_geometry.c \
+      build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_instance_geometry_wgpu
+    set +e; ./build/test/test_instance_geometry_wgpu > build/test/test_instance_geometry_wgpu.log 2>&1; st=$?; set -e
+    if [ $st = 0 ]; then echo "ok    test_instance_geometry_wgpu"; elif [ $st = 77 ]; then echo "skip  test_instance_geometry_wgpu (no WebGPU adapter)"
+    else echo "FAIL  test_instance_geometry_wgpu"; grep -v "^Warning" build/test/test_instance_geometry_wgpu.log; fail=1; fi
+    for c in T3_TEST_IREC_ADDRESS T3_TEST_FREED_BOUNDS; do
+      set +e; env $c=1 ./build/test/test_instance_geometry_wgpu > /dev/null 2>&1; st=$?; set -e
+      if [ $st = 77 ]; then echo "skip  test_instance_geometry_wgpu_$c (no WebGPU adapter)"
+      elif [ $st != 0 ]; then echo "ok    test_instance_geometry_wgpu_$c (control)"; else echo "FAIL  test_instance_geometry_wgpu_$c (the control passed)"; fail=1; fi
+    done
     set +e; T3_TEST_SHADOW_GEOMETRY_OFF=1 ./build/test/test_shadow_geometry_wgpu > /dev/null 2>&1; st=$?; set -e
     if [ $st = 77 ]; then echo "skip  test_shadow_geometry_wgpu_control (no WebGPU adapter)"
     elif [ $st != 0 ]; then echo "ok    test_shadow_geometry_wgpu_control"; else echo "FAIL  test_shadow_geometry_wgpu_control (the control passed)"; fail=1; fi

@@ -92,7 +92,7 @@ struct batch_entry {
   int head, tail, count; /* member chain in mobj / mnext */
 };
 
-typedef struct {
+typedef struct geometry_gl {
   GLuint vao;
   GLuint batch_vao;  /* geometry + the renderer's batch instance buffer */
   int batch_off; /* instance offset its pointers were last set to */
@@ -103,7 +103,10 @@ typedef struct {
    * out of bounds on the GPU) */
   uint64_t batch_buf; /* renderer serial << 32 | buffer name */
   uint32_t geometry_version;
-  bool instance_color_bound; /* an InstancedMesh's VAO: built with its instance colours */
+  /* an InstancedMesh's VAO: the geometry, the instance matrices and the instance colours (0: none) it was built with,
+   * by their ids, and the mesh's VAO for another geometry (instanced_gl) */
+  uint32_t geometry_id, matrix_id, color_id;
+  struct geometry_gl *next;
   /* what each morph attribute slot of the plain VAO points at: 0 unknown,
    * -1 disabled, else morph target index + 1 (bind_morphs skips no-ops) */
   int16_t morph_slot[16];
@@ -486,14 +489,14 @@ static void gl_release(uint32_t kind, void *thing) {
   }
   case T3_KIND_OBJECT: {   /* an InstancedMesh: its own VAOs (use_geometry_bind) */
     t3_instanced_mesh *im = thing;
-    geometry_gl *gg = im->_gl;
-    if (gg) {
+    for (geometry_gl *gg = im->_gl, *next; gg; gg = next) {
+      next = gg->next;
       delete_program_vaos(NULL, gg);
       glDeleteVertexArrays(1, &gg->vao);
       free(gg);
-      im->_gl = NULL;
       vao_epoch++;
     }
+    im->_gl = NULL;
     break;
   }
   case T3_KIND_ATTRIBUTE: {
@@ -1185,6 +1188,36 @@ static void use_plain_geometry(t3_renderer *r, t3_geometry *g, bool bind);
 static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool bind);
 static void use_geometry(t3_renderer *r, t3_object *o, t3_geometry *g) { use_geometry_bind(r, o, g, true); }
 
+/* T3_TEST_INSTANCE_VAO=1 (a test's control): an InstancedMesh's one VAO, kept by the geometry's version and whether it
+ * has instance colours, as before 0.187.70 */
+static bool instance_vao_old(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_INSTANCE_VAO") != NULL;
+  return v;
+}
+/* im's VAO for geometry g, or NULL. A mesh that draws more than one geometry (one swapped for another, or a
+ * shadow_geometry the shadow maps draw) has one for each. */
+static geometry_gl *instanced_gl(const t3_instanced_mesh *im, const t3_geometry *g) {
+  geometry_gl *gg = im->_gl;
+  if (instance_vao_old()) return gg;
+  while (gg && gg->geometry_id != g->id) gg = gg->next;
+  return gg;
+}
+/* the VAOs of im that are not for its geometry, its shadow_geometry or g, and the one for g, deleted */
+static void drop_instanced_gl(t3_renderer *r, t3_instanced_mesh *im, const t3_geometry *g) {
+  const t3_geometry *mg = im->mesh.geometry, *sg = im->mesh.shadow_geometry;
+  geometry_gl **at = (geometry_gl **)&im->_gl, *gg;
+  while ((gg = *at)) {
+    if (!instance_vao_old() && gg->geometry_id != g->id &&
+        ((mg && gg->geometry_id == mg->id) || (sg && gg->geometry_id == sg->id))) { at = &gg->next; continue; }
+    *at = gg->next;
+    delete_program_vaos(r, gg);
+    glDeleteVertexArrays(1, &gg->vao);
+    if (r->cur_vao == gg->vao) r->cur_vao = 0;
+    free(gg);
+  }
+}
+
 static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool bind) {
   if (o->type != T3_INSTANCED_MESH) {
     use_plain_geometry(r, g, bind);
@@ -1192,21 +1225,20 @@ static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool
   }
   {
     t3_instanced_mesh *im = (t3_instanced_mesh *)o;
-    geometry_gl *gg = im->_gl;
-    if (gg && (gg->geometry_version != g->version || (im->instance_color != NULL) != gg->instance_color_bound || vaos_stale(gg))) {
-      delete_program_vaos(r, gg);
-      glDeleteVertexArrays(1, &gg->vao);
-      if (r->cur_vao == gg->vao) r->cur_vao = 0;
-      free(gg);
-      gg = im->_gl = NULL;
-    }
-    if (!gg) {
+    geometry_gl *gg = instanced_gl(im, g);
+    /* (two geometries are often at one version, and an address comes back after a free: the ids tell them apart) */
+    uint32_t mid = im->instance_matrix->id, cid = im->instance_color ? im->instance_color->id : 0;
+    if (gg && instance_vao_old()) mid = gg->matrix_id, cid = cid && gg->color_id ? gg->color_id : cid;
+    if (!gg || gg->geometry_version != g->version || gg->matrix_id != mid || gg->color_id != cid || vaos_stale(gg)) {
+      drop_instanced_gl(r, im, g);
       gg = calloc(1, sizeof *gg);
       T3_CHECK_ALLOC(gg);
       gg->vao = build_vao(r, g, im);
       gg->geometry_version = g->version;
       gg->program_epoch = program_epoch;
-      gg->instance_color_bound = im->instance_color != NULL;
+      gg->geometry_id = g->id;
+      gg->matrix_id = mid, gg->color_id = cid;
+      gg->next = im->_gl;
       im->_gl = gg;
     }
     /* (bound when asked, or for an index buffer sent again: ELEMENT_ARRAY_BUFFER is VAO state. A program's own VAO
@@ -1229,7 +1261,7 @@ static void use_geometry_bind(t3_renderer *r, t3_object *o, t3_geometry *g, bool
 static bool use_named_geometry(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_gen_gl *gl) {
   /* the names checked when the program's VAO was made: a VAO kept for this program on the geometry as it is (a named
    * attribute set again moves the geometry's version, which drops the VAOs) needs no check by name */
-  const geometry_gl *g0 = o->type == T3_INSTANCED_MESH ? ((const t3_instanced_mesh *)o)->_gl : g->_gl;
+  const geometry_gl *g0 = o->type == T3_INSTANCED_MESH ? instanced_gl((const t3_instanced_mesh *)o, g) : g->_gl;
   bool known = false;
   if (g0 && g0->geometry_version == g->version)
     for (int k = 0; k < g0->pv_n && !known; k++) known = g0->pv[k].program == gl && g0->pv[k].name == gl->program;
@@ -1240,7 +1272,7 @@ static bool use_named_geometry(t3_renderer *r, t3_object *o, t3_geometry *g, con
   }
   use_geometry_bind(r, o, g, false);   /* the base VAO and buffers, made or refreshed; an InstancedMesh's instances */
   t3_instanced_mesh *im = o->type == T3_INSTANCED_MESH ? (t3_instanced_mesh *)o : NULL;
-  geometry_gl *gg = im ? im->_gl : g->_gl;
+  geometry_gl *gg = im ? instanced_gl(im, g) : g->_gl;
   int k = 0;
   while (k < gg->pv_n && !(gg->pv[k].program == gl && gg->pv[k].name == gl->program)) k++;
   GLuint vao;
@@ -2383,7 +2415,7 @@ typedef struct {
   int *inst, ninst, instcap; /* the entries that are instanced meshes: their spheres follow the instances */
   /* each instanced entry's instance attribute, its version and count when its sphere was last taken: an
    * unchanged one is skipped without touching its sphere (read from arrays, so the checks of many meshes overlap) */
-  const t3_attribute **iattr; uint32_t *iver; int *icount;
+  uint32_t *iattr, *iver; int *icount;   /* (iattr: the instance matrices' id, 0 none) */
   /* once a frame (t3_renderer_begin_frame): the frame those were checked in (inst_frame, t3__frame_mark; 0 = not this
    * list's); iscal[i] marks entry i an instanced mesh hidden then, which a later render of the frame that finds it shown
    * tests the scalar way (its sphere taken then, from its instances as they are) */
@@ -2504,7 +2536,7 @@ static bool flat_add(scene_flat *f, t3_object *o) {
         T3_CHECK_ALLOC(f->inst); T3_CHECK_ALLOC(f->iattr); T3_CHECK_ALLOC(f->iver); T3_CHECK_ALLOC(f->icount);
       }
       const t3_instanced_mesh *im = (const t3_instanced_mesh *)o;
-      f->iattr[f->ninst] = im->instance_matrix;
+      f->iattr[f->ninst] = im->instance_matrix ? im->instance_matrix->id : 0;
       f->iver[f->ninst] = im->instance_matrix ? im->instance_matrix->version : 0;
       f->icount[f->ninst] = im->count;
       f->ichk[f->ninst] = 0;
@@ -2532,7 +2564,7 @@ static void inst_refresh(scene_flat *f, int q) {
   t3_instanced_mesh *im = (t3_instanced_mesh *)f->obj[i];
   t3_object *o = &im->mesh.base;
   t3_geometry *g = im->mesh.geometry;
-  f->iattr[q] = im->instance_matrix;
+  f->iattr[q] = im->instance_matrix ? im->instance_matrix->id : 0;
   f->iver[q] = im->instance_matrix ? im->instance_matrix->version : 0;
   f->icount[q] = im->count;
   if (g != f->geo[i] || !g || !g->attributes[T3_ATTR_POSITION]) return; /* tested the scalar way */
@@ -2541,9 +2573,8 @@ static void inst_refresh(scene_flat *f, int q) {
 }
 static bool inst_changed(const scene_flat *f, int q) {
   const t3_instanced_mesh *im = (const t3_instanced_mesh *)f->obj[f->inst[q]];
-  const t3_attribute *a = f->iattr[q];
-  uint32_t ver = a ? a->version : ~f->iver[q];
-  return im->instance_matrix != a || ver != f->iver[q] || im->count != f->icount[q] || im->mesh.base._ws_world != im->mesh.base._world_version;
+  const t3_attribute *a = im->instance_matrix;
+  return !a || a->id != f->iattr[q] || a->version != f->iver[q] || im->count != f->icount[q] || im->mesh.base._ws_world != im->mesh.base._world_version;
 }
 static bool inst_per_pass(void) {
   static int v = -1;
@@ -2596,9 +2627,9 @@ static void flat_instances(scene_flat *f) {
        * walk reads visible live, before any test) */
       f->iscal[f->inst[q]] = (uint8_t)(once && !im->mesh.base.visible);
       if (!im->mesh.base.visible) { chg[j] = 0; continue; }
-      const t3_attribute *a = f->iattr[q];
+      const t3_attribute *a = im->instance_matrix;
       uint32_t ver = a ? a->version : ~f->iver[q];   /* (no attribute: changed, as the scalar test said) */
-      unsigned c = (unsigned)(im->instance_matrix != a) | (unsigned)(ver != f->iver[q]) | (unsigned)(im->count != f->icount[q]) |
+      unsigned c = (unsigned)((a ? a->id : 0) != f->iattr[q]) | (unsigned)(ver != f->iver[q]) | (unsigned)(im->count != f->icount[q]) |
                    (unsigned)(im->mesh.base._ws_world != im->mesh.base._world_version);
       chg[j] = (uint8_t)c;
       any |= c;
@@ -3094,7 +3125,7 @@ struct ah_mesh { const t3_instanced_mesh *tag;   /* the slot's mesh, claimed onc
                  /* this run's answers (gen: the run they are of; 0 while written): the blocks' world spheres and super-blocks
                   * as t3__iblk_world makes them, and each one's answer (0 none, 1 seen, 2 hidden) */
                  uint32_t gen; int nb; float *W; int wcap; uint8_t *v; int vcap;
-                 const t3_instanced_mesh *im; const t3_attribute *attr; uint32_t ver, bounds; int n; const t3_geometry *g; float *loc; int cap; };
+                 const t3_instanced_mesh *im; uint32_t attr, ver, bounds; int n; const t3_geometry *g; float *loc; int cap; };
 static struct {
   bool done;   /* the run ended and was waited for: its answers may be read */
   t3_renderer *r;
@@ -3198,7 +3229,7 @@ static void ah_instanced(const scene_flat *f, int i, const t3_occlusion *oc) {
       e = &ahead.meshes[h];
   }
   if (!e) return;   /* (a full neighbourhood: left to the render) */
-  if (e->im != im || e->attr != im->instance_matrix || e->ver != im->instance_matrix->version || e->n != n || e->g != g ||
+  if (e->im != im || e->attr != im->instance_matrix->id || e->ver != im->instance_matrix->version || e->n != n || e->g != g ||
       e->bounds != t3__bounds_epoch || !e->loc) {
     if (e->cap < nb * 4) {
       free(e->loc);
@@ -3206,7 +3237,7 @@ static void ah_instanced(const scene_flat *f, int i, const t3_occlusion *oc) {
       e->loc = malloc(sizeof(float) * (size_t)e->cap);
       if (!e->loc) { e->cap = 0; e->im = NULL; return; }
     }
-    e->im = im, e->attr = im->instance_matrix, e->ver = im->instance_matrix->version, e->n = n, e->g = g, e->bounds = t3__bounds_epoch;
+    e->im = im, e->attr = im->instance_matrix->id, e->ver = im->instance_matrix->version, e->n = n, e->g = g, e->bounds = t3__bounds_epoch;
     t3__iblk_local(im, g, n, e->loc);
   }
   __atomic_store_n(&e->gen, 0, __ATOMIC_RELAXED);

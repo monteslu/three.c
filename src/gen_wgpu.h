@@ -259,6 +259,9 @@ unsigned t3_wgpu_vertex_buffer_creates(const t3_wgpu *w);
  * same as when it was made, and its inputs' versions are */
 uint32_t t3_wgpu_memo_epoch(void);
 uint32_t t3_wgpu_buf_moves(void);
+/* T3_TEST_IREC_ADDRESS=1 (a test's control): instance records and plans kept by their inputs' addresses, which another
+ * object may be given, as before 0.187.70 */
+bool t3_wgpu_by_address(void);
 uint32_t t3_wgpu_irec_partial_writes(void);   /* instance records written again in place, their changed rows alone (tests) */
 void t3_wgpu_floats_free(void **slot);
 

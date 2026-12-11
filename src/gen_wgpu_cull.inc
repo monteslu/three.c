@@ -291,19 +291,37 @@ static void cull_layouts(t3_wgpu *w, struct t3_wgpu_cull *c) {
   c->dummy = wgpuDeviceCreateBuffer(w->dev, &d);
 }
 
+/* T3_TEST_TILES_VERSION=1 (a test's control): an index's tiles kept by its version and the positions' alone, as before
+ * 0.187.70 */
+static bool tiles_old(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_TILES_VERSION") != NULL;
+  return v;
+}
 /* the spheres of a geometry's tiles of 128 triangles, counted from its first triangle (whatever a draw's range): kept on
  * the index attribute (the positions' when not indexed) while it and the positions are the same, so a draw range that
- * moves (a chunk's level of detail) finds them made */
+ * moves (a chunk's level of detail) finds them made. Geometries may share an index (a terrain's chunks) or positions:
+ * one whose index holds another's tiles keeps its own on its positions; neither free this render, it has none. */
 uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, int *budget, WGPUBuffer *buf) {
   *buf = NULL;
   if (!pos->array || pos->type != T3_FLOAT32 || pos->item_size != 3 || arenas_off()) return UINT32_MAX;
   if (index && (!index->array || (index->type != T3_UINT16 && index->type != T3_UINT32))) return UINT32_MAX;
-  t3_attribute *ka = index ? index : pos;
-  struct vbuf *v = ka->_wgpu;
-  if (!v) { v = calloc(1, sizeof *v); T3_CHECK_ALLOC(v); ka->_wgpu = v; }
-  uint32_t iver = index ? index->version : 0;
-  struct rarena *A = v->tw == w && v->tmade ? arena_by_gen(w, v->tgen) : NULL;
-  if (A && v->tiver == iver && v->tpver == pos->version) { *buf = A->vb->current->b; return v->tbase; }
+  uint32_t iver = index ? index->version : 0, iid = index ? index->id : 0;
+  t3_attribute *on[2] = { index ? index : pos, pos };
+  struct vbuf *v = NULL;
+  struct rarena *A;
+  int best = 0;   /* where to make them: 3 this geometry's of earlier versions, 2 an empty place, 1 one not read this render */
+  for (int k = 0; k < (index ? 2 : 1); k++) {
+    struct vbuf *q = on[k]->_wgpu;
+    if (!q) { q = calloc(1, sizeof *q); T3_CHECK_ALLOC(q); on[k]->_wgpu = q; }
+    A = q->tw == w && q->tmade ? arena_by_gen(w, q->tgen) : NULL;
+    bool mine = (q->tiid == iid && q->tpid == pos->id) || tiles_old();
+    if (A && mine && q->tiver == iver && q->tpver == pos->version) { q->tepoch = memo_epoch; *buf = A->vb->current->b; return q->tbase; }
+    int s = A && mine ? 3 : !A ? 2 : q->tepoch != memo_epoch ? 1 : 0;
+    if (s > best) best = s, v = q;
+    if (tiles_old()) break;
+  }
+  if (!v) return UINT32_MAX;
   uint32_t ntri = (uint32_t)((index ? index->count : pos->count) / 3);
   if (!ntri || *budget < (int)ntri) return UINT32_MAX;
   *budget -= (int)ntri;
@@ -339,6 +357,7 @@ uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, 
   wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * 16, d, (size_t)nt * 16);
   free(d);
   v->tw = w; v->tgen = A->gen; v->tbase = at; v->tn = nt; v->tiver = iver; v->tpver = pos->version; v->tmade = true;
+  v->tiid = iid; v->tpid = pos->id; v->tepoch = memo_epoch;
   *buf = A->vb->current->b;
   return at;
 }

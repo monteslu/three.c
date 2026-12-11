@@ -137,6 +137,17 @@ static void build(void) {
   t3_geometry *dr = t3_sphere_geometry_new(1.0f, 64, 48);
   dr->draw_start = 3 * 1000; dr->draw_count = 3 * 4000;
   add(dr, 0xa0a020, T3_FRONT_SIDE, -1.5f, 3.5f, -5);
+  /* two geometries of one index, their positions 300 apart at one version (a terrain's chunks share an index so): each
+   * culled by its own tiles (the control T3_TEST_TILES_VERSION=1 gives the second the first's) */
+  t3_geometry *s1 = t3_sphere_geometry_new(1.1f, 64, 48), *s2 = t3_geometry_new();
+  t3_attribute *p1 = s1->attributes[T3_ATTR_POSITION], *p2 = t3_attribute_new(T3_FLOAT32, p1->array, p1->count, 3);
+  for (int i = 0; i < p2->count; i++) t3_attribute_f32(p2)[i * 3] += 300;
+  t3_geometry_set_attribute(s2, T3_ATTR_POSITION, p2);
+  t3_geometry_set_attribute(s2, T3_ATTR_NORMAL, s1->attributes[T3_ATTR_NORMAL]);
+  t3_geometry_set_index(s2, s1->index);
+  t3_release(p2);
+  add(s1, 0xd080d0, T3_FRONT_SIDE, 2.5f, 4.2f, -8);
+  add(s2, 0x80d0d0, T3_FRONT_SIDE, -300 - 1.0f, 4.6f, -9);
   /* a plane the camera sees edge-on in its first view */
   t3_mesh *edge = add(t3_plane_geometry_new(4, 4, 64, 64), 0xffa0a0, T3_FRONT_SIDE, 0, 1.0f, -3);
   t3_object_set_rotation(edge, 0, 1.5707964f, 0);

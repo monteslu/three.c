@@ -166,6 +166,28 @@ int main(void) {
   fails += check("instance 1: blue, shifted to x 1.75", 1.75, 0, 0, 255);
   fails += check("instance 1: nothing left at x 1.1", 1.1, 0, 0, 0);
 
+  /* the InstancedMesh given another geometry of the same version: that one's attributes (the GLES control
+   * T3_TEST_INSTANCE_VAO=1 draws the first one's). Then one without aShift: skipped */
+  if (!control) {
+    const float yellow[2 * 3] = { 1, 1, 0, 1, 1, 0 }, still[2] = { 0, 0 };
+    t3_geometry *g2 = t3_plane_geometry_new(1, 1, 1, 1);
+    t3_geometry_set_named_attribute(g2, "aTint", t3_instanced_buffer_attribute_new(T3_FLOAT32, yellow, 2, 3));
+    t3_geometry *g3 = t3_plane_geometry_new(1, 1, 1, 1);
+    t3_geometry_set_named_attribute(g3, "aTint", g2->named[0].attribute);
+    t3_geometry_set_named_attribute(g2, "aShift", t3_instanced_buffer_attribute_new(T3_FLOAT32, still, 2, 1));
+    g2->version = g3->version = gi->version;
+    im->mesh.geometry = g2;
+    t3_renderer_render(r, scene, cam);
+    read_frame(r, px);
+    fails += check("another geometry, instance 0: yellow at x 0.25", 0.25, 255, 255, 0);
+    fails += check("another geometry, instance 1: yellow, not shifted, at x 1.1", 1.1, 255, 255, 0);
+    im->mesh.geometry = g3;
+    t3_renderer_render(r, scene, cam);
+    read_frame(r, px);
+    fails += check("a geometry without aShift: not drawn", 0.25, 0, 0, 0);
+    im->mesh.geometry = gi;
+  }
+
   /* a mesh whose geometry lacks one of them (aShift): its draw is skipped and reported, on both backends (WebGPU
    * dropped it silently before 0.187.28) */
   {

@@ -5,6 +5,18 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.70 (2026-12-11)
+
+### Fixed
+- **An InstancedMesh whose geometry is swapped for another draws the whole of it on GLES** (`src/renderer.c` `use_geometry_bind`): the mesh's vertex array was made again only when the version of the geometry drawn differed from the one it was made for, and two geometries are often at one version, so the new geometry's index count was drawn from the old one's buffers: part of a model, or a crash when the old geometry had been freed. It is now kept by the geometry's id, and an InstancedMesh with a `shadow_geometry` (which drew both geometries through one array) keeps one for each. An `instance_matrix` or `instance_color` replaced by another attribute is seen too. `T3_TEST_INSTANCE_VAO=1` is the old rule (a test's control).
+- **An InstancedMesh whose `instance_matrix` is replaced by another attribute at the same version is culled by the new instances** (`src/core.c`), both backends: its bounds were kept by the attribute's version. Bounds kept for a geometry are no longer read for another made at its address after it was freed (`T3_TEST_FREED_BOUNDS=1`, the old rules, a control).
+- **WebGPU: instance colours freed and replaced by others at the same address and version are drawn** (`src/gen_wgpu.c`, `src/renderer_wgpu.inc`): instance records and kept draws compared addresses (`T3_TEST_IREC_ADDRESS=1`, a control).
+- **WebGPU triangle culling: geometries that share an index are each culled by their own triangles** (`src/gen_wgpu_cull.inc` `t3_wgpu_cull_tiles`): the tiles' spheres are kept on the index, and a second geometry of that index with other positions at the same version was culled by the first one's, losing triangles in view (`T3_TEST_TILES_VERSION=1`, a control).
+
+### Added
+- `t3_attribute.id`: like `t3_geometry.id`, never another attribute's, a freed one's included. Ids are handed out atomically, so objects made on several threads never share one.
+- Test `test_instance_geometry` (GLES and WebGPU; its controls must fail); new cases in `test_named_attributes` and `test_triangle_cull`.
+
 ## v0.187.69 (2026-12-10)
 
 ### Fixed

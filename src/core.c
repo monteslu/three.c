@@ -38,7 +38,7 @@ void *t3_malloc(size_t n) { return t3__malloc(n); }
 void t3_free(void *p) { t3__free(p); }
 
 static uint32_t g_next_id = 1;
-uint32_t t3__next_id(void) { return g_next_id++; }
+uint32_t t3__next_id(void) { return __atomic_fetch_add(&g_next_id, 1, __ATOMIC_RELAXED); }   /* (geometries may be made on loading threads) */
 
 void t3__fatal(const char *what) {
   fprintf(stderr, "three.c: %s\n", what);
@@ -130,6 +130,7 @@ static size_t attr_elem_size(t3_attr_type t) { return t == T3_UINT16 ? 2 : 4; }
 
 t3_attribute *t3_attribute_new(t3_attr_type type, const void *data, int count, int item_size) {
   t3_attribute *a = t3__alloc(sizeof *a, T3_KIND_ATTRIBUTE);
+  a->id = t3__next_id();
   a->type = type;
   a->count = count;
   a->item_size = item_size;
@@ -1336,9 +1337,17 @@ static void sphere_expand(float s[4], float x, float y, float z) {
 
 /* r187 InstancedMesh.computeBoundingSphere: Sphere.union of the geometry's
  * sphere through each instance matrix (an empty sphere has radius -1) */
+/* T3_TEST_FREED_BOUNDS=1 (a test's control): bounds kept by a geometry's address past its freeing and by an instance
+ * matrix attribute's version alone, as before 0.187.70 */
+static bool bounds_old(void) {
+  static int v = -1;
+  if (v < 0) v = getenv("T3_TEST_FREED_BOUNDS") != NULL;
+  return v;
+}
+static inline uint32_t matrix_id(const t3_instanced_mesh *im) { return bounds_old() ? 0 : im->instance_matrix->id; }
 static bool instanced_sphere_valid(const t3_instanced_mesh *im, const t3_geometry *g) {
   if (im->_isph_fixed) return true;
-  return im->_isph_ver == im->instance_matrix->version && im->_isph_count == im->count && im->_isph_geometry == g &&
+  return im->_isph_ver == im->instance_matrix->version && im->_isph_matrix == matrix_id(im) && im->_isph_count == im->count && im->_isph_geometry == g &&
          im->_isph_bounds == t3__bounds_epoch;
 }
 static void instanced_sphere(t3_instanced_mesh *im, const t3_geometry *g) {
@@ -1360,6 +1369,7 @@ static void instanced_sphere(t3_instanced_mesh *im, const t3_geometry *g) {
     sphere_expand(s, x - dx * k, y - dy * k, z - dz * k);
   }
   im->_isph_ver = im->instance_matrix->version;
+  im->_isph_matrix = matrix_id(im);
   im->_isph_count = im->count;
   im->_isph_geometry = g;
   im->_isph_bounds = t3__bounds_epoch;
@@ -1401,7 +1411,7 @@ void t3__iblk_local(const t3_instanced_mesh *im, const t3_geometry *g, int n, fl
 }
 static void instance_blocks(t3_instanced_mesh *im, const t3_geometry *g, int n) {
   int B = iblock_size(n), nb = (n + B - 1) / B;
-  if (im->_iblk && im->_iblk_ver == im->instance_matrix->version && im->_iblk_count == n && im->_iblk_geometry == g &&
+  if (im->_iblk && im->_iblk_ver == im->instance_matrix->version && im->_iblk_matrix == matrix_id(im) && im->_iblk_count == n && im->_iblk_geometry == g &&
       im->_iblk_bounds == t3__bounds_epoch)
     return;
   if (im->_iblk_n < nb) {
@@ -1412,6 +1422,7 @@ static void instance_blocks(t3_instanced_mesh *im, const t3_geometry *g, int n) 
   }
   t3__iblk_local(im, g, n, im->_iblk);
   im->_iblk_ver = im->instance_matrix->version;
+  im->_iblk_matrix = matrix_id(im);
   im->_iblk_count = n;
   im->_iblk_geometry = g;
   im->_iblk_bounds = t3__bounds_epoch;
@@ -1482,7 +1493,7 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
   if (g->bounding_sphere.radius < 0) return -1;
   /* the same view again (the prepass and the colour pass of one render, a mesh's groups): the runs found for it */
   if (key && im->_iruns_key == key && im->_iruns_geometry == g && im->_iruns_count == n && im->_iruns_world == o->_world_version &&
-      im->_iruns_ver == im->instance_matrix->version) {
+      im->_iruns_ver == im->instance_matrix->version && im->_iruns_matrix == matrix_id(im)) {
     *runs = im->_iruns;
     return im->_iruns_nr;
   }
@@ -1501,7 +1512,7 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
     int B = iblock_size(n), nb = (n + B - 1) / B;
     nr = 0;
     /* the blocks' spheres in the world, kept while the mesh's world matrix and the blocks are the same */
-    if (im->_iblkw_n < nb || im->_iblkw_world != o->_world_version || im->_iblkw_ver != im->_iblk_ver || im->_iblkw_count != n ||
+    if (im->_iblkw_n < nb || im->_iblkw_world != o->_world_version || im->_iblkw_ver != im->_iblk_ver || im->_iblkw_matrix != im->_iblk_matrix || im->_iblkw_count != n ||
         im->_iblkw_geometry != g || im->_iblkw_bounds != im->_iblk_bounds || !o->_world_version) {
       if (im->_iblkw_n < nb) {
         free(im->_iblkw);
@@ -1511,7 +1522,7 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
       }
       t3__iblk_world(o, im->_iblk, nb, im->_iblkw);
       im->_iblkw_world = o->_world_version, im->_iblkw_ver = im->_iblk_ver, im->_iblkw_count = n, im->_iblkw_geometry = g;
-      im->_iblkw_bounds = im->_iblk_bounds;
+      im->_iblkw_bounds = im->_iblk_bounds, im->_iblkw_matrix = im->_iblk_matrix;
     }
     if (!im->_iruns) { im->_iruns = malloc(sizeof(int) * 2 * T3__IRUNS_MAX); T3_CHECK_ALLOC(im->_iruns); }
     int *R = im->_iruns;
@@ -1558,7 +1569,7 @@ int t3__instance_runs(t3_instanced_mesh *im, t3_geometry *g, const t3_frustum *f
   }
   if (key) {
     im->_iruns_key = key, im->_iruns_geometry = g, im->_iruns_count = n, im->_iruns_world = o->_world_version;
-    im->_iruns_ver = im->instance_matrix->version, im->_iruns_nr = nr;
+    im->_iruns_ver = im->instance_matrix->version, im->_iruns_matrix = matrix_id(im), im->_iruns_nr = nr;
   } else if (!iruns_old())
     im->_iruns_key = 0;   /* (a view not kept, a shadow pass's: it wrote over the kept runs) */
   *runs = im->_iruns;
@@ -1807,6 +1818,8 @@ void t3_object_traverse(void *p, void (*fn)(t3_object *, void *), void *ctx) {
 
 /* ── geometry lifetime (builders live in geometry.c) ─────────────── */
 static void geometry_free(t3_geometry *g) {
+  /* (what keeps a sphere made from this one compares the geometry's address, which another geometry may be given) */
+  if (g->has_bounding_sphere && !bounds_old()) t3__bounds_epoch++;
   if (t3__gl_release && g->_gl) t3__gl_release(T3_KIND_GEOMETRY, g);
   if (t3__wgpu_release && g->_wgpu) t3__wgpu_release(T3_KIND_GEOMETRY, g);
   for (int i = 0; i < T3_ATTR_COUNT; i++) t3_release(g->attributes[i]);
