@@ -10,6 +10,8 @@ fail=0
 run() { local name=$1; shift; if "$@"; then echo "ok    $name"; else echo "FAIL  $name"; fail=1; fi; }
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_math.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_math
 run test_math ./build/test/test_math
+"$CC" -std=c99 -O2 -I src test/test_wgpu_write.c -o build/test/test_wgpu_write
+run test_wgpu_write ./build/test/test_wgpu_write
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -ffunction-sections -fdata-sections -I include -I src \
   test/test_shadow_cache.c -Wl,--gc-sections -lGLESv2 -lm -o build/test/test_shadow_cache
 run test_shadow_cache ./build/test/test_shadow_cache
