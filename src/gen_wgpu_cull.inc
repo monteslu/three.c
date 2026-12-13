@@ -354,7 +354,7 @@ uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, 
     double rad = sqrt(r2) * 1.0001 + 1e-6 * (fabs(cx) + fabs(cy) + fabs(cz)) + 1e-6;
     d[k * 4] = (float)cx; d[k * 4 + 1] = (float)cy; d[k * 4 + 2] = (float)cz; d[k * 4 + 3] = (float)rad;
   }
-  wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * 16, d, (size_t)nt * 16);
+  t3_write_buffer(w->q, A->vb->current->b, (uint64_t)at * 16, d, (size_t)nt * 16);
   free(d);
   v->tw = w; v->tgen = A->gen; v->tbase = at; v->tn = nt; v->tiver = iver; v->tpver = pos->version; v->tmade = true;
   v->tiid = iid; v->tpid = pos->id; v->tepoch = memo_epoch;

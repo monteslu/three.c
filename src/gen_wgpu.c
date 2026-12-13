@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <ctype.h>
 #include <string.h>
+#include "gen_wgpu_write.h"
 
 #define SV(s) ((WGPUStringView){ (s), WGPU_STRLEN })
 #define MAX_BG 64
@@ -952,7 +953,7 @@ void t3_wgpu_set_encoder(t3_wgpu *w, WGPUCommandEncoder enc) { t3_wgpu_flush(w);
 /* the stream's data staged since the last write (queue writes land before the submit) */
 static void stage_write(t3_wgpu *w) {
   size_t end = (w->stage_n + 3) & ~(size_t)3;
-  if (w->stream && end > w->written) wgpuQueueWriteBuffer(w->q, w->stream, w->written, w->stage + w->written, end - w->written);
+  if (w->stream && end > w->written) t3_write_buffer(w->q, w->stream, w->written, w->stage + w->written, end - w->written);
   w->written = end;
 }
 void t3_wgpu_begin_frame(t3_wgpu *w, size_t estimate) {
@@ -1168,8 +1169,8 @@ static WGPURenderPipeline mip_pipeline(t3_wgpu *w, WGPUTextureFormat fmt, bool a
     w->mip_noflip = wgpuDeviceCreateBuffer(w->dev, &bd);
     w->mip_flip = wgpuDeviceCreateBuffer(w->dev, &bd);
     uint32_t zero[4] = { 0 }, one[4] = { 1 };
-    wgpuQueueWriteBuffer(w->q, w->mip_noflip, 0, zero, 16);
-    wgpuQueueWriteBuffer(w->q, w->mip_flip, 0, one, 16);
+    t3_write_buffer(w->q, w->mip_noflip, 0, zero, 16);
+    t3_write_buffer(w->q, w->mip_flip, 0, one, 16);
   }
   WGPUColorTargetState ct = { .format = fmt, .writeMask = WGPUColorWriteMask_All };
   WGPUFragmentState fs = { .module = w->mip_module, .entryPoint = SV(array ? "main_2d_array" : "main_2d"), .targetCount = 1, .targets = &ct };
@@ -1377,7 +1378,7 @@ static WGPUBuffer attribute_buf(t3_wgpu *w, t3_attribute *a, bool index, uint32_
   if (b && a->update_count > 0 && !index && !as_uint && a->type == T3_FLOAT32 && b->b && b->size == padded && v->uint == as_uint &&
       !vb_busy(b)) {
     size_t item = (size_t)a->item_size * 4;
-    wgpuQueueWriteBuffer(w->q, b->b, a->update_start * item, (const uint8_t *)a->array + a->update_start * item, a->update_count * item);
+    t3_write_buffer(w->q, b->b, a->update_start * item, (const uint8_t *)a->array + a->update_start * item, a->update_count * item);
     a->update_start = a->update_count = 0;
     v->version = a->version;
     return b->b;
@@ -1404,7 +1405,7 @@ static WGPUBuffer attribute_buf(t3_wgpu *w, t3_attribute *a, bool index, uint32_
     memcpy(tmp, a->array, bytes);
     data = tmp;
   }
-  wgpuQueueWriteBuffer(w->q, b->b, 0, data, padded);
+  t3_write_buffer(w->q, b->b, 0, data, padded);
   free(tmp);
   v->version = a->version;
   v->uint = as_uint;
@@ -1418,7 +1419,7 @@ WGPUBuffer t3_wgpu_floats(t3_wgpu *w, void **slot, const float *data, size_t n) 
   size_t bytes = n * 4;
   size_t capacity = v->current && v->current->size > bytes * 2 ? v->current->size : bytes * 2;
   struct vbstore *b = vb_select(w, v, bytes, capacity, WGPUBufferUsage_Vertex);
-  wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
+  t3_write_buffer(w->q, b->b, 0, data, bytes);
   return b->b;
 }
 
@@ -1564,7 +1565,7 @@ WGPUBuffer t3_wgpu_cull_positions(t3_wgpu *w, t3_attribute *a, uint32_t *base) {
     T3_CHECK_ALLOC(d);
     const float *s = a->array;
     for (uint32_t i = 0; i < n; i++) { d[i * 4] = s[i * 3]; d[i * 4 + 1] = s[i * 3 + 1]; d[i * 4 + 2] = s[i * 3 + 2]; d[i * 4 + 3] = 0; }
-    wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * 16, d, (size_t)n * 16);
+    t3_write_buffer(w->q, A->vb->current->b, (uint64_t)at * 16, d, (size_t)n * 16);
     free(d);
     v->cw = w; v->cgen = A->gen; v->cbase = at; v->cn = n; v->cver = a->version; v->cmade = true;
   }
@@ -1600,7 +1601,7 @@ WGPUBuffer t3_wgpu_index(t3_wgpu *w, t3_attribute *a, uint32_t *index_format, ui
     void *tmp = NULL;
     const void *data = a->array;
     if (padded != bytes) { tmp = calloc(1, padded); T3_CHECK_ALLOC(tmp); memcpy(tmp, a->array, bytes); data = tmp; }
-    wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * unit, data, padded);
+    t3_write_buffer(w->q, A->vb->current->b, (uint64_t)at * unit, data, padded);
     free(tmp);
     v->iw = w; v->igen = A->gen; v->ibase = at; v->in = n; v->iver = a->version; v->imade = true;
   }
@@ -1807,12 +1808,12 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
     if (A) {
       S->base_n = (uint32_t)verts;
       S->gen = A->gen;
-      wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)S->base * fl * 4, data, bytes);
+      t3_write_buffer(w->q, A->vb->current->b, (uint64_t)S->base * fl * 4, data, bytes);
     } else {
       S->own = true;
       if (!S->vb) { S->vb = calloc(1, sizeof *S->vb); T3_CHECK_ALLOC(S->vb); }
       struct vbstore *b = vb_select(w, S->vb, bytes, bytes, WGPUBufferUsage_Vertex);
-      wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
+      t3_write_buffer(w->q, b->b, 0, data, bytes);
     }
     free(data);
     S->made = true;
@@ -2073,7 +2074,7 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
       R->gen = gen0, R->base = base0;
       A = arena_by_gen(w, gen0);
       if (dlo < dhi && rows_mode == 1)
-        wgpuQueueWriteBuffer(w->q, A->vb->current->b, ((uint64_t)base0 + (uint64_t)dlo) * fl * 4, data + (size_t)dlo * fl,
+        t3_write_buffer(w->q, A->vb->current->b, ((uint64_t)base0 + (uint64_t)dlo) * fl * 4, data + (size_t)dlo * fl,
                              (size_t)(dhi - dlo) * fl * 4);
       R->made = true;
       partial_writes++;
@@ -2083,12 +2084,12 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
       struct vbstore *b = vb_select(w, R->vb, bytes, bytes, WGPUBufferUsage_Vertex);
       if (b == store0) {
         if (dlo < dhi && rows_mode == 1)
-          wgpuQueueWriteBuffer(w->q, b->b, (uint64_t)dlo * fl * 4, data + (size_t)dlo * fl, (size_t)(dhi - dlo) * fl * 4);
+          t3_write_buffer(w->q, b->b, (uint64_t)dlo * fl * 4, data + (size_t)dlo * fl, (size_t)(dhi - dlo) * fl * 4);
         R->made = true;
         partial_writes++;
         goto made;
       }
-      wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);   /* (another store: all of it) */
+      t3_write_buffer(w->q, b->b, 0, data, bytes);   /* (another store: all of it) */
       R->made = true;
       goto made;
     }
@@ -2103,12 +2104,12 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
     if (at == UINT32_MAX) A = NULL;   /* (past the device's buffer size: its own) */
     if (A) {
       R->gen = A->gen; R->base = (uint32_t)at;
-      wgpuQueueWriteBuffer(w->q, A->vb->current->b, (uint64_t)at * fl * 4, data, bytes);
+      t3_write_buffer(w->q, A->vb->current->b, (uint64_t)at * fl * 4, data, bytes);
     } else {
       R->own = true;
       if (!R->vb) { R->vb = calloc(1, sizeof *R->vb); T3_CHECK_ALLOC(R->vb); }
       struct vbstore *b = vb_select(w, R->vb, bytes, bytes, WGPUBufferUsage_Vertex);
-      wgpuQueueWriteBuffer(w->q, b->b, 0, data, bytes);
+      t3_write_buffer(w->q, b->b, 0, data, bytes);
     }
     R->made = true;
   made:
