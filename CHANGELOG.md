@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.71 (2026-12-13)
+
+### Fixed
+- **WebGPU: a large buffer upload goes to the queue in writes of 4 MiB at most** (`src/gen_wgpu_write.h` `t3_write_buffer`; `src/gen_wgpu.c`, `src/gen_wgpu_cull.inc`): vertex, index, interleaved geometry, instance record, culling position and tile, and frame stream uploads each went to `wgpuQueueWriteBuffer` as one write of any size, and a write of tens of MiB could abort in Dawn's staging path (seen on Vulkan when a game changed scenes and uploaded a new one's geometry at once). Each upload is now written in order in 4 MiB pieces at the same offsets, so the buffer holds the same bytes before the next draw. Test test_wgpu_write (a recording queue, no adapter: sizes from 0 to 30,350,496 bytes arrive whole, in order, in writes of 4 MiB or less that are multiples of four bytes).
+
 ## v0.187.70 (2026-12-11)
 
 ### Fixed
