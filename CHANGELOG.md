@@ -5,6 +5,15 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.72 (2026-12-14)
+
+### Changed
+- **WebGPU: skinned meshes with different bone counts share one program** (`src/renderer_gen.inc` `gen_bone_capacity`): a WebGPU pipeline carries the length of the bone uniform array, so the same material on a 38, 48 and 58 bone rig built three pipelines, each a stall the first time it drew. Above 16 bones the array is now rounded up to a multiple of 32 (at most 256), for colour and shadow passes. The skeleton's bone texture already holds that many zeroed matrices; joint indices, `bone_count` and GL skinning are unchanged. A skinned draw streams at most 31 more matrices (1,984 bytes). In a four-player Street Toughs fight on the Radeon 890M, new pipelines over frames 180 to 720 fell from 31 to 10.
+- **Morph targets: meshes with different vertex counts share one program, GL and WebGPU** (`gen_morph_params`): the shader carried the morph texture's row width, which for a single-row texture was the vertex count. Every index is wrapped by a fixed pitch of 4096 now; a single-row texture keeps its tight allocation, since every index in it is below both its width and the pitch.
+
+### Added
+- Test `test_wgpu_skin` (13 skeleton sizes from 1 to 256 bones and 12 morph meshes across the texture's row boundary: identical pixels at two poses, and the colour and shadow program counts).
+
 ## v0.187.71 (2026-12-13)
 
 ### Fixed
