@@ -103,6 +103,56 @@ int main(void) {
     t3_release(sk); t3_release(sm); t3_release(idx); t3_release(wt); t3_release(g);
   }
   if (!memcmp(ref[0], ref[1], sizeof px)) { puts("FAIL final bone did not move the box"); fail++; }
+  /* Exercise the last three positions. The last triangle crosses a
+   * texture row at 4097 texels, or 2049 vertices with normals. */
+  for (int normals=0; normals<=1; normals++) {
+    const int row = normals ? 2048 : 4096;
+    const int sizes[] = {80,128,row-1,row,row+1,row+3};
+    t3_material *mat = normals ? t3_mesh_standard_material_new(0xffffff) : t3_mesh_basic_material_new(0xffffff);
+    sun->base.cast_shadow = !normals;
+    for (unsigned i=0;i<sizeof sizes / sizeof sizes[0];i++) {
+      int n=sizes[i];
+      t3_geometry *g=t3_geometry_new();
+      t3_attribute *pos=t3_attribute_new(T3_FLOAT32,NULL,n,3);
+      t3_attribute *nor=t3_attribute_new(T3_FLOAT32,NULL,n,3);
+      t3_attribute *delta=t3_attribute_new(T3_FLOAT32,NULL,n,3);
+      t3_attribute *tilt=t3_attribute_new(T3_FLOAT32,NULL,n,3);
+      uint16_t last[] = {n-3,n-2,n-1};
+      t3_attribute *index=t3_attribute_new(T3_UINT16,last,3,1);
+      const float points[]={-.6f,-.6f,0, .6f,-.6f,0, 0,.6f,0};
+      memcpy((float *)pos->array+3*(n-3),points,sizeof points);
+      for(int j=n-3;j<n;j++) {
+        ((float *)nor->array)[3*j+2]=1;
+        ((float *)delta->array)[3*j]=.72f;
+        ((float *)tilt->array)[3*j+1]=.45f;
+      }
+      t3_geometry_set_attribute(g,T3_ATTR_POSITION,pos);
+      t3_geometry_set_attribute(g,T3_ATTR_NORMAL,nor);
+      t3_geometry_set_index(g,index);
+      t3_geometry_set_morph_attributes(g,&delta,normals ? &tilt : NULL,1,true);
+      t3_mesh *mesh=t3_mesh_new(g,mat);
+      t3_mesh_update_morph_targets(mesh);
+      mesh->base.cast_shadow=!normals;
+      t3_object_add(&s->base,mesh);
+      for(int side=0;side<2;side++) {
+        mesh->morph_influences[0]=(float)side;
+        t3_renderer_render(r,s,cam);
+        t3_renderer_wgpu_submit(r);
+        if(!t3_renderer_wgpu_read(r,px) || t3_renderer_info(r)->skipped) return 1;
+        if (!i) memcpy(ref[side],px,sizeof px);
+        else if(memcmp(ref[side],px,sizeof px)) { printf("FAIL morph picture at %d vertices\n",n); fail++; }
+      }
+      unsigned now=t3_renderer_info(r)->programs;
+      printf("%d vertices, %d normals, %u programs\n",n,normals,now);
+      if(i && now!=programs) { puts("FAIL morph program count"); fail++; }
+      programs=now;
+      t3_object_remove(&s->base,mesh);
+      t3_release(mesh); t3_release(g); t3_release(pos); t3_release(nor);
+      t3_release(delta); t3_release(tilt); t3_release(index);
+    }
+    if(!memcmp(ref[0],ref[1],sizeof px)) { puts("FAIL morph stayed still"); fail++; }
+    t3_release(mat);
+  }
   t3_release(sun); t3_release(m); t3_release(cam); t3_release(s);
   t3_renderer_destroy(r);
   wgpuQueueRelease(queue); wgpuDeviceRelease(dev); wgpuAdapterRelease(ad); wgpuInstanceRelease(inst);

@@ -150,7 +150,7 @@ typedef struct {
   uint64_t f;
   uint8_t kind, shadow, enc, cast[3], want[4];
   uint8_t ies;    /* bit k: spot light k has an iesMap */
-  uint16_t bones, morphs, morph_width;
+  uint16_t bones, morphs;
   uint16_t ext;   /* the material's extension (t3__extension_id), 0 = none */
 } gen_key;
 struct gen_slot { gen_key key; t3_gen_gl *gl; bool used; };
@@ -333,11 +333,7 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   key->enc = r->gen_direct;
   key->ext = m->extension;
   if (o->type == T3_SKINNED_MESH) key->bones = gen_bone_capacity(r, o);
-  if (g->morph_count) {
-    int w = g->attributes[T3_ATTR_POSITION]->count * (g->morph_normal ? 2 : 1);
-    key->morphs = (uint16_t)g->morph_count;
-    key->morph_width = (uint16_t)(w > 4096 ? 4096 : w);
-  }
+  key->morphs = (uint16_t)g->morph_count;
   return true;
 }
 
@@ -468,21 +464,23 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
 }
 
 static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, bool enc, t3_gen_params prm);
-/* Morph.js: the texture row is vertex count x texels per vertex (1 position,
- * 2 with normals), at most 4096 wide */
+/* Morph.js indexes the target texture with integer texel coordinates.
+ * Only a second row needs a wrap, and every multi-row texture has the
+ * same pitch. For a shorter single row, all valid indices are below
+ * both its actual width and the wrap point. Keep the allocation tight
+ * while sharing the shader across vertex counts. */
+enum { GEN_MORPH_PITCH = 4096 };
 static void gen_morph_params(const t3_gen_program *src, const t3_geometry *g, t3_gen_params *prm) {
   if (!src->tpl[1] || !g->morph_count) return;
-  int stride = g->morph_normal ? 2 : 1;
-  int w = g->attributes[T3_ATTR_POSITION]->count * stride;
   prm->morphs = (uint16_t)g->morph_count;
-  prm->morph_width = (uint16_t)(w > 4096 ? 4096 : w);
+  prm->morph_width = GEN_MORPH_PITCH;
 }
 /* the geometry's morph texture: RGBA32F 2D array, layer per target, texel
  * j * stride (+1 for the normal) per vertex, as Morph.js lays it out */
 static float *gen_morph_data(const t3_geometry *g, int *pw, int *ph) {
   int n = g->attributes[T3_ATTR_POSITION]->count, stride = g->morph_normal ? 2 : 1;
   int w = n * stride, h = 1;
-  if (w > 4096) { h = (w + 4095) / 4096; w = 4096; }
+  if (w > GEN_MORPH_PITCH) { h = (w - 1) / GEN_MORPH_PITCH + 1; w = GEN_MORPH_PITCH; }
   *pw = w; *ph = h;
   size_t layer = (size_t)w * h * 4;
   float *data = calloc(layer * (size_t)g->morph_count, sizeof *data);
