@@ -150,11 +150,24 @@ typedef struct {
   uint64_t f;
   uint8_t kind, shadow, enc, cast[3], want[4];
   uint8_t ies;    /* bit k: spot light k has an iesMap */
-  uint16_t bones, morphs, morph_width;
+  uint16_t bones, morphs;
   uint16_t ext;   /* the material's extension (t3__extension_id), 0 = none */
 } gen_key;
 struct gen_slot { gen_key key; t3_gen_gl *gl; bool used; };
 
+/* A WebGPU pipeline includes the length of the bone uniform array.
+ * Share it across nearby skeleton sizes, including shadow casters. A
+ * Skeleton's zero-filled square bone texture already reserves 4, 16,
+ * 64 or 256 matrices here (core.c). The rounded upload fits that
+ * allocation and leaves bone_count and every joint index unchanged.
+ * Bound the extra upload to 31 matrices even on a large skeleton. */
+static uint16_t gen_bone_capacity(const t3_renderer *r, const t3_object *o) {
+  uint16_t n = (uint16_t)((const t3_skinned_mesh *)o)->skeleton->bone_count;
+#ifdef T3_WGPU
+  if (r->wgpu && n > 16 && n <= 256) return (uint16_t)((n + 31) & ~31);
+#endif
+  return n;
+}
 /* the table state for an item: false (with *why set) when no state fits */
 static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_object *o, const t3_geometry *g,
                           bool batched, const char **why, gen_key *key) {
@@ -319,12 +332,8 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   key->ies = ies;
   key->enc = r->gen_direct;
   key->ext = m->extension;
-  if (o->type == T3_SKINNED_MESH) key->bones = (uint16_t)((const t3_skinned_mesh *)o)->skeleton->bone_count;
-  if (g->morph_count) {
-    int w = g->attributes[T3_ATTR_POSITION]->count * (g->morph_normal ? 2 : 1);
-    key->morphs = (uint16_t)g->morph_count;
-    key->morph_width = (uint16_t)(w > 4096 ? 4096 : w);
-  }
+  if (o->type == T3_SKINNED_MESH) key->bones = gen_bone_capacity(r, o);
+  key->morphs = (uint16_t)g->morph_count;
   return true;
 }
 
@@ -455,21 +464,23 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
 }
 
 static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, bool enc, t3_gen_params prm);
-/* Morph.js: the texture row is vertex count x texels per vertex (1 position,
- * 2 with normals), at most 4096 wide */
+/* Morph.js indexes the target texture with integer texel coordinates.
+ * Only a second row needs a wrap, and every multi-row texture has the
+ * same pitch. For a shorter single row, all valid indices are below
+ * both its actual width and the wrap point. Keep the allocation tight
+ * while sharing the shader across vertex counts. */
+enum { GEN_MORPH_PITCH = 4096 };
 static void gen_morph_params(const t3_gen_program *src, const t3_geometry *g, t3_gen_params *prm) {
   if (!src->tpl[1] || !g->morph_count) return;
-  int stride = g->morph_normal ? 2 : 1;
-  int w = g->attributes[T3_ATTR_POSITION]->count * stride;
   prm->morphs = (uint16_t)g->morph_count;
-  prm->morph_width = (uint16_t)(w > 4096 ? 4096 : w);
+  prm->morph_width = GEN_MORPH_PITCH;
 }
 /* the geometry's morph texture: RGBA32F 2D array, layer per target, texel
  * j * stride (+1 for the normal) per vertex, as Morph.js lays it out */
 static float *gen_morph_data(const t3_geometry *g, int *pw, int *ph) {
   int n = g->attributes[T3_ATTR_POSITION]->count, stride = g->morph_normal ? 2 : 1;
   int w = n * stride, h = 1;
-  if (w > 4096) { h = (w + 4095) / 4096; w = 4096; }
+  if (w > GEN_MORPH_PITCH) { h = (w - 1) / GEN_MORPH_PITCH + 1; w = GEN_MORPH_PITCH; }
   *pw = w; *ph = h;
   size_t layer = (size_t)w * h * 4;
   float *data = calloc(layer * (size_t)g->morph_count, sizeof *data);
@@ -579,7 +590,7 @@ static t3_gen_gl *gen_pick(t3_renderer *r, const t3_material *m, const t3_object
     r->gen_cur_obj = NULL, r->gen_cur_mat = NULL;
     if (!src) { gen_note(r, why); r->info.skipped++; return NULL; }
     t3_gen_params prm = { 0, 0, 0, inert };
-    if (src->tpl[0] && o->type == T3_SKINNED_MESH) prm.bones = (uint16_t)((const t3_skinned_mesh *)o)->skeleton->bone_count;
+    if (src->tpl[0]) prm.bones = key.bones;
     gen_morph_params(src, g, &prm);
     gl = gen_program_p(r, src, r->gen_direct, prm);
     /* (a runtime build changes the tables: the next pick starts a fresh lookup table) */
@@ -1305,7 +1316,7 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
   r->gen_cur_obj = NULL, r->gen_cur_mat = NULL;
   if (!src) return NULL;
   t3_gen_params prm = { 0, 0, 0 };
-  if (src->tpl[0] && o->type == T3_SKINNED_MESH) prm.bones = (uint16_t)((const t3_skinned_mesh *)o)->skeleton->bone_count;
+  if (src->tpl[0] && o->type == T3_SKINNED_MESH) prm.bones = gen_bone_capacity(r, o);
   gen_morph_params(src, g, &prm);
   t3_gen_gl *gl = gen_program_p(r, src, false, prm);
   if (!gl || !gl->complete) return NULL;
