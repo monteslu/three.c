@@ -761,3 +761,5 @@ void t3_geometry_translate(t3_geometry *g, float x, float y, float z) {
   t3_mat4 m = { { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, y, z, 1 } };
   t3_geometry_apply_matrix4(g, &m);
 }
+
+#include "meshlets.inc"

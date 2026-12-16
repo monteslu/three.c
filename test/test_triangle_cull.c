@@ -218,6 +218,9 @@ int main(void) {
   t3_renderer_set_clear_color(r, 0x101418, 1);
   static uint8_t ref[W * H * 4], got[W * H * 4];
   char what[200];
+  bool meshlets = getenv("T3_TEST_MESHLETS") != NULL;
+  t3_renderer_set_meshlet_culling(r, meshlets);
+  unsigned clusters = 0;
   unsigned total = 0;
   for (int pp = 0; pp < 2; pp++) {
     t3_renderer_set_prepass_layers(r, pp ? 1u : 0u);
@@ -230,6 +233,7 @@ int main(void) {
         t3_renderer_set_triangle_culling(r, 1000);
         unsigned culled = draw(r, samples, got);
         total += culled;
+        clusters += t3_renderer_info(r)->meshlets_tested;
         size_t diff = 0;
         for (size_t i = 0; i < sizeof ref; i += 4) diff += memcmp(ref + i, got + i, 4) != 0;
         size_t lit = 0;
@@ -240,6 +244,7 @@ int main(void) {
         check(diff == 0 && culled > 0 && kept > 0 && (v == 5 || kept < tested) && lit > W * H / 20, what);
       }
   }
+  check(meshlets ? clusters > 0 : clusters == 0, "variable meshlet path matches requested mode");
   check(total > 0, "draws made from culled lists");
   check(!wgpu_errors, "no WebGPU errors");
   t3_renderer_destroy(r);

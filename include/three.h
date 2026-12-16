@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.72"
+#define T3_VERSION "0.187.73"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -455,6 +455,30 @@ void t3_geometry_set_morph_attributes(t3_geometry *g, t3_attribute **position, t
 void t3_geometry_compute_bounding_box(t3_geometry *g);
 void t3_geometry_compute_bounding_sphere(t3_geometry *g);
 void t3_geometry_compute_vertex_normals(t3_geometry *g);
+/* Static triangle lists, in draw order. first/count are index elements (vertices
+ * for non-indexed draws). Build separately per material range. See docs/meshlets.md. */
+#define T3_HAS_MESHLETS 1
+typedef struct {
+  t3_box3 bounds;
+  uint32_t first, count, vertex_offset, vertex_count;
+} t3_meshlet;
+typedef struct {
+  t3_box3 bounds;
+  uint32_t first_meshlet, meshlet_count, escape; /* next node after this subtree */
+} t3_meshlet_node;
+typedef struct {
+  uint32_t first, count, vertex_count, meshlet_count, node_count;
+  uint32_t *vertices; /* local to source vertex */
+  uint8_t *indices;   /* indexed relative to first */
+  t3_meshlet *meshlets;
+  t3_meshlet_node *nodes; /* preorder, root at 0 */
+} t3_meshlet_set;
+t3_meshlet_set *t3_meshlets_build(const t3_geometry *g, int first, int count);
+void t3_meshlets_free(t3_meshlet_set *set);
+/* Object-space frustum. Writes up to capacity visible meshlet IDs in order,
+ * returns total visible even if truncated. Pass NULL, 0 to count. */
+uint32_t t3_meshlets_visible(const t3_meshlet_set *set, const t3_frustum *f,
+                             uint32_t *ids, uint32_t capacity);
 
 t3_geometry *t3_box_geometry_new(float w, float h, float d, int ws, int hs, int ds);
 t3_geometry *t3_plane_geometry_new(float w, float h, int ws, int hs);
@@ -1304,6 +1328,7 @@ typedef struct t3_render_info {
   /* of those, the draws whose program discards, tested depth EQUAL (a mesh the prepass drew with the same program:
    * alpha tested, alpha to coverage; the same picture, its cut-out parts no longer shaded) */
   unsigned prepass_equal;
+  unsigned meshlets_tested; /* variable-sized clusters submitted to WebGPU triangle culling */
 } t3_render_info;
 
 typedef struct t3_renderer t3_renderer;
@@ -1507,6 +1532,8 @@ void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on);
  * the environment's T3_TRIANGLE_CULL (which wins: 0 turns it off for a test's reference) culls every render.
  * -1 sets the default back. GLES: no effect. */
 void t3_renderer_set_triangle_culling(t3_renderer *r, int min_triangles);
+/* Opt into variable meshlets for eligible full-range draws. Default false. */
+void t3_renderer_set_meshlet_culling(t3_renderer *r, bool enabled);
 #define T3_TRIANGLE_CULL 1
 /* renderer.compile( scene, camera ): builds the programs the scene's
  * materials need, without drawing */

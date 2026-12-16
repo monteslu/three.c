@@ -10,6 +10,8 @@ fail=0
 run() { local name=$1; shift; if "$@"; then echo "ok    $name"; else echo "FAIL  $name"; fail=1; fi; }
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_math.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_math
 run test_math ./build/test/test_math
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_meshlets.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_meshlets
+run test_meshlets ./build/test/test_meshlets
 "$CC" -std=c99 -O2 -I src test/test_wgpu_write.c -o build/test/test_wgpu_write
 run test_wgpu_write ./build/test/test_wgpu_write
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -ffunction-sections -fdata-sections -I include -I src \
@@ -540,6 +542,9 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; ./build/test/test_triangle_cull_wgpu > build/test/test_triangle_cull_wgpu.log 2>&1; st=$?; set -e
   if [ $st = 0 ]; then echo "ok    test_triangle_cull_wgpu"; elif [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu (no WebGPU adapter)"
   else echo "FAIL  test_triangle_cull_wgpu"; grep -v '^Warning' build/test/test_triangle_cull_wgpu.log; fail=1; fi
+  set +e; T3_TEST_MESHLETS=1 ./build/test/test_triangle_cull_wgpu > build/test/test_triangle_cull_wgpu_meshlets.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_triangle_cull_wgpu_meshlets"; elif [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_meshlets (no WebGPU adapter)"
+  else echo "FAIL  test_triangle_cull_wgpu_meshlets"; grep -v '^Warning' build/test/test_triangle_cull_wgpu_meshlets.log; fail=1; fi
   set +e; T3_TEST_WGPU_COMPAT=1 ./build/test/test_triangle_cull_wgpu > build/test/test_triangle_cull_wgpu_compat.log 2>&1; st=$?; set -e
   if [ $st = 0 ]; then echo "ok    test_triangle_cull_wgpu_compat"; elif [ $st = 77 ]; then echo "skip  test_triangle_cull_wgpu_compat (no WebGPU adapter)"
   else echo "FAIL  test_triangle_cull_wgpu_compat"; grep -v '^Warning' build/test/test_triangle_cull_wgpu_compat.log; fail=1; fi

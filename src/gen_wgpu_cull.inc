@@ -37,7 +37,7 @@ static const char cull_common_wgsl[] =
   "@group(0) @binding(0) var<uniform> G: Grp;\n"
   "@group(0) @binding(1) var<storage, read> J: Jobs;\n";
 
-/* a: (first, triangles, vertex base, vertex stride in floats); b: (position's float offset, flags, first tile, first
+/* a: (first, triangles, vertex base, variable meshlet count or zero); b: (position's float offset, flags, first tile, first
  * output index); c: (u as f32 bits, base vertex, -, -). flags: 1 cull back, 2 cull front, 4 16-bit indices, 8 not
  * indexed. G.a: (first job, jobs, first tile, tiles); G.b: (index window start in elements, vertex window start in
  * floats, the render's tiles, -); G.c: the viewport (x, y, w, h); G.d.x: samples */
@@ -121,13 +121,22 @@ static const char cull_pass_wgsl[] =
   "  if (lid == 0u) { atomicStore(&vmin, 0xffffffffu); atomicStore(&vmax, 0u); }\n"
   "  workgroupBarrier();\n"
   "  let j = J.j[find_job(tile)];\n"
-  "  let t = (tile - j.b.z) * 128u + lid;\n"
+  "  let local = tile - j.b.z;\n"
+  "  var begin = local * 128u;\n"
+  "  var size = 128u;\n"
+  "  if (j.a.w != 0u) {\n"
+  "    let span = vtx[j.c.z + j.a.w + local - G.b.y];\n"
+  "    begin = u32(span.x) + (u32(span.y) << 16u);\n"
+  "    size = u32(span.z);\n"
+  "    if (lid == 0u) { scr[G.b.z * 6u + tile] = begin; }\n"
+  "  }\n"
+  "  let t = begin + lid;\n"
   /* (the job's tile spans the geometry's tiles g0 and g1, its triangles in one or the other: skipped when both are out) */
   "  if (lid == 0u) {\n"
   "    var sk = 0u;\n"
   "    if (j.c.z != 0xffffffffu && (j.b.y & 16u) == 0u) {\n"
   "      let f0 = j.c.w + (tile - j.b.z) * 128u; let f1 = j.c.w + min((tile - j.b.z) * 128u + 127u, j.a.y - 1u);\n"
-  "      let g0 = f0 / 128u; let g1 = f1 / 128u;\n"
+  "      let g0 = select(f0 / 128u, local, j.a.w != 0u); let g1 = select(f1 / 128u, local, j.a.w != 0u);\n"
   "      if (sphere_out(j, vtx[j.c.z + g0 - G.b.y]) && (g1 == g0 || sphere_out(j, vtx[j.c.z + g1 - G.b.y]))) { sk = 1u; }\n"
   "    }\n"
   "    skip_w = sk;\n"
@@ -138,7 +147,7 @@ static const char cull_pass_wgsl[] =
   "    return;\n"
   "  }\n"
   "  let f = j.b.y; let e = j.a.x + 3u * t;\n"
-  "  let live = t < j.a.y;\n"
+  "  let live = lid < size && t < j.a.y;\n"
   "  var i0 = 0u; var i1 = 0u; var i2 = 0u;\n"
   "  if (live) {\n"
   "    i0 = index_at(f, e); i1 = index_at(f, e + 1u); i2 = index_at(f, e + 2u);\n"
@@ -178,7 +187,7 @@ static const char cull_scan_wgsl[] =
   "  let jn = wid.x + wid.y * 65535u;\n"
   "  if (jn >= G.a.y) { return; }\n"
   "  let j = J.j[jn];\n"
-  "  if (lid == 0u) { ntw = (j.a.y + 127u) / 128u; }\n"
+  "  if (lid == 0u) { ntw = select((j.a.y + 127u) / 128u, j.a.w, j.a.w != 0u); }\n"
   "  let nt = workgroupUniformLoad(&ntw);\n"
   "  let T = G.b.z;\n"
   "  var run = 0u;\n"
@@ -213,7 +222,8 @@ static const char cull_emit_wgsl[] =
   "  if (lt >= G.a.w) { return; }\n"
   "  let tile = G.a.z + lt;\n"
   "  let j = J.j[find_job(tile)];\n"
-  "  let t = (tile - j.b.z) * 128u + lid;\n"
+  "  var t = (tile - j.b.z) * 128u + lid;\n"
+  "  if (j.a.w != 0u) { t = scr[G.b.z * 6u + tile] + lid; }\n"
   "  if (t >= j.a.y) { return; }\n"
   "  let wrd = lid >> 5u;\n"
   "  let m = scr[tile * 4u + wrd];\n"
@@ -302,7 +312,7 @@ static bool tiles_old(void) {
  * the index attribute (the positions' when not indexed) while it and the positions are the same, so a draw range that
  * moves (a chunk's level of detail) finds them made. Geometries may share an index (a terrain's chunks) or positions:
  * one whose index holds another's tiles keeps its own on its positions; neither free this render, it has none. */
-uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, int *budget, WGPUBuffer *buf) {
+uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, int *budget, WGPUBuffer *buf, uint32_t *meshlets) {
   *buf = NULL;
   if (!pos->array || pos->type != T3_FLOAT32 || pos->item_size != 3 || arenas_off()) return UINT32_MAX;
   if (index && (!index->array || (index->type != T3_UINT16 && index->type != T3_UINT32))) return UINT32_MAX;
@@ -315,8 +325,8 @@ uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, 
     struct vbuf *q = on[k]->_wgpu;
     if (!q) { q = calloc(1, sizeof *q); T3_CHECK_ALLOC(q); on[k]->_wgpu = q; }
     A = q->tw == w && q->tmade ? arena_by_gen(w, q->tgen) : NULL;
-    bool mine = (q->tiid == iid && q->tpid == pos->id) || tiles_old();
-    if (A && mine && q->tiver == iver && q->tpver == pos->version) { q->tepoch = memo_epoch; *buf = A->vb->current->b; return q->tbase; }
+    bool mine = q->tmesh == (meshlets != NULL) && ((q->tiid == iid && q->tpid == pos->id) || tiles_old());
+    if (A && mine && q->tiver == iver && q->tpver == pos->version) { if (meshlets) *meshlets = q->tn / 2; q->tepoch = memo_epoch; *buf = A->vb->current->b; return q->tbase; }
     int s = A && mine ? 3 : !A ? 2 : q->tepoch != memo_epoch ? 1 : 0;
     if (s > best) best = s, v = q;
     if (tiles_old()) break;
@@ -330,23 +340,39 @@ uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, 
   uint32_t nt = (ntri + CULL_TILE - 1) / CULL_TILE;
   A = arena_of(w, 16, false);
   if (!A) return UINT32_MAX;
+  t3_meshlet_set *set = NULL;
+  if (meshlets) {
+    t3_geometry geometry = { .index = index };
+    geometry.attributes[T3_ATTR_POSITION] = pos;
+    set = t3_meshlets_build(&geometry, 0, (int)(3 * ntri));
+    if (!set) return UINT32_MAX;
+    nt = set->meshlet_count * 2;
+  }
   uint32_t at = arena_take(w, A, nt);
-  if (at == UINT32_MAX) return UINT32_MAX;
+  if (at == UINT32_MAX) { t3_meshlets_free(set); return UINT32_MAX; }
   float *d = malloc((size_t)nt * 16);
   T3_CHECK_ALLOC(d);
   const float *P = pos->array;
-  for (uint32_t k = 0; k < nt; k++) {
+  for (uint32_t k = 0; k < (set ? set->meshlet_count : nt); k++) {
     double lo[3] = { 1e300, 1e300, 1e300 }, hi[3] = { -1e300, -1e300, -1e300 };
     uint32_t t0 = k * CULL_TILE, t1 = t0 + CULL_TILE < ntri ? t0 + CULL_TILE : ntri;
+    if (set) {
+      t0 = set->meshlets[k].first / 3;
+      t1 = t0 + set->meshlets[k].count / 3;
+      /* Two exactly representable halves avoid NaN canonicalization of bitcast indices. */
+      float *range = d + 4 * (set->meshlet_count + k);
+      range[0] = (float)(t0 & 65535); range[1] = (float)(t0 >> 16);
+      range[2] = (float)(t1 - t0); range[3] = 0;
+    }
     for (uint32_t e3 = 3 * t0; e3 < 3 * t1; e3++) {
       uint32_t vi = !index ? e3 : index->type == T3_UINT16 ? ((const uint16_t *)index->array)[e3] : ((const uint32_t *)index->array)[e3];
-      if ((int)vi >= pos->count) vi = 0;
+      if (vi >= (uint32_t)pos->count) vi = 0;
       for (int a = 0; a < 3; a++) { double q = P[(size_t)vi * 3 + a]; if (q < lo[a]) lo[a] = q; if (q > hi[a]) hi[a] = q; }
     }
     double cx = (lo[0] + hi[0]) * 0.5, cy = (lo[1] + hi[1]) * 0.5, cz = (lo[2] + hi[2]) * 0.5, r2 = 0;
     for (uint32_t e3 = 3 * t0; e3 < 3 * t1; e3++) {
       uint32_t vi = !index ? e3 : index->type == T3_UINT16 ? ((const uint16_t *)index->array)[e3] : ((const uint32_t *)index->array)[e3];
-      if ((int)vi >= pos->count) vi = 0;
+      if (vi >= (uint32_t)pos->count) vi = 0;
       double dx = P[(size_t)vi * 3] - cx, dy = P[(size_t)vi * 3 + 1] - cy, dz = P[(size_t)vi * 3 + 2] - cz, q = dx * dx + dy * dy + dz * dz;
       if (q > r2) r2 = q;
     }
@@ -356,6 +382,8 @@ uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, 
   }
   t3_write_buffer(w->q, A->vb->current->b, (uint64_t)at * 16, d, (size_t)nt * 16);
   free(d);
+  v->tmesh = set != NULL;
+  if (set) { *meshlets = set->meshlet_count; t3_meshlets_free(set); }
   v->tw = w; v->tgen = A->gen; v->tbase = at; v->tn = nt; v->tiver = iver; v->tpver = pos->version; v->tmade = true;
   v->tiid = iid; v->tpid = pos->id; v->tepoch = memo_epoch;
   *buf = A->vb->current->b;
@@ -382,6 +410,7 @@ int t3_wgpu_cull_add(t3_wgpu *w, const t3_wgpu_cull_job *j) {
   J->vhi = J->vlo + (uint64_t)j->nverts * 16;
   if (j->tbase != UINT32_MAX) {
     uint64_t tlo = (uint64_t)(j->tbase + j->ttile0 / CULL_TILE) * 16, thi = (uint64_t)(j->tbase + (j->ttile0 + j->ntri - 1) / CULL_TILE + 1) * 16;
+    if (j->meshlets) thi = tlo + 32ull * j->meshlets;
     if (tlo < J->vlo) J->vlo = tlo;
     if (thi > J->vhi) J->vhi = thi;
   }
@@ -487,7 +516,7 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
   memset(jb, 0, (size_t)n * CULL_JOB_BYTES);
   struct { int j0, nj; uint32_t t0, nt; uint64_t ilo, ihi, vlo, vhi; WGPUBuffer ib, vb; } grp[CULL_MAX_GROUPS];
   int ng = 0;
-  uint32_t tiles = 0, outn = 0;
+  uint32_t tiles = 0, outn = 0, words = 6;
   bool brk = false;   /* (a job left out: the next one starts a group, so a group's jobs are consecutive) */
   for (int i = 0; i < n; i++) {
     struct cull_job *J = &c->jobs[i];
@@ -510,12 +539,13 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
       ng++;
     }
     uint32_t nt = (J->in.ntri + CULL_TILE - 1) / CULL_TILE;
+    if (J->in.meshlets) { nt = J->in.meshlets; words = 7; }
     grp[ng - 1].nj++; grp[ng - 1].nt += nt;
     float *f = (float *)(jb + (size_t)i * CULL_JOB_BYTES);
     uint32_t *u = (uint32_t *)f;
     memcpy(f, J->in.mvp, 64);
     u[16] = J->in.first;
-    u[17] = J->in.ntri; u[18] = J->in.vbase; u[19] = 0;
+    u[17] = J->in.ntri; u[18] = J->in.vbase; u[19] = J->in.meshlets;
     u[20] = 0; u[21] = (uint32_t)J->in.cull | (J->in.ibuf && J->in.u16 ? 4u : 0u) | (J->in.ibuf ? 0u : 8u) | (t3__tricull_mode == 2 || t3__tricull_mode == 7 || t3__tricull_mode == 8 ? 16u : 0u) | (t3__tricull_mode == 8 ? 128u : 0u) | (t3__tricull_mode == 4 ? 32u : 0u) | (t3__tricull_mode == 5 ? 64u : 0u);
     u[22] = tiles; u[23] = outn;
     memcpy(&u[24], &J->in.u, 4);
@@ -536,7 +566,7 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
     uint64_t *ss[3] = { &c->scr_size, &c->out_size, &c->ind_size };
     for (int k = 2; k >= 0; k--) if (*bs[k]) { release_buffer(*bs[k]); *bs[k] = NULL; *ss[k] = 0; }   /* (last made, first let go: a cart's allocator hands each handle back to its own buffer) */
   }
-  if (!cull_grow(w, &c->scr, &c->scr_size, (uint64_t)tiles * 6 * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc)) return false;
+  if (!cull_grow(w, &c->scr, &c->scr_size, (uint64_t)tiles * words * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_CopySrc)) return false;
   if (!cull_grow(w, &c->out, &c->out_size, (uint64_t)outn * 4, WGPUBufferUsage_Storage | WGPUBufferUsage_Index)) return false;
   if (!cull_grow(w, &c->ind, &c->ind_size, (uint64_t)n * 20, WGPUBufferUsage_Storage | WGPUBufferUsage_Indirect | WGPUBufferUsage_CopySrc)) return false;
   /* the job table and the groups' parameters in the frame's uniform stream (the table's binding reads its whole

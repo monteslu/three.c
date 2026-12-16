@@ -772,6 +772,7 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
   t3_wgpu *w = r->wgpu;
   bool any = false;
   int budget = 400000;
+  unsigned meshes0 = r->info.meshlets_tested;
   unsigned tested0 = r->info.triangle_cull_tested;
   double P[16], V[16], PV[16];
   float pf[16];
@@ -789,6 +790,7 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
   t3_wgpu_cull_begin(w);
   any = false;
   r->info.triangle_cull_tested = tested0;
+  r->info.meshlets_tested = meshes0;
   for (int i = 0; i < r->opaque.n; i++) {
     r->tc_job[i] = -1;
     const render_item *it = &r->opaque.items[i];
@@ -828,8 +830,9 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
     J.vbase = cbase; J.nverts = (uint32_t)pos->count;
     /* the tiles' spheres (made on the CPU, at most TC_TILE_BUDGET triangles' worth a render) */
     WGPUBuffer tb = NULL;
-    J.tbase = start % 3 ? UINT32_MAX : t3_wgpu_cull_tiles(w, g->index, pos, &budget, &tb);
-    if (J.tbase != UINT32_MAX && tb != J.vbuf) J.tbase = UINT32_MAX;
+    bool full = !start && ntri * 3 == (g->index ? g->index->count : pos->count);
+    J.tbase = start % 3 ? UINT32_MAX : t3_wgpu_cull_tiles(w, g->index, pos, &budget, &tb, r->tc_meshlets && full ? &J.meshlets : NULL);
+    if (J.tbase != UINT32_MAX && tb != J.vbuf) { J.tbase = UINT32_MAX; J.meshlets = 0; }
     J.ttile0 = (uint32_t)(start / 3);
     double M[16], MVP[16];
     for (int k = 0; k < 16; k++) M[k] = o->matrix_world.e[k];
@@ -852,6 +855,7 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
     if (id < 0) continue;
     r->tc_job[i] = id;
     r->tc_cull[i] = cm;
+    r->info.meshlets_tested += J.meshlets;
     r->info.triangle_cull_tested += (unsigned)ntri;
     any = true;
   }

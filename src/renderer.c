@@ -434,7 +434,7 @@ struct t3_renderer {
    * default), and each opaque item's culling job in the render being drawn (-1: none) with its cull mode */
   int tc_min;
   int *tc_job; uint8_t *tc_cull; int tc_cap;
-  bool tc_live;
+  bool tc_live, tc_meshlets;
   /* the hooks that fill extension programs (t3_renderer_set_extension), by extension id */
   /* (and whether its meshes may be auto-instanced, t3_renderer_set_extension_batching); the list grows with the ids */
   struct ext_hook { t3_extension_fill fill; void *user; bool batch; t3_extension_fill render_fill; void *render_user; } *ext_hooks;
@@ -4087,6 +4087,7 @@ void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on) { if (r) r->pp_load
 int t3__tricull_mode;
 void t3__triangle_cull_mode(int mode);
 void t3__triangle_cull_mode(int mode) { t3__tricull_mode = mode; }
+void t3_renderer_set_meshlet_culling(t3_renderer *r, bool enabled) { if (r) r->tc_meshlets = enabled; }
 void t3_renderer_set_triangle_culling(t3_renderer *r, int min_triangles) { if (r) r->tc_min = min_triangles < 0 ? -1 : min_triangles; }
 /* GLES: the opaque meshes on the prepass layers drawn depth-only first, in the colour render and from its own sorted list
  * (as WebGPU's wgpu_inline_prepass): the depth programs where they draw the same depth, no colour written; the colour
@@ -4235,7 +4236,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->hook_casts = 0;
   r->stamp++;
   r->info.frame++;
-  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = r->info.instances_culled = r->info.triangle_cull_draws = r->info.triangle_cull_tested = 0;
+  r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = r->info.instances_culled = r->info.triangle_cull_draws = r->info.triangle_cull_tested = r->info.meshlets_tested = 0;
   r->info.background_tested = 0;
   r->info.prepass_alpha = 0;
   r->info.prepass_equal = 0;

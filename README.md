@@ -167,6 +167,10 @@ Chromium it matches r187's WebGPURenderer on the same adapter
 
 ## Performance
 
+[Static meshlets](docs/meshlets.md) preserve triangle order and support CPU
+frustum queries. WebGPU can also use them in the indirect triangle culling
+pass with `t3_renderer_set_meshlet_culling(renderer, true)`.
+
 First-use (compile) stalls, frame hitches and per-draw CPU cost on both
 backends have their own suite with a baseline and a regression check:
 [docs/perf.md](docs/perf.md) (`node bench/perf.mjs`).

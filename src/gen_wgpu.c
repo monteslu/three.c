@@ -85,7 +85,7 @@ struct vbuf { struct vbstore *current, *pool; uint32_t version; bool uint; uint3
                * 16-byte arena, the same fields as the index's */
               t3_wgpu *cw; uint32_t cgen, cbase, cn, cver; bool cmade;
               /* the tile spheres of triangle culling (t3_wgpu_cull_tiles), on the index (or the unindexed positions) */
-              t3_wgpu *tw; uint32_t tgen, tbase, tn, tiver, tpver, tiid, tpid, tepoch; bool tmade; };
+              t3_wgpu *tw; uint32_t tgen, tbase, tn, tiver, tpver, tiid, tpid, tepoch; bool tmade, tmesh; };
 static void arena_leave(t3_wgpu *w, uint32_t gen, uint32_t n);
 static void irec_free(struct irec *R);
 struct sampler_entry { uint32_t key; WGPUSampler s; };

@@ -5,6 +5,15 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.73 (2026-12-16)
+
+- Add [ordered meshlets](docs/meshlets.md) with a compact local index stream,
+  a bounding box hierarchy and object-space frustum queries.
+- WebGPU can opt into variable meshlets in the indirect triangle culling
+  pass. Track meshlets submitted via `t3_render_info.meshlets_tested`.
+  Existing applications retain fixed tiles. Rebuild against the new header.
+- Reject out-of-range unsigned indices when reading tile bounds.
+
 ## v0.187.72 (2026-12-14)
 
 ### Changed
