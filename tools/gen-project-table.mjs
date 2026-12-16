@@ -28,7 +28,7 @@
 // three.c's src/ on the include path, call
 //   t3_register_program_table(&mygame_gl, &mygame_wgpu);
 // before the first render, and optionally build three.c with T3_TABLE=core.
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
@@ -111,11 +111,22 @@ const ran = (what, r) => {
 };
 if (todo.length) {
   console.log(`capturing ${todo.length} state(s) into ${CACHE}`);
-  for (const pass of argv.includes('--check') ? ['', '--check'] : ['']) {
-    const gpu = argv.includes('--real-gpu') ? [] : ['--mock-gpu', join(ROOT, 'tools', 'gpu-answers.json')];
-    const r = spawnSync(process.execPath, [gen, '--states', listFile('capture', todo), '--out', CACHE, ...gpu, ...all('--extend').flatMap((f) => ['--extend', resolve(f)]), ...(pass ? [pass] : [])], { stdio: 'inherit' });
-    ran(`tools/gen-programs.mjs${pass ? ' ' + pass : ''} (${todo.length} state(s))`, r);
-  }
+  // gen-programs --check already compares two independent captures. Stage
+  // both backends until the entire batch passes to keep failed runs out of
+  // the cache. The JSON files are the cache markers, so publish those last.
+  const stage = mkdtempSync(join(CACHE, '.capture-'));
+  const gpu = argv.includes('--real-gpu') ? [] : ['--mock-gpu', join(ROOT, 'tools', 'gpu-answers.json')];
+  let r;
+  try {
+    r = spawnSync(process.execPath, [gen, '--states', listFile('capture', todo), '--out', stage, ...gpu,
+      ...all('--extend').flatMap(f => ['--extend', resolve(f)]), ...(argv.includes('--check') ? ['--check'] : [])],
+      { stdio: 'inherit' });
+    if (r.status === 0) {
+      const files = readdirSync(stage).sort((a, b) => Number(a.endsWith('.json')) - Number(b.endsWith('.json')));
+      for (const file of files) renameSync(join(stage, file), join(CACHE, file));
+    }
+  } finally { rmSync(stage, { recursive: true, force: true }); }
+  ran(`tools/gen-programs.mjs (${todo.length} state(s))`, r);
 }
 const r = spawnSync(process.execPath, [join(ROOT, 'tools', 'emit-programs.mjs'), '--in', CACHE, '--states', listFile('table', states), '--table', NAME, '--out', OUT], { stdio: 'inherit' });
 ran(`tools/emit-programs.mjs (${states.length} state(s))`, r);

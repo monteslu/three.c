@@ -120,7 +120,11 @@ renderer picks the program for each draw by material kind, features and
 light counts. [docs/r187-renderer.md](docs/r187-renderer.md) explains the
 pipeline, the state names, how to add a state and how an application builds
 its own table (`tools/gen-project-table.mjs`, `t3_register_program_table`,
-three.c built with `T3_TABLE=core`). Built with `T3_BUILDER=1`, three.c also
+three.c built with `T3_TABLE=core`). Project tables capture up to four
+mock-device jobs concurrently by default. Set `T3_CAPTURE_JOBS=1` to
+limit them to one process at a time.
+
+Built with `T3_BUILDER=1`, three.c also
 carries three.js itself in an embedded QuickJS and builds a state no table
 has on first use, the same program the tables would hold. When it builds a
 WebGPU program, three.c moves the fragment program's statements whose

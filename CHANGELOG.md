@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.74 (2026-12-16)
+
+- Generate shader tables concurrently on mock devices. Set `T3_CAPTURE_JOBS`
+  to tune the number of workers. Real devices keep serial execution.
+- Checked project tables compare two independent captures per state and
+  backend, eliminating a redundant third capture. Failed batches no longer
+  leave unverified entries for the next build to reuse.
+
 ## v0.187.73 (2026-12-16)
 
 - Add [ordered meshlets](docs/meshlets.md) with a compact local index stream,

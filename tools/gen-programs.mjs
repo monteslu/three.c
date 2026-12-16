@@ -19,7 +19,10 @@
 import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { availableParallelism } from 'node:os';
+const runChild = promisify(execFile);
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 export const THREE_VERSION = '0.187.0';
@@ -135,9 +138,8 @@ const log = (s) => process.stdout.write(s + '\n');
 // was captured before it. The parent only orchestrates.
 const self = fileURLToPath(import.meta.url);
 // the probe world's and --check's second captures: scratch under --out (not
-// the system temp dir), removed at exit. No signal handler: the capture loop
-// is synchronous, so one would only run after the whole run (a SIGTERM would
-// wait for it); a killed run's scratch is removed by the next run instead.
+// the system temp dir), removed at exit. A killed run's scratch is
+// removed by the next run instead.
 const scratch = join(opt.out, `.scratch-${process.pid}`);
 process.on('exit', () => rmSync(scratch, { recursive: true, force: true }));
 if (!opt.single) for (const d of existsSync(opt.out) ? readdirSync(opt.out) : []) {
@@ -147,22 +149,25 @@ if (!opt.single) for (const d of existsSync(opt.out) ? readdirSync(opt.out) : []
   try { process.kill(+pid, 0); } catch (e) { alive = e.code === 'EPERM'; }
   if (!alive) rmSync(join(opt.out, d), { recursive: true, force: true });
 }
-function captureInChild(state, be, out, extraEnv = {}) {
-  const r = spawnSync(process.execPath, [self, '--states', state, '--backend', be, '--out', out, '--single', ...(opt.extend || []).flatMap((f) => ['--extend', f])], { encoding: 'utf8', env: { ...process.env, ...extraEnv, GEN_ALLOW_UNCOVERED: '1' }, maxBuffer: 64 << 20 });
-  if (r.status !== 0) throw new Error(`capture ${state} ${be} failed: ${(r.stderr || '').slice(-500)}`);
-  return (r.stdout || '').split('\n').filter((l) => l.startsWith(state + ' ')).join('\n');
+async function captureInChild(state, be, out, extraEnv = {}) {
+  try {
+    const r = await runChild(process.execPath, [self, '--states', state, '--backend', be, '--out', out, '--single', ...(opt.extend || []).flatMap((f) => ['--extend', f])], { encoding: 'utf8', env: { ...process.env, ...extraEnv, GEN_ALLOW_UNCOVERED: '1' }, maxBuffer: 64 << 20 });
+    return (r.stdout || '').split('\n').filter((l) => l.startsWith(state + ' ')).join('\n');
+  } catch (e) {
+    throw new Error(`capture ${state} ${be} failed: ${(e.stderr || e.stdout || e.message).slice(-500)}`);
+  }
 }
 // capture + the probe world: uncovered uniforms whose bytes are the same in both
 // worlds are constants (recorded with their bytes), the rest must be explained
-function captureFull(state, be, out) {
-  const line = captureInChild(state, be, out);
+async function captureFull(state, be, out) {
+  const line = await captureInChild(state, be, out);
   const jf = join(out, `${state}.${be}.json`);
   const j = JSON.parse(readFileSync(jf, 'utf8'));
   let pj = null;
   if (j.uncovered.length) {
     const tmp = join(scratch, 'probe');
     mkdirSync(tmp, { recursive: true });
-    captureInChild(state, be, tmp, { GEN_PROBE: '1' });
+    await captureInChild(state, be, tmp, { GEN_PROBE: '1' });
     pj = JSON.parse(readFileSync(join(tmp, `${state}.${be}.json`), 'utf8'));
   }
   core.mergeProbe(j, pj);
@@ -170,11 +175,13 @@ function captureFull(state, be, out) {
   if (j.unexplained.length && !process.env.GEN_ALLOW_UNCOVERED) throw new Error(`${state}/${be}: uniforms that change with the renderer and have no property: ${j.unexplained.map((u) => `${u.group}.${u.name}:${u.type}@${u.offset}`).join(' ')}`);
   return line + (j.unexplained.length ? ` (UNEXPLAINED: ${j.unexplained.map((u) => u.group + '.' + u.name).join(' ')})` : '') + (j.constants.length ? ` [${j.constants.length} constants]` : '');
 }
-for (const state of states) for (const be of backends) {
+async function generate(state, be) {
+  const messages = [];
+  const log = (line) => messages.push(line);
   const base = join(opt.out, `${state}.${be}`);
   const files = {};
   if (!opt.single) {
-    const line = captureFull(state, be, opt.out);
+    const line = await captureFull(state, be, opt.out);
     log(line);
     if (/missing:|UNEXPLAINED/.test(line)) failures++;
     for (const suffix of ['vert', 'frag', 'json']) if (existsSync(`${base}.${suffix}`)) files[`${base}.${suffix}`] = readFileSync(`${base}.${suffix}`, 'utf8');
@@ -187,20 +194,45 @@ for (const state of states) for (const be of backends) {
     const nu = a.out.groups.reduce((n, g) => n + g.bindings.length, 0);
     log(`${state.padEnd(26)} ${be.padEnd(4)} stages ${a.out.stages.join('+')}, ${a.out.groups.length} groups / ${nu} bindings, props ${Object.keys(a.out.properties).length - a.missing.length}/${Object.keys(a.out.properties).length} found${a.missing.length ? ' (missing: ' + a.missing.join(' ') + ')' : ''}`);
     if (a.missing.length) failures++;
-    continue;
+    return messages;
   }
   if (opt.check) {
     // a second capture in a FRESH process (the node renderer numbers its
     // uniforms per process, so two captures in one process differ by design)
     const tmp = join(scratch, 'check');
     mkdirSync(tmp, { recursive: true });
-    captureFull(state, be, tmp);
+    await captureFull(state, be, tmp);
     for (const f of Object.keys(files)) {
       const g = join(tmp, f.slice(opt.out.length + 1));
       if (!existsSync(g) || readFileSync(g, 'utf8') !== files[f]) { log(`NONDETERMINISTIC ${state} ${be}: ${f.slice(opt.out.length + 1)}`); failures++; }
     }
   }
+  return messages;
 }
+
+// Only mock captures run concurrently. Device recordings share a file and
+// real renderers retain their original one-process-at-a-time behavior.
+const tasks = [...new Set(states)].flatMap(state => backends.map(be => [state, be]));
+const jobs = GPU_MODE === 'mock' && !opt.single
+  ? Number(process.env.T3_CAPTURE_JOBS ?? Math.min(4, availableParallelism())) : 1;
+if (!Number.isInteger(jobs) || jobs < 1 || jobs > 32) throw Error('T3_CAPTURE_JOBS must be 1..32');
+let next = 0, printed = 0, error;
+const results = new Map();
+async function worker() {
+  while (!error && next < tasks.length) {
+    const index = next++;
+    try {
+      results.set(index, await generate(...tasks[index]));
+      // Preserve the serial log order even when a later job finishes first.
+      while (results.has(printed)) {
+        for (const line of results.get(printed)) log(line);
+        results.delete(printed++);
+      }
+    } catch (e) { error ??= e; }
+  }
+}
+await Promise.all(Array.from({length:Math.min(jobs, tasks.length)}, worker));
+if (error) throw error;
 // the DFG LUT (r187's precomputed BRDF scale/bias, 16x16 RG16F, bound by the
 // standard/physical programs as "dfg_lut"): its data is a literal in the
 // package source, copied out as is

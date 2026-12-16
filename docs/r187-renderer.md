@@ -40,7 +40,12 @@ buffers are searched for each value. Then:
   for the object at hand when the program is built.
 
 `--check` captures every state twice in fresh processes and fails if
-anything differs.
+anything differs. For mock devices, generation defaults to the smaller
+of four jobs or the available parallelism. Each job processes one state
+and backend at a time. Set `T3_CAPTURE_JOBS` to an integer from 1 to 32
+to control concurrency per generator. Count each generator separately
+when building several project tables at once. Device recordings and real
+GPU captures run serially. Log lines stay in state and backend order.
 
 `tools/emit-programs.mjs` turns the captures into `src/gen/programs_gl.c`,
 `src/gen/programs_wgpu.c` and `src/gen/programs.h`, plus r187's DFG lookup
@@ -110,6 +115,9 @@ draws other combinations, or wants a smaller binary, builds its own:
 - `--missing` merges logs of states a run could not draw into the list. A
   native build writes that log with `T3_MISSING_LOG=<file>`; a cart can collect
   `t3_renderer_generated_missing`.
+- With `--check`, each new state gets two independent captures per backend.
+  Only a successful batch enters the cache. A failed comparison leaves
+  previous cache entries intact and the new states eligible for retry.
 - Captures are cached, so a rerun only captures new states. Capturing needs
   Node and three.c's `npm install`, but no GPU: it runs on a mock device that
   answers three.js's capability queries the way the recorded real devices did
