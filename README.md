@@ -179,6 +179,8 @@ frustum queries. WebGPU can also use them in the indirect triangle culling
 pass with `t3_renderer_set_meshlet_culling(renderer, true)`. When a camera
 has conservative depth, [hierarchical occlusion](docs/meshlets.md#reject-hidden-parts-of-a-mesh)
 can also skip hidden sections of partly visible meshes.
+[Pixel-budget LOD](docs/meshlets.md#pick-a-level-by-projected-error)
+selects detail independently for each viewport using local simplification errors.
 
 First-use (compile) stalls, frame hitches and per-draw CPU cost on both
 backends have their own suite with a baseline and a regression check:

@@ -5,6 +5,15 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.78 (2026-12-17)
+
+- Added optional [screen-space error selection](docs/meshlets.md#pick-a-level-by-projected-error)
+  for LOD objects, including orthographic cameras and multiple viewports.
+  Distance selection remains the default.
+- The WebGPU indirect draw pass scans up to 512 tile counts per workgroup
+  iteration. Four consecutive counts per lane and alternating shared arrays
+  preserve index order while reducing workgroup barriers.
+
 ## v0.187.77 (2026-12-17)
 
 - Added optional WebGPU [meshlet occlusion](docs/meshlets.md#reject-hidden-parts-of-a-mesh).

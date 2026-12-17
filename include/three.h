@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.77"
+#define T3_VERSION "0.187.78"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -961,11 +961,30 @@ t3_sprite *t3_sprite_new(t3_material *m);
  * camera's distance (lod.update) unless auto_update is off */
 typedef struct t3_lod {
   t3_object base;
-  struct { t3_object *object; float distance; } *levels; /* objects are children */
+  struct { t3_object *object; float distance, error; } *levels; /* objects are children */
   int level_count, _level_cap;
   bool auto_update;         /* true */
   int current_level;        /* lod.getCurrentLevel() */
+  bool screen_error;
+  t3_sphere bounds;
+  float budget_px, error_px;
 } t3_lod;
+typedef struct t3_lod_projection {
+  float pixels;
+  t3_vec3 forward;
+  bool ortho;
+} t3_lod_projection;
+/* Pixels per world unit using a shared projection and a world sphere.
+ * delta = centre - eye, distance = length(delta). Perspective spheres
+ * crossing the eye return infinity, so keep the original geometry. */
+t3_lod_projection t3_lod_lens(const t3_camera *camera, float viewport_height);
+float t3_lod_pixels(const t3_lod_projection *lens, t3_vec3 delta, float radius, float distance);
+/* Set after adding levels. Errors in local units start at zero and are
+ * nondecreasing in distance order. NULL restores distance selection.
+ * The local bounding sphere must enclose every level. */
+bool t3_lod_set_errors(t3_lod *lod, t3_sphere bounds, const float *errors, int count, float budget_px);
+void t3_lod_update_view(t3_lod *lod, const t3_camera *camera, float viewport_height);
+#define T3_LOD_SCREEN_ERROR 1
 t3_lod *t3_lod_new(void);
 /* lod.addLevel(object, distance): adds object as a child */
 void t3_lod_add_level(t3_lod *lod, void *object, float distance);

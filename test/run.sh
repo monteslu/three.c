@@ -12,6 +12,8 @@ run() { local name=$1; shift; if "$@"; then echo "ok    $name"; else echo "FAIL 
 run test_math ./build/test/test_math
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_meshlets.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_meshlets
 run test_meshlets ./build/test/test_meshlets
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_lod_screen.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_lod_screen
+run test_lod_screen ./build/test/test_lod_screen
 "$CC" -std=c99 -O2 -I src test/test_wgpu_write.c -o build/test/test_wgpu_write
 run test_wgpu_write ./build/test/test_wgpu_write
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -ffunction-sections -fdata-sections -I include -I src \
@@ -124,7 +126,7 @@ run test_gltf_materials_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_glt
   src/{math,core,geometry,curves,animation,raycaster,loaders,gltf,renderer,backend_gles,gen_program}.c \
   src/gen/programs_gl.c src/gen/programs_dfg.c -w -lGLESv2 -lm -o build/test/test_free
 run test_free ./build/test/test_free
-for t in test_backend_seam test_shared_geometry test_instance_color test_gl_transmission_fbo test_extension test_vertex_color_rgba test_blend_modes test_shadow_cutout test_render_transparent test_scissor_forget; do
+for t in test_backend_seam test_shared_geometry test_instance_color test_gl_transmission_fbo test_extension test_vertex_color_rgba test_blend_modes test_shadow_cutout test_lod_views test_render_transparent test_scissor_forget; do
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src "test/$t.c" build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o "build/test/$t"
   run "$t" env EGL_PLATFORM=surfaceless "./build/test/$t"
 done
@@ -754,7 +756,7 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     && grep -q "FAIL  WebGPU: the dropped texture draws the kept texture's picture" build/test/test_texture_on_update_control.log; then echo "ok    test_texture_on_update_control"
   else echo "FAIL  test_texture_on_update_control (the control passed)"; fail=1; fi
   # Shared device setup and readback on both backends.
-  for t in test_blend_modes test_shadow_cutout; do
+  for t in test_blend_modes test_shadow_cutout test_lod_views; do
     exe=build/test/${t}_wgpu
     "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/"$t".c \
       build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o "$exe"

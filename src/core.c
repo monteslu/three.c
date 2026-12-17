@@ -705,6 +705,9 @@ void t3_lod_add_level(t3_lod *lod, void *object, float distance) {
   memmove(lod->levels + at + 1, lod->levels + at, (size_t)(lod->level_count - at) * sizeof *lod->levels);
   lod->levels[at].object = object;
   lod->levels[at].distance = distance;
+  lod->levels[at].error = 0;
+  lod->screen_error = false;
+  lod->error_px = 0;
   lod->level_count++;
   t3_object_add(&lod->base, object);
 }
@@ -718,6 +721,7 @@ t3_object *t3_lod_get_object_for_distance(const t3_lod *lod, float distance) {
 }
 
 void t3_lod_update(t3_lod *lod, const t3_camera *camera) {
+  lod->error_px = 0;
   int n = lod->level_count;
   if (n <= 1) return;
   t3_vec3 a = t3_mat4_get_position(&camera->base.matrix_world), b = t3_mat4_get_position(&lod->base.matrix_world);
@@ -734,6 +738,73 @@ void t3_lod_update(t3_lod *lod, const t3_camera *camera) {
   }
   lod->current_level = i - 1;
   for (; i < n; i++) lod->levels[i].object->visible = false;
+}
+
+t3_lod_projection t3_lod_lens(const t3_camera *camera, float height) {
+  const float *m = camera->base.matrix_world.e;
+  return (t3_lod_projection){
+    fabsf(camera->projection_matrix.e[5]) * height * 0.5f,
+    t3_vec3_normalize((t3_vec3){ -m[8], -m[9], -m[10] }),
+    camera->base.type == T3_ORTHOGRAPHIC_CAMERA
+  };
+}
+
+float t3_lod_pixels(const t3_lod_projection *lens, t3_vec3 d, float radius, float distance) {
+  if (lens->ortho) return lens->pixels;
+  /* The largest singular value of the perspective divide's derivative
+   * is length(position) / depth^2. Bound both terms over the sphere. */
+  float z = t3_vec3_dot(d, lens->forward) - radius;
+  if (!(z > 0)) return INFINITY;
+  return lens->pixels * fmaxf(distance + radius, z) / (z * z);
+}
+
+bool t3_lod_set_errors(t3_lod *lod, t3_sphere bounds, const float *errors, int count, float budget) {
+  if (!lod) return false;
+  if (!errors) {
+    lod->screen_error = false;
+    lod->error_px = 0;
+    return true;
+  }
+  if (count < 1 || count != lod->level_count || errors[0] != 0 ||
+      !isfinite(bounds.radius) || bounds.radius < 0 || !isfinite(budget) || budget < 0 ||
+      !isfinite(bounds.center.x) || !isfinite(bounds.center.y) || !isfinite(bounds.center.z)) return false;
+  for (int i = 1; i < count; i++) if (!isfinite(errors[i]) || errors[i] < errors[i-1]) return false;
+  for (int i = 0; i < count; i++) lod->levels[i].error = errors[i];
+  lod->bounds = bounds;
+  lod->budget_px = budget;
+  lod->error_px = 0;
+  lod->screen_error = true;
+  return true;
+}
+
+/* A bound on the largest singular value, exact for orthogonal axes.
+ * Parent scale followed by child rotation can shear a world matrix. */
+static float lod_scale(const float *m) {
+  float peak = 0;
+  for (int i = 0; i < 3; i++) {
+    float sum = 0;
+    for (int j = 0; j < 3; j++)
+      sum += fabsf(m[4*i]*m[4*j] + m[4*i+1]*m[4*j+1] + m[4*i+2]*m[4*j+2]);
+    peak = fmaxf(peak, sum);
+  }
+  return sqrtf(peak);
+}
+
+void t3_lod_update_view(t3_lod *lod, const t3_camera *camera, float height) {
+  if (!lod->screen_error) { t3_lod_update(lod, camera); return; }
+  const t3_mat4 *world = &lod->base.matrix_world;
+  float scale = lod_scale(world->e);
+  t3_vec3 delta = t3_vec3_sub(t3_vec3_apply_mat4(lod->bounds.center, world),
+                              t3_mat4_get_position(&camera->base.matrix_world));
+  t3_lod_projection lens = t3_lod_lens(camera, height);
+  float px = scale * t3_lod_pixels(&lens, delta, lod->bounds.radius * scale, t3_vec3_length(delta));
+  int selected = 0;
+  if (height > 0 && isfinite(px)) {
+    for (int i = 1; i < lod->level_count && lod->levels[i].error * px <= lod->budget_px; i++) selected = i;
+  }
+  lod->current_level = selected;
+  lod->error_px = selected ? lod->levels[selected].error * px : 0;
+  for (int i = 0; i < lod->level_count; i++) lod->levels[i].object->visible = i == selected;
 }
 
 /* ── SkeletonHelper ──────────────────────────────────────────────── */

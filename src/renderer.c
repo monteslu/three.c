@@ -263,7 +263,7 @@ struct t3_renderer {
   const t3_camera *ext_cam;   /* the camera of the draw an extension hook fills (t3_extension_camera) */
 
   /* renderer.setViewport / setScissor / autoClear */
-  int view_x, view_y, view_w, view_h;
+  int view_x, view_y, view_w, view_h, lod_height;
   int sc_x, sc_y, sc_w, sc_h;
   bool scissor_test, auto_clear;
   const t3_fog *fog;           /* the scene being rendered's fog, or NULL */
@@ -2334,7 +2334,7 @@ T3_HOT static void push_mesh_item(t3_renderer *r, t3_object *o, t3_geometry *g, 
  * test's answer if the caller has it (1 / 0), or -1 to test here. */
 /* an LOD's level pick, out of the per-object loop's way */
 __attribute__((noinline)) static void project_lod(t3_renderer *r, t3_object *o) {
-  if (((t3_lod *)o)->auto_update) t3_lod_update((t3_lod *)o, r->camera);
+  if (((t3_lod *)o)->auto_update) t3_lod_update_view((t3_lod *)o, r->camera, (float)r->lod_height);
 }
 
 T3_HOT static void project_one(t3_renderer *r, t3_object *o, int in_frustum) {
@@ -4261,6 +4261,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
       struct mv_view *v = &r->mv[k];
       v->cam = ac->cameras[k];
       v->o0 = k ? r->mv[k - 1].o1 : 0, v->t0 = k ? r->mv[k - 1].t1 : 0;
+      r->lod_height = ac->viewports[k][3];
       view_lists(r, scene, ac->cameras[k], v->o0, v->t0);
       v->o1 = r->opaque.n, v->t1 = r->transparent.n;
       memcpy(v->vp, ac->viewports[k], sizeof v->vp);
@@ -4271,6 +4272,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
     if (r->inst_n && !r->wgpu) upload_if_changed(&r->inst_vbo, r->inst, r->inst_n * INST_FLOATS, &r->prev_inst, &r->prev_inst_n, &r->prev_cap);
     cam = ac->cameras[0];
   } else {
+    r->lod_height = r->target ? r->target->viewport[3] : r->view_h;
     view_lists(r, scene, cam, 0, 0);
   }
   /* r187 _renderTransparents: double-sided transmissive objects draw their back

@@ -78,3 +78,34 @@ hide newly visible surfaces. Leave the switch off for unreliable grids.
 depth data. It does not count rejections. Run `test_triangle_cull` with
 `T3_TEST_MESHLETS=1` to check the actual indirect counts and pixel equality
 for a partly covered mesh, an opening, camera travel and a camera mismatch.
+
+## Pick a level by projected error
+
+From v0.187.78, `t3_lod` can use a pixel budget. Add child objects in
+distance order as usual. Supply their simplification errors in local units,
+starting with zero for the original mesh. Use one sphere enclosing all
+levels in the parent LOD's coordinates.
+
+```c
+float errors[] = { 0, 0.01f, 0.04f };
+t3_sphere bounds = { { 0, 0, 0 }, 2.0f };
+bool configured = t3_lod_set_errors(lod, bounds, errors, 3, 1.0f);
+```
+
+The setter copies the errors. A wrong count, descending error, negative
+budget or nonfinite input leaves the old configuration intact. Adding a
+level invalidates the table. Passing NULL for the errors restores distance
+selection. `t3_lod_update` still explicitly selects by distance.
+
+At render time each view selects the coarsest level within budget.
+`current_level` and `error_px` report the last selection. The projection
+uses the actual viewport height, including render targets and ArrayCamera
+subviews. Orthographic scale is independent of camera distance. Perspective
+scale accounts for silhouette motion at the edge of the screen, and a
+sphere reaching the eye keeps full detail. As with any simplification
+budget, this depends on accurate bounds and error estimates.
+
+With automatic updates disabled, update world matrices first and call
+`t3_lod_update_view(lod, camera, height)`. For your own cluster hierarchy
+compute `t3_lod_lens` once per view and call `t3_lod_pixels` for each
+world-space sphere. Multiply the returned scale by world-space error.
