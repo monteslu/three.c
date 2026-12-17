@@ -5,6 +5,15 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.84 (2026-12-17)
+
+- Added [2D compressed textures](docs/r187-renderer.md#block-compressed-textures)
+  on GLES and WebGPU. Material maps can use BC3, BC4, BC5 or BC7 with
+  supplied mipmaps. Core WebGPU can change the color space of BC3 and BC7
+  maps after the CPU copy is released.
+- Both compressed texture constructors check dimensions, mip counts and
+  input length before allocating or copying blocks.
+
 ## v0.187.83 (2026-12-17)
 
 - Added [per-render GPU timings](docs/perf.md#per-render-gpu-timing) on

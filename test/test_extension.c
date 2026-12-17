@@ -249,6 +249,33 @@ int main(int argc, char **argv) {
 
   static uint8_t plain[W * H * 4], full[W * H * 4], scaled[W * H * 4], red[W * H * 4], back[W * H * 4];
   t3_renderer *r = renderer();
+  if (t3_renderer_texture_format_supported(r, T3_RGBA_BPTC_FORMAT)) {
+    /* BC7 blocks for (40,220,120,255), including the 2x2 and 1x1 tail. */
+    uint8_t mip[48], flat[64];
+    const uint8_t block[16] = { 0x20, 0x80, 0x5e, 0xf9, 0xbf, 0xf9, 0xff, 0xff, 0xaf, 0xaa, 0xaa, 0xaa };
+    for (int i = 0; i < 3; i++) memcpy(mip + 16 * i, block, 16);
+    for (int i = 0; i < 16; i++) memcpy(flat + 4 * i, (uint8_t[]){40, 220, 120, 255}, 4);
+    CHECK(!t3_compressed_texture_new(4, 4, T3_RGBA_BPTC_FORMAT, 3, mip, 47), "short BC7 tail accepted");
+    CHECK(!t3_compressed_texture_new(4, 4, T3_RGBA_BPTC_FORMAT, 4, NULL, 64), "extra mip accepted");
+    t3_texture *bc = t3_compressed_texture_new(4, 4, T3_RGBA_BPTC_FORMAT, 3, mip, sizeof mip);
+    t3_texture *ref = t3_data_texture_new(4, 4, flat);
+    CHECK(bc && !bc->depth && bc->compressed_levels == 3, "2D compressed texture fields");
+    ref->mag_filter = T3_LINEAR; ref->min_filter = T3_LINEAR_MIPMAP_LINEAR; ref->generate_mipmaps = true;
+    for (int i = 0; i < 3; i++) {
+      ref->color_space = bc->color_space = i == 1 ? T3_SRGB_COLOR_SPACE : T3_NO_COLOR_SPACE;
+      ref->version++; bc->version++;
+      t3_material_set_map(mat, ref); render(r, plain);
+      t3_material_set_map(mat, bc); render(r, full);
+      CHECK(!differ(plain, full, 0, W), "BC7 2D texture differs from RGBA8 on pass %d", i);
+      if (!i) memcpy(back, full, sizeof back);
+      if (i == 1) CHECK(differ(back, full, 0, W) > 100, "BC7 colour space did not change");
+#ifdef T3_WGPU
+      if (!i && !compat) { free(bc->pixels); bc->pixels = NULL; }
+#endif
+    }
+    t3_material_set_map(mat, map);
+    t3_release(bc); t3_release(ref);
+  }
   render(r, plain);   /* the material without the extension */
   CHECK(t3_renderer_info(r)->skipped == 0, "the plain material skipped %u draws (%s)", t3_renderer_info(r)->skipped, t3_renderer_generated_missing(r) ? t3_renderer_generated_missing(r) : "");
 

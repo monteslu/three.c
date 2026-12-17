@@ -2268,7 +2268,7 @@ answer:
   out->n = R->n;
   return true;
 }
-struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers; bool is3d;
+struct tex { WGPUTexture t; WGPUTextureView v, v0; uint32_t version; int w, h; WGPUTextureFormat fmt; uint32_t levels, layers; bool is3d, bc_array;
              bool borrowed_t, borrowed_v; /* t3_texture_adopt_wgpu: the embedder's texture / view, not released here */ };
 /* GPUTextureFormat of an integer format and type (WebGPUTextureUtils.getFormat), 0 for none */
 static WGPUTextureFormat integer_format(const t3_texture *t) {
@@ -2316,26 +2316,39 @@ static void tex_recolor(t3_wgpu *w, t3_texture *t, struct tex *x, WGPUTextureFor
   x->fmt = fmt;
   (void)t;
 }
-/* a CompressedArrayTexture: its levels as given, in the BC format (the device has texture-compression-bc) */
-static WGPUTextureView compressed_array(t3_wgpu *w, t3_texture *t, struct tex *x) {
-  bool srgb = t->color_space == T3_SRGB_COLOR_SPACE;
-  WGPUTextureFormat fmt = t->format == T3_RGBA_BPTC_FORMAT ? (srgb ? WGPUTextureFormat_BC7RGBAUnormSrgb : WGPUTextureFormat_BC7RGBAUnorm)
-                        : t->format == T3_RGBA_S3TC_DXT5_FORMAT ? (srgb ? WGPUTextureFormat_BC3RGBAUnormSrgb : WGPUTextureFormat_BC3RGBAUnorm)
-                        : t->format == T3_RED_RGTC1_FORMAT ? WGPUTextureFormat_BC4RUnorm : WGPUTextureFormat_BC5RGUnorm;
-  uint32_t levels = (uint32_t)t->compressed_levels, layers = (uint32_t)t->depth;
-  if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers) {
+/* CompressedTexture and CompressedArrayTexture share the mip data layout.
+ * A single-layer array still needs a different binding from a 2D texture. */
+static WGPUTextureFormat bc_format(const t3_texture *t, bool srgb) {
+  return t->format == T3_RGBA_BPTC_FORMAT ? (srgb ? WGPUTextureFormat_BC7RGBAUnormSrgb : WGPUTextureFormat_BC7RGBAUnorm)
+       : t->format == T3_RGBA_S3TC_DXT5_FORMAT ? (srgb ? WGPUTextureFormat_BC3RGBAUnormSrgb : WGPUTextureFormat_BC3RGBAUnorm)
+       : t->format == T3_RED_RGTC1_FORMAT ? WGPUTextureFormat_BC4RUnorm : WGPUTextureFormat_BC5RGUnorm;
+}
+
+static void bc_view(struct tex *x, WGPUTextureFormat fmt) {
+  if (x->v) { wgpuTextureViewRelease(x->v); view_epoch++; }
+  WGPUTextureViewDescriptor vd = { .format = fmt,
+    .dimension = x->bc_array ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D,
+    .mipLevelCount = x->levels, .arrayLayerCount = x->layers, .aspect = WGPUTextureAspect_All };
+  x->v = wgpuTextureCreateView(x->t, &vd);
+  x->fmt = fmt;
+}
+
+static WGPUTextureView compressed_texture(t3_wgpu *w, t3_texture *t, struct tex *x) {
+  bool srgb = t->color_space == T3_SRGB_COLOR_SPACE, array = t->depth > 0;
+  WGPUTextureFormat fmt = bc_format(t, srgb), alt = bc_format(t, !srgb);
+  uint32_t levels = (uint32_t)t->compressed_levels, layers = array ? (uint32_t)t->depth : 1;
+  if (!x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers || x->bc_array != array) {
     if (!x) { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); t->_wgpu = x; }
-    else { wgpuTextureViewRelease(x->v); wgpuTextureRelease(x->t); view_epoch++; }
+    else { wgpuTextureRelease(x->t); }
     WGPUTextureBindingViewDimension bvd = { .chain = { .sType = WGPUSType_TextureBindingViewDimension },
-                                            .textureBindingViewDimension = WGPUTextureViewDimension_2DArray };
+      .textureBindingViewDimension = array ? WGPUTextureViewDimension_2DArray : WGPUTextureViewDimension_2D };
     WGPUTextureDescriptor d = { .nextInChain = &bvd.chain, .usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst,
       .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)t->width, (uint32_t)t->height, layers }, .format = fmt,
       .mipLevelCount = levels, .sampleCount = 1 };
+    if (!array && alt != fmt && !t3_wgpu_compat(w)) { d.viewFormatCount = 1; d.viewFormats = &alt; }
     x->t = wgpuDeviceCreateTexture(w->dev, &d);
-    WGPUTextureViewDescriptor vd = { .format = fmt, .dimension = WGPUTextureViewDimension_2DArray, .mipLevelCount = levels,
-                                     .arrayLayerCount = layers, .aspect = WGPUTextureAspect_All };
-    x->v = wgpuTextureCreateView(x->t, &vd);
-    x->w = t->width; x->h = t->height; x->fmt = fmt; x->levels = levels; x->layers = layers; x->is3d = false;
+    x->w = t->width; x->h = t->height; x->levels = levels; x->layers = layers; x->is3d = false; x->bc_array = array;
+    bc_view(x, fmt);
   }
   size_t bb = t3_texture_block_bytes(t->format), off = 0;
   const uint32_t bs = 4;
@@ -2365,6 +2378,10 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
   if (x && (x->version == t->version || !t->pixels)) {
     x->version = t->version;
     /* (an uploaded texture's pixels dropped by its onUpdate: a colour space change is followed on the GPU) */
+    if (t->compressed_levels && !t->depth && !t->pixels) {
+      WGPUTextureFormat want = bc_format(t, t->color_space == T3_SRGB_COLOR_SPACE);
+      if (want != x->fmt && !t3_wgpu_compat(w)) bc_view(x, want);
+    }
     bool rgba8 = x->fmt == WGPUTextureFormat_RGBA8Unorm || x->fmt == WGPUTextureFormat_RGBA8UnormSrgb;
     if (rgba8 && !t->pixels && !t->is_cube && t->depth == 0 && x->layers == 1 && !x->borrowed_t) {
       WGPUTextureFormat want = t->color_space == T3_SRGB_COLOR_SPACE ? WGPUTextureFormat_RGBA8UnormSrgb : WGPUTextureFormat_RGBA8Unorm;
@@ -2373,7 +2390,7 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
     return x->v;
   }
   if (!t->pixels) return x ? x->v : NULL;
-  if (t->compressed_levels > 0) return compressed_array(w, t, x);
+  if (t->compressed_levels > 0) return compressed_texture(w, t, x);
   bool srgb = t->color_space == T3_SRGB_COLOR_SPACE;
   bool half = t->type == T3_HALF_FLOAT_TYPE, flt = t->type == T3_FLOAT_TYPE;
   bool integer = t->format == T3_RED_INTEGER_FORMAT || t->format == T3_RG_INTEGER_FORMAT || t->format == T3_RGBA_INTEGER_FORMAT;

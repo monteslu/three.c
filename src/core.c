@@ -327,9 +327,26 @@ size_t t3_texture_block_bytes(t3_texture_format format) {
   default: return 0;
   }
 }
+t3_texture *t3_compressed_texture_new(int w, int h, t3_texture_format format, int levels, const void *data, size_t bytes) {
+  t3_texture *t = t3_compressed_array_texture_new(w, h, 1, format, levels, data, bytes);
+  if (t) t->depth = 0;
+  return t;
+}
 t3_texture *t3_compressed_array_texture_new(int w, int h, int depth, t3_texture_format format, int levels, const void *data, size_t bytes) {
-  if (!t3_texture_block_bytes(format) || w <= 0 || h <= 0 || depth <= 0 || levels <= 0) return NULL;
-  t3_texture *t = t3_data_texture_new(w, h, NULL);
+  size_t block = t3_texture_block_bytes(format);
+  if (!block || w <= 0 || h <= 0 || w % 4 || h % 4 || depth <= 0 || levels <= 0) return NULL;
+  size_t left = bytes;
+  for (int l = 0, x = w, y = h; l < levels; l++) {
+    size_t cols = ((size_t)x + 3) / 4, rows = ((size_t)y + 3) / 4;
+    if (left / block / cols / rows < (size_t)depth) return NULL;
+    left -= block * cols * rows * (size_t)depth;
+    if (x == 1 && y == 1 && l + 1 < levels) return NULL;
+    x = x > 1 ? x / 2 : 1;
+    y = y > 1 ? y / 2 : 1;
+  }
+  t3_texture *t = t3_data_texture_new(1, 1, NULL);
+  t->width = w;
+  t->height = h;
   t->format = format;
   t->depth = depth;
   t->compressed_levels = levels;
@@ -337,9 +354,9 @@ t3_texture *t3_compressed_array_texture_new(int w, int h, int depth, t3_texture_
   t->mag_filter = T3_LINEAR;
   t->min_filter = levels > 1 ? T3_LINEAR_MIPMAP_LINEAR : T3_LINEAR;
   free(t->pixels);
-  t->pixels = malloc(bytes ? bytes : 1);
+  t->pixels = calloc(1, bytes - left);
   T3_CHECK_ALLOC(t->pixels);
-  if (data) memcpy(t->pixels, data, bytes);
+  if (data) memcpy(t->pixels, data, bytes - left);
   return t;
 }
 

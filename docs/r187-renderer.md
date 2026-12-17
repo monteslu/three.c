@@ -6,6 +6,38 @@ those same programs by capturing them from three.js itself and turning them
 into C tables. This document covers how the tables are made, how the
 renderer uses them, and what is specific to WebGPU.
 
+## Block-compressed textures
+
+Use `t3_compressed_texture_new` for a regular 2D material map. Supply
+pre-encoded BC3, BC4, BC5 or BC7 blocks and check device support first.
+For example, a 4 × 4 BC7 texture with three mip levels uses 48 bytes.
+Each of the 4 × 4, 2 × 2 and 1 × 1 levels takes one 16-byte block.
+
+```c
+if (t3_renderer_texture_format_supported(renderer, T3_RGBA_BPTC_FORMAT)) {
+  t3_texture *map = t3_compressed_texture_new(4, 4, T3_RGBA_BPTC_FORMAT,
+                                              3, blocks, sizeof blocks);
+  if (map) {
+    map->color_space = T3_SRGB_COLOR_SPACE;
+    t3_material_set_map(material, map);
+    t3_release(map);
+  }
+}
+```
+
+The constructor copies the bytes. Start with dimensions divisible by four.
+Store each level in row-major block order, largest level first. The renderer
+uses the supplied mips without flipping or generating more. For array
+samplers use `t3_compressed_array_texture_new`, storing every layer of a
+level before starting the next level. Both constructors return NULL on
+short input or invalid dimensions, format or level count.
+
+Set the color space before upload. To change it later, keep the blocks and
+increment `version` after editing. On core WebGPU a 2D BC3 or BC7 texture
+can also switch between linear and sRGB views after `on_update` frees and
+clears `pixels`. Compatibility mode requires the original blocks for that
+change. See `test/test_extension.c` for a comparison against RGBA8.
+
 ## GLES program cache
 
 Call `t3_renderer_set_gl_program_cache(renderer, &cache)` before the first

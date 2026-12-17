@@ -67,7 +67,9 @@ iridescence, anisotropy, transmission with thickness and attenuation, ior
 and specular intensity / colour) with map, normalMap (tangent space, vertex
 tangents), aoMap, emissiveMap, roughnessMap, metalnessMap, alphaMap and
 lightMap, vertex colours (rgb, or rgba with the alpha ignored), transparency, alphaTest, flat shading, double and
-back sides, Texture / DataTexture / CubeTexture / DepthTexture, Box / Plane
+back sides, Texture / DataTexture / CubeTexture / DepthTexture,
+[CompressedTexture and CompressedArrayTexture](docs/r187-renderer.md#block-compressed-textures)
+on GLES and WebGPU, Box / Plane
 / Sphere / Cylinder / Cone / Torus / TorusKnot / Circle / Ring / Polyhedron
 / Icosahedron / Capsule geometry, Shape / Path / ShapeUtils / Earcut with ShapeGeometry and ExtrudeGeometry,
 geometry attributes read by name in TSL (`attribute( name )`, per vertex or an InstancedBufferAttribute per

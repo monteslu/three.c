@@ -1600,6 +1600,26 @@ static void bind_cube_texture(t3_texture *t, int unit) {
   if (t->on_update) t->on_update(t);   /* texture.onUpdate */
 }
 
+static void upload_compressed(t3_texture *t, texture_gl *tg) {
+  GLenum target = t->depth ? 0x8C1A : GL_TEXTURE_2D;
+  bool srgb = t->color_space == T3_SRGB_COLOR_SPACE && t3_get_color_management();
+  GLenum ifmt = t->format == T3_RGBA_BPTC_FORMAT ? (srgb ? 0x8E8D : 0x8E8C) : t->format == T3_RGBA_S3TC_DXT5_FORMAT ? (srgb ? 0x8C4F : 0x83F3)
+              : t->format == T3_RED_RGTC1_FORMAT ? 0x8DBB : 0x8DBD;
+  size_t bb = t3_texture_block_bytes(t->format), off = 0;
+  for (int l = 0; l < t->compressed_levels; l++) {
+    int lw = t->width >> l, lh = t->height >> l;
+    lw = lw > 0 ? lw : 1, lh = lh > 0 ? lh : 1;
+    size_t n = (size_t)((lw + 3) / 4) * (size_t)((lh + 3) / 4) * bb * (size_t)(t->depth ? t->depth : 1);
+    if (t->depth) glCompressedTexImage3D(0x8C1A, l, ifmt, lw, lh, t->depth, 0, (GLsizei)n, t->pixels + off);
+    else glCompressedTexImage2D(target, l, ifmt, lw, lh, 0, (GLsizei)n, t->pixels + off);
+    off += n;
+  }
+  glTexParameteri(target, 0x813D /* GL_TEXTURE_MAX_LEVEL */, t->compressed_levels - 1);
+  texture_params(target, t);
+  tg->version = t->version;
+  if (t->on_update) t->on_update(t);
+}
+
 /* a DataArrayTexture (uploadTexture's isDataArrayTexture branch): its layers
  * with one glTexImage3D on the unit's 2D-array target. (The unit's 2D and
  * cube bindings are their own; the array binding is not cached.) */
@@ -1612,22 +1632,7 @@ static void bind_array_texture(t3_texture *t, int unit) {
   tu_arr[unit] = tg->tex;
   tu_arr_valid |= 1u << unit;
   if (upload && t->compressed_levels > 0) {
-    /* a CompressedArrayTexture: each of its levels as given (uploadTexture's compressed branch) */
-    bool srgb = t->color_space == T3_SRGB_COLOR_SPACE && t3_get_color_management();
-    GLenum ifmt = t->format == T3_RGBA_BPTC_FORMAT ? (srgb ? 0x8E8D : 0x8E8C) : t->format == T3_RGBA_S3TC_DXT5_FORMAT ? (srgb ? 0x8C4F : 0x83F3)
-                : t->format == T3_RED_RGTC1_FORMAT ? 0x8DBB : 0x8DBD;
-    size_t bb = t3_texture_block_bytes(t->format), off = 0;
-    for (int l = 0; l < t->compressed_levels; l++) {
-      int lw = t->width >> l, lh = t->height >> l;
-      lw = lw > 0 ? lw : 1, lh = lh > 0 ? lh : 1;
-      size_t n = (size_t)((lw + 3) / 4) * (size_t)((lh + 3) / 4) * bb * (size_t)t->depth;
-      glCompressedTexImage3D(0x8C1A, l, ifmt, lw, lh, t->depth, 0, (GLsizei)n, t->pixels + off);
-      off += n;
-    }
-    glTexParameteri(0x8C1A, 0x813D /* GL_TEXTURE_MAX_LEVEL */, t->compressed_levels - 1);
-    texture_params(0x8C1A, t);
-    tg->version = t->version;
-    if (t->on_update) t->on_update(t);
+    upload_compressed(t, tg);
   } else if (upload) {
     int align = t->unpack_alignment ? t->unpack_alignment : 4;
     glPixelStorei(GL_UNPACK_ALIGNMENT, align);
@@ -1714,6 +1719,7 @@ static void bind_texture(t3_texture *t, int unit) {
    * writes it, and its storage and parameters are set up with the target */
   bool upload = tg->version != t->version && t->pixels;
   tu_bind(unit, tg->tex, upload);
+  if (upload && t->compressed_levels > 0) { upload_compressed(t, tg); return; }
   if (upload) {
     const uint8_t *px = t->pixels;
     uint8_t *tmp = NULL;

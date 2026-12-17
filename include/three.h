@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.83"
+#define T3_VERSION "0.187.84"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -214,7 +214,7 @@ typedef struct t3_texture {
    * A texture whose pixels are kept, a DataTexture an app writes into, must
    * not drop them. t3_renderer_init_texture uploads at once. */
   void (*on_update)(struct t3_texture *texture);
-  /* a CompressedArrayTexture (format one of the block-compressed ones): its mip levels in pixels (texture.mipmaps.length,
+  /* a CompressedTexture or CompressedArrayTexture (format one of the block-compressed ones): its mip levels in pixels (texture.mipmaps.length,
    * each level's layers one after another, each layer its 4 x 4 blocks row by row, the next level after it); 0 for any
    * other texture */
   int compressed_levels;
@@ -257,6 +257,10 @@ t3_texture *t3_data_texture_new_format(int w, int h, const void *data, t3_textur
  * three.js's default); sampled per layer by r187's texture(...).depth(layer).
  * Nearest filtered, no mipmaps, no flipY, as three.js makes it. */
 t3_texture *t3_data_array_texture_new(int w, int h, int depth, const void *data, t3_texture_format format, t3_texture_type type);
+/* CompressedTexture uses the same layout as one layer below, sampled as an ordinary 2D texture.
+ * Both constructors return NULL for invalid dimensions, mip counts or short buffers. */
+t3_texture *t3_compressed_texture_new(int w, int h, t3_texture_format format, int levels, const void *data, size_t bytes);
+#define T3_COMPRESSED_TEXTURE 1
 /* CompressedArrayTexture(mipmaps, w, h, depth, format): depth layers of w*h texels in a block-compressed format (BC3,
  * BC7, BC4 or BC5; w and h multiples of 4), with levels mip levels given (data: level 0's layers one after another,
  * then level 1's, each level half the size, at least one block; bytes in all). Sampled per layer as a DataArrayTexture
