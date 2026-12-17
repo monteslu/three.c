@@ -5,6 +5,15 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.76 (2026-12-17)
+
+- Alpha-tested meshes now cast cutout shadows on GLES and WebGPU. The depth
+  pass follows texture alpha, a separate grayscale mask or their product,
+  including UV transforms and changes to the cutoff.
+- Added 15 caster states for plain, instanced, skinned, morphing and batched
+  geometry. Projects using shader extensions or a second UV set should
+  [capture the additional depth states](docs/r187-renderer.md#cutout-shadows).
+
 ## v0.187.75 (2026-12-16)
 
 - Fix explicit blending on opaque materials. WebGPU now honors the requested

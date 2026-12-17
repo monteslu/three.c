@@ -19,6 +19,27 @@ GLES skips its direct sRGB shortcut if an opaque draw blends.
 `test/test_blend_modes.c` checks all modes with both values of
 `transparent` against the same expected output bytes.
 
+## Cutout shadows
+
+For a leaf card or wire fence, set `mesh->base.cast_shadow = true` and
+`material->alpha_test = 0.5f`. The shadow pass samples the alpha of `map`
+and a grayscale `alpha_map`. With both present it multiplies the two
+samples before testing against the threshold. Each map follows its own UV
+transform. Use grayscale for a separate mask since the r187 shadow shader
+reads its red channel. With a zero threshold a transparent material still
+casts a solid silhouette. This technique gives binary coverage and does
+not simulate light transmission through tinted glass.
+
+Both built-in tables include `depth+map+atest`, `depth+amap+atest` and
+`depth+map+amap+atest` for the first UV set. Instanced, skinned, morphing
+and batched meshes add `+instbig`, `+skin`, `+morph` or `+batch` after
+`depth`. A second UV set adds `+c1map` or `+c1amap` after `+atest`.
+Extensions go last, as in `depth+instbig+map+atest+xswell`. Capture
+additional combinations in [the project table](#a-projects-own-table).
+A missing variant is reported and falls back to the unmasked caster.
+Use UVs on any separate shadow geometry too. With manual shadow updates,
+call `t3_renderer_shadow_needs_update` after changing the mask.
+
 ## Capturing the programs
 
 `tools/gen-programs.mjs` loads three.js 0.187.0 (downloaded from npm into
@@ -67,7 +88,7 @@ three.c needs neither Node nor three.js.
 
 A backend's shaders differ by a few lines per feature, so a table stores its
 distinct lines once and each shader as the list of its lines, deflated
-together (about 0.2 MB per backend for the full table's 398 states). The
+together (about 0.2 MB per backend for the full table's 413 states). The
 first program built from a table inflates its text (kept for the table's
 other programs) with stb_image's inflater, which three.c already carries for
 PNG. A full-table wasm cart is about 1.25 MB (0.9 MB with the core table).

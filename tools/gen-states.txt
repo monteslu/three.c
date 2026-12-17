@@ -127,3 +127,20 @@ standard+shadow+l1000
 # c1-array-camera: a shadowed sun and a point light, plain and auto-instanced
 standard+shadow+l1100+s100
 standard+instbig+shadow+l1100+s100
+
+# Alpha-tested shadow casters, including the automatic instance batch.
+depth+map+atest
+depth+amap+atest
+depth+map+amap+atest
+depth+instbig+map+atest
+depth+instbig+amap+atest
+depth+instbig+map+amap+atest
+depth+skin+map+atest
+depth+skin+amap+atest
+depth+skin+map+amap+atest
+depth+morph+map+atest
+depth+morph+amap+atest
+depth+morph+map+amap+atest
+depth+batch+map+atest
+depth+batch+amap+atest
+depth+batch+map+amap+atest

@@ -1289,19 +1289,36 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
   if (o->type == T3_BATCHED_MESH) f |= T3_GEN_BATCH;
   /* a caster of no deformation the program depends on is remembered by extension and kind: the name, the lookups by
    * name and the search of the renderer's programs ran for every caster of every shadow pass */
+  /* r187 shadow override copies alphaTest and alphaMap, and uses the
+   * original colour texture's alpha. The threshold itself is a uniform. */
+  unsigned cut = 0;
+  if (m->alpha_test > 0) {
+    if (m->map) cut |= m->map->channel ? 5u : 1u;
+    if (m->alpha_map) cut |= m->alpha_map->channel ? 10u : 2u;
+  }
   struct cast_memo *memo = NULL;
   uint32_t mkey = 0;
   if (!(f & (T3_GEN_SKIN | T3_GEN_MORPH)) && !cast_memo_off()) {
     unsigned serial = t3_gen_tables_serial();
     if (r->cast_memo_serial != serial + 1) { memset(r->cast_memo, 0, sizeof r->cast_memo); r->cast_memo_serial = serial + 1; }
-    mkey = (uint32_t)m->extension << 2 | (f & T3_GEN_INSTBIG ? 1u : 0) | (f & T3_GEN_BATCH ? 2u : 0) | 1u << 31;
+    mkey = cut << 20 | (uint32_t)m->extension << 2 | (f & T3_GEN_INSTBIG ? 1u : 0) | (f & T3_GEN_BATCH ? 2u : 0) | 1u << 31;
     memo = &r->cast_memo[(mkey * 2654435761u) >> 24];
     if (memo->key == mkey) return memo->gl;
   }
   const char *base = f & T3_GEN_BATCH ? "depth+batch" : f & T3_GEN_INSTBIG ? "depth+instbig" : f & T3_GEN_SKIN ? "depth+skin" : f & T3_GEN_MORPH ? "depth+morph" : "depth";
   const t3_gen_program *src = NULL;
   r->gen_cur_obj = o, r->gen_cur_mat = m; /* who asked, for the missing hook */
-  if (m->extension) {
+  if (cut) {
+    char mask[96], name[160];
+    snprintf(mask, sizeof mask, "%s%s%s+atest%s%s", base, cut & 1 ? "+map" : "", cut & 2 ? "+amap" : "",
+             cut & 4 ? "+c1map" : "", cut & 8 ? "+c1amap" : "");
+    if (m->extension) snprintf(name, sizeof name, "%s+x%s", mask, t3__extension_name(m->extension));
+    else snprintf(name, sizeof name, "%s", mask);
+    src = gen_by_name(r, name);
+    if (!src && m->extension && r->cover_on) src = gen_cover_caster(r, name, mask, m->extension);
+    if (!src) gen_record_missing_name(r, name);
+  }
+  if (!src && m->extension) {
     /* r187 draws the shadow pass with the material's positionNode (and its
      * colorNode's alpha): an extension material casts with depth+x<name>.
      * A table without it is listed as missing, and the plain caster draws. */

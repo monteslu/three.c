@@ -606,7 +606,7 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
   }
   // the depth kind keeps only the caster program's inputs (an extension's among them: r187
   // draws a caster with the material's positionNode and colorNode alpha)
-  if (kind === 'depth') for (const k of Object.keys(props)) if (!/^(object\.|skin\.|morph\.|ext\.)/.test(k)) delete props[k];
+  if (kind === 'depth') for (const k of Object.keys(props)) if (!/^(object\.|skin\.|morph\.|ext\.|map\.matrix$|alphaMap\.matrix$|material\.alphaTest$)/.test(k)) delete props[k];
   if (kind === 'output') {
     for (const k of Object.keys(props)) if (!/^renderer\./.test(k)) delete props[k];
     props['renderer.toneMappingExposure'] = { kind: 'f32', value: [exposure], optional: true };   // only tone-mapped passes read it
