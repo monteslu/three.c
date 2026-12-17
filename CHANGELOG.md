@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.83 (2026-12-17)
+
+- Added [per-render GPU timings](docs/perf.md#per-render-gpu-timing) on
+  WebGPU devices with timestamp queries enabled. Each asynchronous result
+  includes its original render frame. Immediate, deferred and caller-owned
+  encoders all support timing. Devices without the feature continue drawing.
+- Fixed the WebGPU renderer entering the GLES timer path when timing was enabled.
+
 ## v0.187.82 (2026-12-17)
 
 - Added per-renderer [GLES program cache callbacks](docs/r187-renderer.md#gles-program-cache) for loading and saving compiled shaders with the final GLSL as the key. Storage stays with the embedder.

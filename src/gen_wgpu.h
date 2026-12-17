@@ -18,6 +18,8 @@ typedef struct t3_wgpu t3_wgpu;
 
 t3_wgpu *t3_wgpu_new(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat out_format);
 void t3_wgpu_destroy(t3_wgpu *w);
+int t3_wgpu_timer_begin(t3_wgpu *w, t3_render_info *info);
+void t3_wgpu_timer_end(t3_wgpu *w, int slot);
 
 /* a program's WebGPU half: modules, bind group layouts, pipeline layout and
  * the pipelines made for it so far; NULL with err set on failure */

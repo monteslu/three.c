@@ -188,8 +188,9 @@ int main(void) {
   wgpuInstanceRequestAdapter(inst, &ao, (WGPURequestAdapterCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = adapter_cb, .userdata1 = &ad, .userdata2 = &done });
   while (!done) wgpuInstanceProcessEvents(inst);
   if (!ad) { puts("test_wgpu_external: no WebGPU adapter, skipped"); return 77; }
-  WGPUFeatureName feats[] = { WGPUFeatureName_Float32Filterable };
-  WGPUDeviceDescriptor dd = { .uncapturedErrorCallbackInfo = { .callback = error_cb }, .requiredFeatureCount = 1, .requiredFeatures = feats };
+  bool timer = !getenv("T3_TEST_NO_TIMESTAMPS") && wgpuAdapterHasFeature(ad, WGPUFeatureName_TimestampQuery);
+  WGPUFeatureName feats[] = { WGPUFeatureName_Float32Filterable, WGPUFeatureName_TimestampQuery };
+  WGPUDeviceDescriptor dd = { .uncapturedErrorCallbackInfo = { .callback = error_cb }, .requiredFeatureCount = timer ? 2 : 1, .requiredFeatures = feats };
   done = 0;
   wgpuAdapterRequestDevice(ad, &dd, (WGPURequestDeviceCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = device_cb, .userdata1 = &dev, .userdata2 = &done });
   while (!done) wgpuInstanceProcessEvents(inst);
@@ -226,6 +227,43 @@ int main(void) {
   check(distinct(a) >= 4, "the caller's colour view holds the scene (box faces and clear colour)");
   printf("      corner texel %d %d %d %d\n", a[0], a[1], a[2], a[3]);
   check(abs(a[0] - 26) <= 1 && abs(a[1] - 51) <= 1 && abs(a[2] - 153) <= 1, "clear_rgba cleared the caller's view");
+
+  /* A timer is opt-in. Run with T3_TEST_NO_TIMESTAMPS=1 as the unsupported
+   * device control. The bounding passes must not change a single texel. */
+  const t3_render_info *info = t3_renderer_info(r);
+  check(info->gpu_timer_supported == -1 && info->gpu_ms < 0, "no timer allocation by default");
+  t3_renderer_set_gpu_timing(r, true);
+  for (int mode = 0; mode < 3; mode++) {
+    unsigned start = info->frame;
+    for (int j = 0; j < 8; j++) {
+      if (mode == 1) t3_renderer_wgpu_defer(r, true);
+      WGPUCommandEncoder ext = mode == 2 ? wgpuDeviceCreateCommandEncoder(dev, NULL) : NULL;
+      if (ext) t3_renderer_set_external_encoder(r, (uintptr_t)ext);
+      /* More draws than readback slots on one encoder. */
+      for (int k = 0; k < (mode ? 6 : 1); k++) t3_renderer_render(r, scene, cam);
+      if (ext) {
+        t3_renderer_set_external_encoder(r, 0);
+        WGPUCommandBuffer cmds = wgpuCommandEncoderFinish(ext, NULL);
+        wgpuQueueSubmit(queue, 1, &cmds);
+        wgpuCommandBufferRelease(cmds);
+        wgpuCommandEncoderRelease(ext);
+      }
+      t3_renderer_wgpu_submit(r);
+      if (mode == 1) t3_renderer_wgpu_defer(r, false);
+      read_back(ct, false, c);
+      if (timer && info->gpu_frame > start && info->gpu_ms > 0) break;
+    }
+    check(!memcmp(a,c,sizeof a), "timing preserves every pixel");
+    if (timer) {
+      printf("      timing mode %d: render %u of %u, %.6f ms\n", mode, info->gpu_frame, info->frame, info->gpu_ms);
+      check(info->gpu_timer_supported == 1 && info->gpu_frame > start && info->gpu_frame < info->frame &&
+            isfinite(info->gpu_ms) && info->gpu_ms >= 0, "timestamp belongs to an earlier submitted render");
+    } else check(info->gpu_timer_supported == 0 && info->gpu_ms < 0, "timestamp feature unavailable");
+  }
+  t3_renderer_set_gpu_timing(r, false);
+  unsigned last_timed = info->gpu_frame;
+  t3_renderer_render(r, scene, cam);
+  check(info->gpu_frame == last_timed, "disabled timing leaves last sample alone");
 
   /* B: flip_y: the same picture, rows stored bottom-up */
   et.flip_y = true;
@@ -849,6 +887,20 @@ int main(void) {
     t3_wgpu_floats_free(&slot); t3_wgpu_destroy(w);
   }
 
+  /* Destroy immediately after submission. A pending callback must never
+   * dereference renderer storage, including when the device cancels a map. */
+  if (timer) {
+    for (int i = 0; i < 4; i++) {
+      t3_renderer *temp = t3_renderer_new(S, S);
+      t3_renderer_use_wgpu(temp, dev, queue, WGPUTextureFormat_RGBA8Unorm);
+      t3_renderer_set_gpu_timing(temp, true);
+      t3_scene *clear = t3_scene_new();
+      t3_renderer_render(temp, clear, cam);
+      t3_renderer_destroy(temp);
+      t3_release(clear);
+    }
+    read_back(ct, false, c);
+  }
   const char *err = t3_renderer_last_error(r);
   check(!err, err ? err : "no renderer error");
   check(errors == 0, "no WebGPU validation errors");

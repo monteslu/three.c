@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.82"
+#define T3_VERSION "0.187.83"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -2087,9 +2087,10 @@ t3_render_target *t3_pmrem_scene_job_step(t3_pmrem_scene_job *job, t3_scene *sce
 t3_render_target *t3_pmrem_from_cubemap_into(t3_pmrem_generator *g, t3_texture *cube, t3_render_target *rt);
 t3_render_target *t3_pmrem_from_equirectangular_into(t3_pmrem_generator *g, t3_texture *equirect, t3_render_target *rt);
 const t3_render_info *t3_renderer_info(t3_renderer *r);
-/* time each render on the GPU (GL_TIME_ELAPSED_EXT queries, read back
- * without stalling) into t3_renderer_info's gpu_ms; off by default. In a
- * WebGL host this needs EXT_disjoint_timer_query_webgl2 enabled by the host. */
+/* Request per-render GPU times without waiting. Pair gpu_ms with gpu_frame.
+ * Disabled by default. WebGPU needs TimestampQuery enabled on the device.
+ * With an external encoder call t3_renderer_wgpu_submit after queue submission.
+ * WebGL needs EXT_disjoint_timer_query_webgl2 enabled by the host. */
 void t3_renderer_set_gpu_timing(t3_renderer *r, bool on);
 /* new WebGPURenderer({ reversedDepthBuffer }): depth runs from 1 at the near
  * plane to 0 at the far plane in a 32-bit float buffer, which spreads precision

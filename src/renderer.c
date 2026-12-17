@@ -565,7 +565,7 @@ void t3_renderer_destroy(t3_renderer *r) {
   if (!r) return;
   free(r->pp_keys);
   tu_forget_all();
-  if (r->info.gpu_timer_supported == 1) glDeleteQueries(4, r->gq);
+  if (!r->wgpu && r->info.gpu_timer_supported == 1) glDeleteQueries(4, r->gq);
   t3_release(r->bg_sphere);
   t3_release(r->bg_tested);
   for (int i = 0; i < 2; i++) t3_release(r->vp_rt[i]);
@@ -4252,7 +4252,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->pp_inline = false;
 
   r->environment = scene->environment;
-  if (r->gpu_timing) gpu_timer_begin(r);
+  if (r->gpu_timing && !r->wgpu) gpu_timer_begin(r);
   if (scene->auto_update) t3_object_update_matrix_world(scene, false);
   r->mv_n = 0;
   if (cam->base.type == T3_ARRAY_CAMERA) {

@@ -578,6 +578,9 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   set +e; ./build/test/test_wgpu_external > build/test/test_wgpu_external.log 2>&1; st=$?; set -e
   if [ $st = 0 ]; then echo "ok    test_wgpu_external"; elif [ $st = 77 ]; then echo "skip  test_wgpu_external (no WebGPU adapter)"
   else echo "FAIL  test_wgpu_external"; grep -v '^Warning' build/test/test_wgpu_external.log; fail=1; fi
+  set +e; T3_TEST_NO_TIMESTAMPS=1 ./build/test/test_wgpu_external > build/test/test_wgpu_no_timestamps.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_no_timestamps"; elif [ $st = 77 ]; then echo "skip  test_wgpu_no_timestamps (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_no_timestamps"; grep -v '^Warning' build/test/test_wgpu_no_timestamps.log; fail=1; fi
   # its control (T3_TEST_CONTROL=1: keep_multisampled ignored, the prepass drawn as a plain render) must fail, on both checks
   set +e; T3_TEST_CONTROL=1 ./build/test/test_wgpu_external > build/test/test_wgpu_external_control.log 2>&1; st=$?; set -e
   if [ $st = 77 ]; then echo "skip  test_wgpu_external_control (no WebGPU adapter)"

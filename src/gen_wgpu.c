@@ -3,6 +3,7 @@
 #include "gen_wgpu.h"
 
 #include <math.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -91,6 +92,7 @@ static void irec_free(struct irec *R);
 struct sampler_entry { uint32_t key; WGPUSampler s; };
 
 struct t3_wgpu {
+  struct render_timer *timer;
   bool reversed, forward_shadows;
   uint64_t max_buffer;   /* the device's maxBufferSize (0: not read yet): an arena never grows past it */
   bool f32_filterable;   /* the device has float32-filterable (t3_wgpu_format_unfilterable) */
@@ -342,8 +344,133 @@ bool t3_wgpu_format_unfilterable(const t3_wgpu *w, WGPUTextureFormat fmt) {
   if (old || w->f32_filterable) return false;
   return fmt == WGPUTextureFormat_R32Float || fmt == WGPUTextureFormat_RG32Float || fmt == WGPUTextureFormat_RGBA32Float;
 }
+/* Render timings. The only state a spontaneous callback sees is a reference
+ * counted completion flag. It can outlive both the buffer and the renderer. */
+enum { TIMER_SLOTS = 4 };
+typedef struct { atomic_int refs, status; } timer_flag;
+typedef struct {
+  WGPUBuffer buffer;
+  timer_flag *flag;
+  unsigned frame;
+  uint64_t serial;
+  enum { TIMER_IDLE, TIMER_OWNED, TIMER_EXTERNAL, TIMER_MAPPING } state;
+} timer_slot;
+struct render_timer {
+  WGPUQuerySet queries;
+  WGPUBuffer resolve;
+  timer_slot slots[TIMER_SLOTS];
+  uint64_t issued, received;
+};
+
+static void timer_unref(timer_flag *f) {
+  if (atomic_fetch_sub(&f->refs, 1) == 1) free(f);
+}
+static void timer_ready(WGPUMapAsyncStatus status, WGPUStringView msg, void *data, void *unused) {
+  (void)msg; (void)unused;
+  timer_flag *f = data;
+  atomic_store(&f->status, status == WGPUMapAsyncStatus_Success ? 1 : -1);
+  timer_unref(f);
+}
+static void timer_destroy(struct render_timer *t) {
+  if (!t) return;
+  for (int i = 0; i < TIMER_SLOTS; i++) {
+    wgpuBufferRelease(t->slots[i].buffer);
+    timer_unref(t->slots[i].flag);
+  }
+  wgpuBufferRelease(t->resolve);
+  wgpuQuerySetRelease(t->queries);
+  free(t);
+}
+
+/* The command reading into this buffer must already have been submitted.
+ * Detaching an external encoder does not submit it. */
+static void timer_submitted(t3_wgpu *w, bool external) {
+  if (!w->timer) return;
+  for (int i = 0; i < TIMER_SLOTS; i++) {
+    timer_slot *s = &w->timer->slots[i];
+    if (s->state != (external ? TIMER_EXTERNAL : TIMER_OWNED)) continue;
+    s->state = TIMER_MAPPING;
+    atomic_store(&s->flag->status, 0);
+    atomic_fetch_add(&s->flag->refs, 1);
+    wgpuBufferMapAsync(s->buffer, WGPUMapMode_Read, 0, 16, (WGPUBufferMapCallbackInfo){
+        .mode = WGPUCallbackMode_AllowSpontaneous, .callback = timer_ready, .userdata1 = s->flag });
+  }
+}
+
+/* Bracket the complete render (shadows through output conversion) using
+ * portable pass writes. No command-encoder timestamp extension is required. */
+static void timer_mark(t3_wgpu *w, int i, bool end) {
+  uint32_t first = (uint32_t)i * 2;
+  WGPUPassTimestampWrites writes = { .querySet = w->timer->queries,
+      .beginningOfPassWriteIndex = end ? WGPU_QUERY_SET_INDEX_UNDEFINED : first,
+      .endOfPassWriteIndex = end ? first + 1 : WGPU_QUERY_SET_INDEX_UNDEFINED };
+  WGPUComputePassEncoder pass = wgpuCommandEncoderBeginComputePass(w->enc,
+      &(WGPUComputePassDescriptor){ .timestampWrites = &writes });
+  wgpuComputePassEncoderEnd(pass);
+  wgpuComputePassEncoderRelease(pass);
+}
+
+int t3_wgpu_timer_begin(t3_wgpu *w, t3_render_info *info) {
+  if (info->gpu_timer_supported < 0)
+    info->gpu_timer_supported = wgpuDeviceHasFeature(w->dev, WGPUFeatureName_TimestampQuery) ? 1 : 0;
+  if (!info->gpu_timer_supported) return -1;
+  struct render_timer *t = w->timer;
+  if (!t) {
+    w->timer = t = calloc(1, sizeof *t);
+    T3_CHECK_ALLOC(t);
+    t->queries = wgpuDeviceCreateQuerySet(w->dev, &(WGPUQuerySetDescriptor){
+        .type = WGPUQueryType_Timestamp, .count = TIMER_SLOTS * 2 });
+    t->resolve = wgpuDeviceCreateBuffer(w->dev, &(WGPUBufferDescriptor){
+        .usage = WGPUBufferUsage_QueryResolve | WGPUBufferUsage_CopySrc, .size = 16 });
+    for (int i = 0; i < TIMER_SLOTS; i++) {
+      timer_slot *s = &t->slots[i];
+      s->buffer = wgpuDeviceCreateBuffer(w->dev, &(WGPUBufferDescriptor){
+          .usage = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst, .size = 16 });
+      s->flag = malloc(sizeof *s->flag);
+      T3_CHECK_ALLOC(s->flag);
+      atomic_init(&s->flag->refs, 1);
+      atomic_init(&s->flag->status, 0);
+    }
+  }
+  int next = -1;
+  for (int i = 0; i < TIMER_SLOTS; i++) {
+    timer_slot *s = &t->slots[i];
+    if (s->state == TIMER_MAPPING) {
+      int status = atomic_load(&s->flag->status);
+      if (!status) continue;
+      if (status > 0) {
+        const uint64_t *ns = wgpuBufferGetConstMappedRange(s->buffer, 0, 16);
+        if (ns && ns[1] >= ns[0] && s->serial > t->received) {
+          info->gpu_ms = (double)(ns[1] - ns[0]) / 1e6;
+          info->gpu_frame = s->frame;
+          t->received = s->serial;
+        }
+        wgpuBufferUnmap(s->buffer);
+      }
+      s->state = TIMER_IDLE;
+    }
+    if (next < 0 && s->state == TIMER_IDLE) next = i;
+  }
+  if (next >= 0) {
+    timer_slot *s = &t->slots[next];
+    s->serial = ++t->issued;
+    s->frame = info->frame;
+    timer_mark(w, next, false);
+  }
+  return next;
+}
+
+void t3_wgpu_timer_end(t3_wgpu *w, int i) {
+  timer_mark(w, i, true);
+  timer_slot *s = &w->timer->slots[i];
+  wgpuCommandEncoderResolveQuerySet(w->enc, w->timer->queries, (uint32_t)i * 2, 2, w->timer->resolve, 0);
+  wgpuCommandEncoderCopyBufferToBuffer(w->enc, w->timer->resolve, 0, s->buffer, 0, 16);
+  s->state = w->ext ? TIMER_EXTERNAL : TIMER_OWNED;
+}
+
 void t3_wgpu_destroy(t3_wgpu *w) {
   if (!w) return;
+  timer_destroy(w->timer);
   vb_destroy_owner(w);
   for (int k = 0; k < MAX_LIVE; k++) if (live[k] == w) live[k] = NULL;
   if (w->stream) wgpuBufferRelease(w->stream);
@@ -934,6 +1061,7 @@ void t3_wgpu_flush(t3_wgpu *w) {
     WGPUCommandBufferDescriptor cd = { 0 };
     WGPUCommandBuffer cb = wgpuCommandEncoderFinish(w->enc, &cd);
     wgpuQueueSubmit(w->q, 1, &cb);
+    timer_submitted(w, false);
     vb_submitted(w, false);
     wgpuCommandBufferRelease(cb);
     wgpuCommandEncoderRelease(w->enc);
@@ -945,6 +1073,7 @@ void t3_wgpu_flush(t3_wgpu *w) {
 void t3_wgpu_submitted(t3_wgpu *w) {
   t3_wgpu_flush(w);
   w->stream_ext = false;
+  timer_submitted(w, true);
   vb_submitted(w, true);
 }
 void t3_wgpu_set_defer(t3_wgpu *w, bool on) { if (!on) t3_wgpu_flush(w); w->defer = on; }

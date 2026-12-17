@@ -80,3 +80,26 @@ CPU per frame, in ms:
   material it is 4.6x (5.7 vs 1.25 ms for 1000 draws): a texture change costs
   far more on WebGPU than a uniform change. That is the next profile to take.
 - The packed program tables cost 14 to 20 ms once, at the first program built.
+
+## Per-render GPU timing
+
+Enable `t3_renderer_set_gpu_timing(renderer, true)` and inspect
+`t3_renderer_info(renderer)` after each render. Associate `gpu_ms` with
+`gpu_frame`. Samples arrive late and may skip frames. Record a sample only
+when its frame changes. A negative time means no sample has arrived.
+A zero duration can mean the GPU clock resolution exceeds the draw time.
+
+GLES uses `EXT_disjoint_timer_query`. WebGPU requires the **device** to
+have `WGPUFeatureName_TimestampQuery` enabled at creation. Query the
+adapter before requesting the feature. If it is absent, rendering continues
+with `gpu_timer_supported` set to zero. The renderer allocates timing
+resources only when requested.
+
+WebGPU timestamps bracket the render's commands, including shadow and
+output passes on its encoder. Separate queue writes, CPU recording and
+presentation are outside that interval. Four asynchronous readback slots
+allow the renderer to keep drawing without waiting. If all four are busy,
+a render goes untimed. Only the most recent completed sample is reported.
+When supplying your own encoder, submit it to the queue before calling
+`t3_renderer_wgpu_submit` to begin readback. Detaching an encoder alone
+does not submit it. Turning timing off retains the last reported result.
