@@ -162,6 +162,7 @@ typedef struct {
 } light_state;
 
 struct t3_renderer {
+  t3_gl_program_cache gl_cache;
   uint32_t serial;         /* unique for the process: which renderer set a shared geometry's batch VAO */
   int width, height;
   t3_color clear_color;
@@ -521,6 +522,10 @@ static void gl_release(uint32_t kind, void *thing) {
     break;
   default: break;
   }
+}
+
+void t3_renderer_set_gl_program_cache(t3_renderer *r, const t3_gl_program_cache *cache) {
+  r->gl_cache = cache ? *cache : (t3_gl_program_cache){ 0 };
 }
 
 t3_renderer *t3_renderer_new(int width, int height) {

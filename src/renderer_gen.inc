@@ -522,9 +522,9 @@ static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, bool 
     if (r->gen[i].src == src && r->gen[i].encode == enc && !memcmp(&r->gen[i].params, &prm, sizeof prm)) return r->gen[i].gl;
   char err[2048];
 #ifdef T3_WGPU
-  t3_gen_gl *gl = r->wgpu ? t3_gen_wgpu_build(r->wgpu, src, prm, err, sizeof err) : t3_gen_gl_build(src, enc, prm, err, sizeof err);
+  t3_gen_gl *gl = r->wgpu ? t3_gen_wgpu_build(r->wgpu, src, prm, err, sizeof err) : t3_gen_gl_build(src, enc, prm, &r->gl_cache, err, sizeof err);
 #else
-  t3_gen_gl *gl = t3_gen_gl_build(src, enc, prm, err, sizeof err);
+  t3_gen_gl *gl = t3_gen_gl_build(src, enc, prm, &r->gl_cache, err, sizeof err);
 #endif
   if (!gl) {
     char buf[2200];

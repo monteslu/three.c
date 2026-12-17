@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.81"
+#define T3_VERSION "0.187.82"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1366,6 +1366,20 @@ typedef struct t3_renderer t3_renderer;
 /* A renderer on the current OpenGL ES 3.0 / WebGL2 context; for WebGPU call
  * t3_renderer_use_wgpu before the first render. */
 t3_renderer *t3_renderer_new(int width, int height);
+
+/* Optional GLES program cache, copied per renderer. load returns a fresh
+ * linked GL program (ownership transfers to three.c) or 0 for a miss.
+ * prepare runs before glLinkProgram, store after successful source linking.
+ * The final GLSL strings and the store program are borrowed for the call.
+ * Keys must include both sources and the driver. Pass NULL to disable.
+ * Applies to future builds only. The caller owns user. */
+typedef struct {
+  void *user;
+  unsigned (*load)(void *user, const char *vs, const char *fs);
+  void (*prepare)(void *user, unsigned program);
+  void (*store)(void *user, const char *vs, const char *fs, unsigned program);
+} t3_gl_program_cache;
+void t3_renderer_set_gl_program_cache(t3_renderer *r, const t3_gl_program_cache *cache);
 void t3_renderer_destroy(t3_renderer *r);
 void t3_renderer_set_size(t3_renderer *r, int width, int height);
 /* renderer.setViewport / setScissor / setScissorTest: in pixels, y measured

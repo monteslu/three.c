@@ -9,6 +9,8 @@ WebGL2**.
 GLES and WebGPU support [cutout shadows](docs/r187-renderer.md#cutout-shadows) for alpha-tested meshes and [linear blending on opaque and transparent
 draws](docs/r187-renderer.md#blending-and-draw-order).
 
+Embedders can [reuse compiled GLES programs](docs/r187-renderer.md#gles-program-cache) across renderer instances and launches.
+
 [Share instance matrices](docs/r187-renderer.md#shared-instance-matrices) between mesh parts with different colour attributes.
 
 For streaming atlases, [mark changed tiles](docs/r187-renderer.md#atlas-tiles) to upload each rectangle in one transfer.

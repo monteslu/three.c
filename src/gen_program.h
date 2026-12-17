@@ -212,7 +212,7 @@ typedef struct t3_gen_gl {
 /* NULL with err set when the driver rejects the program or a name is unknown */
 /* encode: write the output colour space (sRGB) in the fragment shader itself,
  * for frames drawn straight to the screen with no output pass */
-t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params params, char *err, size_t errcap);
+t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params params, const t3_gl_program_cache *cache, char *err, size_t errcap);
 void t3_gen_gl_free(t3_gen_gl *g);
 /* T3_TEST_GL_CALLS_OLD=1: the GLES calls a frame made before 0.187.58 (texture units in manifest order, a program's frame
  * blocks in its own buffers, ...): the controls of test/test_gl_calls.c */

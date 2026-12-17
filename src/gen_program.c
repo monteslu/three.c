@@ -505,7 +505,36 @@ static char *alpha_only_output(const char *ft) {
   if (wrong) { int n = 0; out = subst(out, "discard;", ";", &n); }
   return out;
 }
-t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params params, char *err, size_t errcap) {
+static GLuint cached_link(const t3_gl_program_cache *cache, const char *vs, const char *fs, char *err, size_t errcap) {
+  if (cache->load) {
+    GLuint hit = cache->load(cache->user, vs, fs);
+    if (hit) return hit;
+  }
+  GLuint v = compile(GL_VERTEX_SHADER, vs, err, errcap);
+  if (!v) return 0;
+  GLuint f = compile(GL_FRAGMENT_SHADER, fs, err, errcap);
+  if (!f) { glDeleteShader(v); return 0; }
+  GLuint prog = glCreateProgram();
+  glAttachShader(prog, v);
+  glAttachShader(prog, f);
+  if (cache->prepare) cache->prepare(cache->user, prog);
+  glLinkProgram(prog);
+  glDeleteShader(v);
+  glDeleteShader(f);
+  GLint ok = 0;
+  glGetProgramiv(prog, GL_LINK_STATUS, &ok);
+  if (!ok) {
+    GLsizei len = 0;
+    glGetProgramInfoLog(prog, (GLsizei)errcap - 1, &len, err);
+    err[len] = 0;
+    glDeleteProgram(prog);
+    return 0;
+  }
+  if (cache->store) cache->store(cache->user, vs, fs, prog);
+  return prog;
+}
+
+t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params params, const t3_gl_program_cache *cache, char *err, size_t errcap) {
   if (src->n_groups > T3_GEN_MAX_GROUPS) { snprintf(err, errcap, "%s: %d groups", src->state, src->n_groups); return NULL; }
   if (t3_gen_texture_count(src) > T3_GEN_MAX_TEXTURES) {
     snprintf(err, errcap, "%s: %u texture bindings, more than the %d a program may have", src->state, t3_gen_texture_count(src), T3_GEN_MAX_TEXTURES);
@@ -525,15 +554,12 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
   char *vs = t3_gen_glsl_invariant_position(vr, src->state, err, errcap);
   free(vr);
   if (!vs) return NULL;
-  GLuint v = compile(GL_VERTEX_SHADER, vs, err, errcap);
-  free(vs);
-  if (!v) return NULL;
   char *fsrc = t3_gen_source(src, true, err, errcap);
-  if (!fsrc) { glDeleteShader(v); return NULL; }
+  if (!fsrc) { free(vs); return NULL; }
   /* (GLES keeps r187's statement order: t3_gen_sink_statements in gen_program.h says why) */
   char *ft = apply_templates(fsrc, src, params, err, errcap);
   free(fsrc);
-  if (!ft) { glDeleteShader(v); return NULL; }
+  if (!ft) { free(vs); return NULL; }
   if (params.alpha_only) {
     char *ao = alpha_only_output(ft);
     if (ao) { free(ft); ft = ao; }
@@ -542,29 +568,15 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
   if (params.no_discard) {
     int nd = 0;
     ft = t3_gen_drop_discards(ft, &nd);
-    if (!ft) { snprintf(err, errcap, "%s: out of memory", src->state); glDeleteShader(v); return NULL; }
+    if (!ft) { snprintf(err, errcap, "%s: out of memory", src->state); free(vs); return NULL; }
   }
   char *fs = encode ? encode_output(ft, src->state, err, errcap) : NULL;
-  if (encode && !fs) { free(ft); glDeleteShader(v); return NULL; }
-  GLuint f = compile(GL_FRAGMENT_SHADER, fs ? fs : ft, err, errcap);
+  if (encode && !fs) { free(ft); free(vs); return NULL; }
+  GLuint prog = cached_link(cache, vs, fs ? fs : ft, err, errcap);
+  free(vs);
   free(fs);
   free(ft);
-  if (!f) { glDeleteShader(v); return NULL; }
-  GLuint prog = glCreateProgram();
-  glAttachShader(prog, v);
-  glAttachShader(prog, f);
-  glLinkProgram(prog);
-  glDeleteShader(v);
-  glDeleteShader(f);
-  GLint ok = 0;
-  glGetProgramiv(prog, GL_LINK_STATUS, &ok);
-  if (!ok) {
-    GLsizei len = 0;
-    glGetProgramInfoLog(prog, (GLsizei)errcap - 1, &len, err);
-    err[len] = 0;
-    glDeleteProgram(prog);
-    return NULL;
-  }
+  if (!prog) return NULL;
   t3_gen_gl *g = calloc(1, sizeof *g);
   T3_CHECK_ALLOC(g);
   g->discards = discards;

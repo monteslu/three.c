@@ -6,6 +6,28 @@ those same programs by capturing them from three.js itself and turning them
 into C tables. This document covers how the tables are made, how the
 renderer uses them, and what is specific to WebGPU.
 
+## GLES program cache
+
+Call `t3_renderer_set_gl_program_cache(renderer, &cache)` before the first
+render or prewarm. Each renderer copies the callbacks. Keep the user data
+alive until you clear the callbacks with `NULL` or destroy the renderer.
+Existing in-memory programs continue to work when the callbacks change.
+
+1. In `load`, look up the final vertex and fragment strings with their
+   lengths, GL vendor, renderer, GL version and shading language version.
+   Return zero for a miss. For a hit, call `glProgramBinary` on a fresh
+   program and check `GL_LINK_STATUS`. Delete a rejected program and return
+   zero to let three.c compile from source.
+2. In `prepare`, set `GL_PROGRAM_BINARY_RETRIEVABLE_HINT` on the program.
+3. In `store`, use `glGetProgramBinary` and keep the returned bytes and
+   format. Copy any strings you need before returning. three.c owns the
+   program and repeats uniform block and sampler setup on both paths.
+
+Use trusted local storage and skip the cache if the driver advertises no
+binary formats. WebGL2 lacks these binary APIs. WebGPU uses a separate
+pipeline path. The [round-trip test](../test/test_gl_program_cache.c) shows
+the callbacks and compares frames across renderers.
+
 ## Shared instance matrices
 
 Parts of a multipart mesh can share an instance matrix attribute while
