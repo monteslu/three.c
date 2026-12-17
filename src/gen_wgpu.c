@@ -1847,6 +1847,7 @@ WGPUBuffer t3_wgpu_geometry_interleaved(t3_wgpu *w, t3_geometry *g, uint8_t off[
  * firstInstance, binds the arena at its record instead). A record whose inputs keep changing in part (update ranges)
  * draws from the attributes' own buffers instead. */
 struct irec {
+  struct irec *next;            /* other parts sharing the matrices */
   t3_wgpu *w; uint32_t gen;     /* the arena's generation it was written to (0: none, or its own buffer) */
   uint32_t base;                /* its first instance in the arena */
   struct vbuf *vb;              /* its own buffer, once it has moved there */
@@ -1868,6 +1869,7 @@ static void irec_leave(struct irec *R) {   /* its room is no longer its */
   R->gen = 0;
 }
 static void irec_free(struct irec *R) {
+  if (R->next) irec_free(R->next);
   irec_leave(R);
   free(R->mirror);
   vb_drop(R->vb);
@@ -1968,12 +1970,20 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   }
   struct irec *R = mv->rec;
   if (!R) { R = calloc(1, sizeof *R); T3_CHECK_ALLOC(R); mv->rec = R; }
-  if (R->off_for_good) return false;
-  /* Multipart meshes can share the same matrix attribute while only some
-   * parts have colours, or each part has a different palette. */
+  /* A second part may need different colours or named instance columns.
+   * Never repack another part's record: cached draw plans still refer to
+   * its layout and buffer. Keep up to four layouts per matrix attribute,
+   * then use separate attribute buffers for any further combinations. */
   const t3_attribute *ca = im->instance_color;
+  for (int i = 1; R->made; i++) {
+    if (R->color == ca && (!ca || R->cser == ca->id || t3_wgpu_by_address()) && irec_geometry_ok(R, g)) break;
+    if (i >= 4) return false;
+    if (!R->next) { R->next = calloc(1, sizeof *R); T3_CHECK_ALLOC(R->next); }
+    R = R->next;
+  }
+  if (R->off_for_good) return false;
   if (R->made && R->m_w == w && R->m_epoch == memo_epoch && R->m_moves == buf_moves &&
-      irec_color_ok(R, ca) && irec_geometry_ok(R, g) && !inter_memo_off()) {
+      irec_color_ok(R, ca) && !inter_memo_off()) {
     out->buf = R->m_buf;   /* (found earlier in this render, nothing moved since) */
     goto answer;
   }

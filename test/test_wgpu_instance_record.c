@@ -204,10 +204,17 @@ int main(int argc, char **argv) {
   if (!write) {
     /* Check the record itself so draw sorting cannot hide a bad memo hit. */
     t3_wgpu *w = t3_wgpu_new(dev, queue, WGPUTextureFormat_RGBA8Unorm);
-    t3_wgpu_irec record;
+    t3_wgpu_irec record, saved[3];
     for (int i = 0; i < 3; i++) {
-      if (!t3_wgpu_instance_record(w, parts[i], shape, &record) || record.off_color != (i ? 16 : 255)) {
+      if (!t3_wgpu_instance_record(w, parts[i], shape, &saved[i]) || saved[i].off_color != (i ? 16 : 255)) {
         printf("FAIL  shared matrices: part %d got the wrong colour layout\n", i);
+        fails++;
+      }
+    }
+    for (int i = 0; !fails && i < 3; i++) {
+      if (!t3_wgpu_instance_record(w, parts[i], shape, &record) || record.base != saved[i].base ||
+          record.buf != saved[i].buf || (saved[1].buf == saved[2].buf && saved[1].base == saved[2].base)) {
+        printf("FAIL  shared matrices: part %d lost its own record\n", i);
         fails++;
       }
     }
