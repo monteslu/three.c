@@ -6,6 +6,19 @@ those same programs by capturing them from three.js itself and turning them
 into C tables. This document covers how the tables are made, how the
 renderer uses them, and what is specific to WebGPU.
 
+## Blending and draw order
+
+With `transparent = false`, normal blending is off. Explicit additive,
+subtractive, multiply and custom modes still combine colors in the
+linear target on both backends. This keeps the opaque shader variant
+and draw list. For example, to accumulate a constant per covered
+fragment, use additive blending and disable depth testing and depth
+writes. Use a linear output target to read back numeric values.
+
+GLES skips its direct sRGB shortcut if an opaque draw blends.
+`test/test_blend_modes.c` checks all modes with both values of
+`transparent` against the same expected output bytes.
+
 ## Capturing the programs
 
 `tools/gen-programs.mjs` loads three.js 0.187.0 (downloaded from npm into

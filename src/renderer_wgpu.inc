@@ -485,7 +485,7 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
   st.cull = state->side == T3_DOUBLE_SIDE ? 0 : state->side == T3_BACK_SIDE ? 2 : 1;
   st.reversed = r->reversed_depth;
   st.depth_test = state->depth_test; st.depth_write = state->depth_write; st.depth_func = (uint8_t)state->depth_func;
-  st.blend = state->transparent && state->blending != T3_NO_BLENDING ? (uint8_t)state->blending : 0;
+  st.blend = blend_enabled(state) ? (uint8_t)state->blending : 0;
   st.premult = state->premultiplied_alpha;
   if (st.blend == T3_CUSTOM_BLENDING) {   /* the same fields the GL path reads (renderer.c apply_blending) */
     st.bf[0] = (uint8_t)(state->blend_src - 200); st.bf[1] = (uint8_t)(state->blend_dst - 200); st.bf[2] = (uint8_t)(state->blend_equation - 100);

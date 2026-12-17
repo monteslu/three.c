@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.74"
+#define T3_VERSION "0.187.75"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -561,7 +561,8 @@ typedef struct t3_material {
    * SubtractiveBlending 3, MultiplyBlending 4, CustomBlending 5),
    * premultipliedAlpha, the CustomBlending factors and equations (the alpha
    * ones -1 = null) and depthFunc (NeverDepth 0 .. NotEqualDepth 7,
-   * LessEqualDepth 3) */
+   * LessEqualDepth 3). Explicit blend modes also apply when transparent
+   * is false. NormalBlending then disables blending. */
   int blending;
   bool premultiplied_alpha;
   int blend_src, blend_dst, blend_equation, blend_src_alpha, blend_dst_alpha, blend_equation_alpha;

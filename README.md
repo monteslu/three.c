@@ -6,6 +6,9 @@ three.js r187 (0.187.0) generates, on **WebGPU** (Dawn's `webgpu.h`
 natively, Emscripten's emdawnwebgpu in WebAssembly) and on **OpenGL ES 3.0 /
 WebGL2**.
 
+GLES and WebGPU support [linear blending on opaque and transparent
+draws](docs/r187-renderer.md#blending-and-draw-order).
+
 It runs natively (EGL, SDL, any GLES 3 context, any `webgpu.h` device) and as
 WebAssembly carts for [wasmcart](https://github.com/wasmcart), on GL and on
 wasmcart's WebGPU tier.

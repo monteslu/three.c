@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.75 (2026-12-16)
+
+- Fix explicit blending on opaque materials. WebGPU now honors the requested
+  blend mode. GLES blends in linear space before converting to sRGB.
+  Opaque materials with normal blending still replace the destination.
+- Test both opaque and transparent draws against expected pixel values for
+  ten blend configurations on GLES and WebGPU.
+
 ## v0.187.74 (2026-12-16)
 
 - Generate shader tables concurrently on mock devices. Set `T3_CAPTURE_JOBS`

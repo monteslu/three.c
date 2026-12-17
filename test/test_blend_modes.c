@@ -1,6 +1,6 @@
 /* The blend modes, the same on both backends.
  *
- * A transparent 0x404040 plane covers a 0x808080 view, drawn with
+ * An opaque or transparent 0x404040 plane covers a 0x808080 view, drawn with
  * MeshBasicMaterial in every blending mode and with every CustomBlending
  * equation (Add, Subtract, ReverseSubtract, Min, Max), each row with its own
  * expected value. The renderer blends in its linear working target and
@@ -123,7 +123,7 @@ int main(void) {
   int bg = p[0];
   CHECK(abs(bg - 128) <= 5 && abs(p[1] - 128) <= 5, "background %d %d, expected 128", p[0], p[1]);
 
-  /* the blend modes: a 0x404040 plane (64) over the 0x808080 background (128), sRGB values blended as stored */
+  /* the blend modes: a 0x404040 plane (64) over the 0x808080 background (128), linear working colors */
   struct { const char *name; int blending, eq, src, dst, expect; } rows[] = {
     { "normal", T3_NORMAL_BLENDING, 0, 0, 0, 64 },
     { "additive", T3_ADDITIVE_BLENDING, 0, 0, 0, 141 },          /* linear 0.216 + 0.051 */
@@ -138,9 +138,9 @@ int main(void) {
     { "custom max, other factors", T3_CUSTOM_BLENDING, T3_MAX_EQUATION, T3_SRC_ALPHA_FACTOR, T3_ZERO_FACTOR, 128 },
   };
   t3_geometry *g = t3_plane_geometry_new(2, 2, 1, 1);
-  for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
+  for (int transparent = 1; transparent >= 0; transparent--) for (size_t i = 0; i < sizeof rows / sizeof rows[0]; i++) {
     t3_material *m = t3_mesh_basic_material_new(0x404040);
-    m->transparent = true;
+    m->transparent = transparent != 0;
     m->blending = rows[i].blending;
     if (rows[i].blending == T3_CUSTOM_BLENDING) {
       m->blend_equation = rows[i].eq; m->blend_src = rows[i].src; m->blend_dst = rows[i].dst;
@@ -148,7 +148,7 @@ int main(void) {
     scene = t3_scene_new();
     t3_object_add(&scene->base, t3_mesh_new(g, m));
     p = render();
-    printf("%-26s %3d %3d %3d (expected %d)\n", rows[i].name, p[0], p[1], p[2], rows[i].expect);
+    printf("%s %-26s %3d %3d %3d (expected %d)\n", transparent ? "transparent" : "opaque", rows[i].name, p[0], p[1], p[2], rows[i].expect);
     CHECK(abs(p[0] - rows[i].expect) <= 5 && abs(p[1] - rows[i].expect) <= 5 && abs(p[2] - rows[i].expect) <= 5,
           "%s drew %d %d %d, expected %d", rows[i].name, p[0], p[1], p[2], rows[i].expect);
   }

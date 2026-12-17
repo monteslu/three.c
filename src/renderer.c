@@ -2055,9 +2055,12 @@ static GLenum gl_equation(int e) {
   return e >= 100 && e <= 104 ? map[e - 100] : GL_FUNC_ADD;
 }
 /* NormalBlending on an opaque material is NoBlending, as three.js */
+static bool blend_enabled(const t3_material *m) {
+  return m->blending > T3_NO_BLENDING && (m->transparent || m->blending != T3_NORMAL_BLENDING);
+}
 static int blend_key(const t3_material *m) {
   int b = m->blending;
-  if (b <= 0 || (b == 1 && !m->transparent)) return 0;
+  if (!blend_enabled(m)) return 0;
   if (b != 5) return b | (m->premultiplied_alpha ? 8 : 0);
   int sa = m->blend_src_alpha < 0 ? 0 : m->blend_src_alpha - 199;
   int da = m->blend_dst_alpha < 0 ? 0 : m->blend_dst_alpha - 199;
@@ -4303,6 +4306,11 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->gen_direct = !r->exact_output && !r->target && r->output_color_space == T3_SRGB_COLOR_SPACE && !r->tone_mapping &&
                   r->transparent.n == 0 && !scene->background_texture &&
                   !r->opaque_only && !r->transparent_only;   /* (a split render's two halves meet in the linear target) */
+
+  /* Explicit blending can also be requested in the opaque list. These
+   * draws must combine linear colors before the final sRGB encode. */
+  for (int i = 0; r->gen_direct && i < r->opaque.n; i++)
+    if (blend_enabled(r->opaque.items[i].material)) r->gen_direct = false;
 
   /* GL state persists across frames, as in three.js's WebGLState: a call
    * that would set what is already set is skipped. Code that touches GL
