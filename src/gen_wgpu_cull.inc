@@ -32,20 +32,25 @@ extern int t3__tricull_mode;
 
 static const char cull_common_wgsl[] =
   "struct Job { m0: vec4f, m1: vec4f, m2: vec4f, m3: vec4f, a: vec4u, b: vec4u, c: vec4u };\n"
-  "struct Jobs { j: array<Job> };\n"
+  "struct Jobs { j: array<vec4u> };\n"
   "struct Grp { a: vec4u, b: vec4u, c: vec4f, d: vec4u };\n"
   "@group(0) @binding(0) var<uniform> G: Grp;\n"
-  "@group(0) @binding(1) var<storage, read> J: Jobs;\n";
+  "@group(0) @binding(1) var<storage, read> J: Jobs;\n"
+  "fn job_at(i: u32) -> Job {\n"
+  "  let k = 7u*i;\n"
+  "  return Job(bitcast<vec4f>(J.j[k]),bitcast<vec4f>(J.j[k+1u]),bitcast<vec4f>(J.j[k+2u]),bitcast<vec4f>(J.j[k+3u]),J.j[k+4u],J.j[k+5u],J.j[k+6u]);\n"
+  "}\n";
 
 /* a: (first, triangles, vertex base, variable meshlet count or zero); b: (position's float offset, flags, first tile, first
  * output index); c: (u as f32 bits, base vertex, -, -). flags: 1 cull back, 2 cull front, 4 16-bit indices, 8 not
- * indexed. G.a: (first job, jobs, first tile, tiles); G.b: (index window start in elements, vertex window start in
- * floats, the render's tiles, -); G.c: the viewport (x, y, w, h); G.d.x: samples */
+ * indexed, 256 test Hi-Z (c.w points to the old transform in vec4s). G.a: (first job, jobs, first tile, tiles); G.b: (index window start in elements, vertex window start in
+ * floats, the render's tiles, Hi-Z dilation); G.c: the viewport (x, y, w, h);
+ * G.d: samples, first depth word << 5 | mip, grid width, grid height */
 static const char cull_tri_wgsl[] =
   "@group(0) @binding(2) var<storage, read> idx: array<u32>;\n"
   "fn find_job(tile: u32) -> u32 {\n"
   "  var lo = G.a.x; var hi = G.a.x + G.a.y - 1u;\n"
-  "  loop { if (lo >= hi) { break; } let mid = (lo + hi + 1u) / 2u; if (J.j[mid].b.z <= tile) { lo = mid; } else { hi = mid - 1u; } }\n"
+  "  loop { if (lo >= hi) { break; } let mid = (lo + hi + 1u) / 2u; if (J.j[7u*mid+5u].z <= tile) { lo = mid; } else { hi = mid - 1u; } }\n"
   "  return lo;\n"
   "}\n"
   "fn index_at(f: u32, e: u32) -> u32 {\n"
@@ -104,7 +109,43 @@ static const char cull_pass_wgsl[] =
   "var<workgroup> skip_w: u32;\n"
   /* a tile whose sphere is wholly outside a clip plane: none of its triangles is read */
   "fn plane_out(v: f32, n: vec3f, r: f32, e: f32) -> bool { return v > r * length(n) + e; }\n"
+  "fn depth_at(first: u32, dim: vec2u, p: vec2u) -> f32 {\n"
+  "  let i = first + p.y * dim.x + p.x;\n"
+  "  return bitcast<f32>(J.j[i >> 2u][i & 3u]);\n"
+  "}\n"
+  "fn hidden(j: Job, s: vec4f) -> bool {\n"
+  "  let i = j.c.w;\n"
+  "  let a = bitcast<vec4f>(J.j[i]); let b = bitcast<vec4f>(J.j[i+1u]);\n"
+  "  let c = bitcast<vec4f>(J.j[i+2u]); let d = bitcast<vec4f>(J.j[i+3u]);\n"
+  "  let expand = bitcast<vec4f>(J.j[i+4u]);\n"
+  "  let center = (a*s.x + b*s.y + c*s.z + d).xyw;\n"
+  "  let extent = sqrt(a.xyw*a.xyw + b.xyw*b.xyw + c.xyw*c.xyw) * s.w + expand.xyz;\n"
+  "  let nearZ = center.z - extent.z;\n"
+  "  if (!(nearZ > 0.0)) { return false; }\n"
+  "  let ndc = center.xy / center.z;\n"
+  "  let radius = (extent.xy + abs(ndc)*extent.z) / nearZ;\n"
+  "  let dims = G.d.zw;\n"
+  "  let xy = (ndc * vec2f(0.5,-0.5) + 0.5) * vec2f(dims);\n"
+  "  let pad = radius * 0.5 * vec2f(dims) + bitcast<f32>(G.b.w) + 0.001;\n"
+  "  if (any(xy-pad < vec2f(0.0)) || any(xy+pad >= vec2f(dims))) { return false; }\n"
+  "  let low = vec2u(xy-pad); let high = vec2u(xy+pad);\n"
+  "  if ((high.x-low.x+1u)*(high.y-low.y+1u) > dims.x*dims.y/4u) { return false; }\n"
+  "  let k = G.d.y & 31u;\n"
+  "  var first = G.d.y >> 5u;\n"
+  "  var dim = ((dims-1u) >> vec2u(k)) + 1u;\n"
+  "  var lo = low >> vec2u(k); var hi = high >> vec2u(k);\n"
+  "  loop {\n"
+  "    if (all(hi-lo <= vec2u(1u))) { break; }\n"
+  "    first += dim.x*dim.y;\n"
+  "    dim = (dim+1u)/2u;\n"
+  "    lo = lo >> vec2u(1u); hi = hi >> vec2u(1u);\n"
+  "  }\n"
+  "  let mx = max(max(depth_at(first,dim,lo),depth_at(first,dim,hi)),\n"
+  "               max(depth_at(first,dim,vec2u(lo.x,hi.y)),depth_at(first,dim,vec2u(hi.x,lo.y))));\n"
+  "  return mx * expand.w < nearZ;\n"
+  "}\n"
   "fn sphere_out(j: Job, s: vec4f) -> bool {\n"
+  "  if ((j.b.y & 256u) != 0u && hidden(j,s)) { return true; }\n"
   "  let c = j.m0 * s.x + j.m1 * s.y + j.m2 * s.z + j.m3;\n"
   "  let e = 2.0 * err_of(bitcast<f32>(j.c.x), c);\n"
   "  let rx = vec3f(j.m0.x, j.m1.x, j.m2.x); let ry = vec3f(j.m0.y, j.m1.y, j.m2.y); let rz = vec3f(j.m0.z, j.m1.z, j.m2.z); let rw = vec3f(j.m0.w, j.m1.w, j.m2.w);\n"
@@ -120,7 +161,7 @@ static const char cull_pass_wgsl[] =
   "  if (lid < 4u) { atomicStore(&wm[lid], 0u); }\n"
   "  if (lid == 0u) { atomicStore(&vmin, 0xffffffffu); atomicStore(&vmax, 0u); }\n"
   "  workgroupBarrier();\n"
-  "  let j = J.j[find_job(tile)];\n"
+  "  let j = job_at(find_job(tile));\n"
   "  let local = tile - j.b.z;\n"
   "  var begin = local * 128u;\n"
   "  var size = 128u;\n"
@@ -186,7 +227,7 @@ static const char cull_scan_wgsl[] =
   "fn main(@builtin(workgroup_id) wid: vec3u, @builtin(local_invocation_index) lid: u32) {\n"
   "  let jn = wid.x + wid.y * 65535u;\n"
   "  if (jn >= G.a.y) { return; }\n"
-  "  let j = J.j[jn];\n"
+  "  let j = job_at(jn);\n"
   "  if (lid == 0u) { ntw = select((j.a.y + 127u) / 128u, j.a.w, j.a.w != 0u); }\n"
   "  let nt = workgroupUniformLoad(&ntw);\n"
   "  let T = G.b.z;\n"
@@ -221,7 +262,7 @@ static const char cull_emit_wgsl[] =
   "  let lt = wid.x + wid.y * 65535u;\n"
   "  if (lt >= G.a.w) { return; }\n"
   "  let tile = G.a.z + lt;\n"
-  "  let j = J.j[find_job(tile)];\n"
+  "  let j = job_at(find_job(tile));\n"
   "  var t = (tile - j.b.z) * 128u + lid;\n"
   "  if (j.a.w != 0u) { t = scr[G.b.z * 6u + tile] + lid; }\n"
   "  if (t >= j.a.y) { return; }\n"
@@ -496,7 +537,7 @@ static WGPUBindGroup cull_bind(t3_wgpu *w, int p, WGPUBuffer ib, uint64_t ioff, 
 
 /* the jobs added since t3_wgpu_cull_begin, culled for a pass of that viewport and sample count: recorded on the
  * frame's encoder now, before the pass begins; false when nothing was recorded (every job then draws as before) */
-bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int samples) {
+bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int samples, t3_wgpu_hiz *hz) {
   struct t3_wgpu_cull *c = w->cull;
   if (!c || !c->n || !w->enc || w->pass) return false;
   if (!c->pipe[0] && !c->failed) cull_layouts(w, c);
@@ -512,7 +553,8 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
   for (int i = 0; i < n; i++) c->jobs[i].in.id_ = i;
   qsort(c->jobs, (size_t)n, sizeof *c->jobs, cull_cmp);
   for (int i = 0; i < n; i++) c->slot[c->jobs[i].in.id_] = i;
-  uint8_t jb[CULL_MAX_JOBS * CULL_JOB_BYTES];
+  uint32_t storage[CULL_MAX_JOBS * CULL_JOB_BYTES / 4];
+  uint8_t *jb = (uint8_t *)storage;
   memset(jb, 0, (size_t)n * CULL_JOB_BYTES);
   struct { int j0, nj; uint32_t t0, nt; uint64_t ilo, ihi, vlo, vhi; WGPUBuffer ib, vb; } grp[CULL_MAX_GROUPS];
   int ng = 0;
@@ -572,7 +614,42 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
   /* the job table and the groups' parameters in the frame's uniform stream (the table's binding reads its whole
    * size from its offset: room for it is checked) */
   size_t short_before = w->stream_short;
-  uint32_t joff = t3_wgpu_stream(w, jb, (uint32_t)((size_t)n * CULL_JOB_BYTES));
+  /* Reuse the job binding's unused tail: no extra storage binding on
+   * compatibility devices. Keep only whole levels that fit, coarsening
+   * before disabling the test. Never displace an indirect draw. */
+  uint32_t used = (uint32_t)n * CULL_JOB_BYTES / 4, pyramid = 0;
+  if (hz->levels) {
+    uint32_t *data = (uint32_t *)jb, matrices = 0;
+    for (int i = 0; i < n; i++) if (c->slot[c->jobs[i].in.id_] >= 0 && c->jobs[i].in.hiz[19] > 0) matrices++;
+    size_t room = sizeof storage / 4;
+    uint32_t head = used + matrices * 20;
+    int first = hz->levels + 1;
+    size_t pixels = 0;
+    for (int l = hz->levels; matrices && l >= 1; l--) {
+      size_t add = (size_t)(((hz->w-1) >> l)+1) * (((hz->h-1) >> l)+1);
+      if (head + pixels + add + 3 > room) break;
+      pixels += add;
+      first = l;
+    }
+    if (first <= hz->levels) {
+      for (int i = 0; i < n; i++) {
+        if (c->slot[c->jobs[i].in.id_] < 0 || !(c->jobs[i].in.hiz[19] > 0)) continue;
+        hz->submitted += c->jobs[i].in.meshlets;
+        data[28*i+21] |= 256u;
+        data[28*i+27] = used / 4;
+        memcpy(data + used, c->jobs[i].in.hiz, 80);
+        used += 20;
+      }
+      pyramid = (used << 5) | (uint32_t)first;
+      for (int l = first; l <= hz->levels; l++) {
+        uint32_t count = (uint32_t)(((hz->w-1) >> l)+1) * (((hz->h-1) >> l)+1);
+        memcpy(data + used, hz->max_depth[l], count * 4);
+        used += count;
+      }
+      while (used % 4) data[used++] = 0;
+    }
+  }
+  uint32_t joff = t3_wgpu_stream(w, jb, used * 4);
   if (w->stream_short != short_before || (uint64_t)joff + CULL_MAX_JOBS * CULL_JOB_BYTES > w->stream_size) return false;
   uint32_t goff[CULL_MAX_GROUPS + 1];
   for (int g = 0; g <= ng; g++) {
@@ -584,6 +661,8 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
       G[5] = (uint32_t)((grp[g].vlo & ~(uint64_t)255) / 16);
     } else { G[0] = 0; G[1] = (uint32_t)n; }
     G[6] = tiles;
+    Gf[7] = hz->dilation;
+    G[13] = pyramid; G[14] = (uint32_t)hz->w; G[15] = (uint32_t)hz->h;
     Gf[8] = vx; Gf[9] = vy; Gf[10] = vw; Gf[11] = vh;
     G[12] = (uint32_t)samples;
     goff[g] = t3_wgpu_stream(w, G, 64);

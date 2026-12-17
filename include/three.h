@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.76"
+#define T3_VERSION "0.187.77"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1329,6 +1329,7 @@ typedef struct t3_render_info {
   /* of those, the draws whose program discards, tested depth EQUAL (a mesh the prepass drew with the same program:
    * alpha tested, alpha to coverage; the same picture, its cut-out parts no longer shaded) */
   unsigned prepass_equal;
+  unsigned meshlets_hiz;    /* meshlets submitted with a matching Hi-Z pyramid */
   unsigned meshlets_tested; /* variable-sized clusters submitted to WebGPU triangle culling */
 } t3_render_info;
 
@@ -1535,6 +1536,10 @@ void t3_renderer_set_prepass_loaded(t3_renderer *r, bool on);
 void t3_renderer_set_triangle_culling(t3_renderer *r, int min_triangles);
 /* Opt into variable meshlets for eligible full-range draws. Default false. */
 void t3_renderer_set_meshlet_culling(t3_renderer *r, bool enabled);
+/* WebGPU only. Test full-range meshlets against the matching camera's occlusion
+ * pyramid. Off by default. Use only with conservative depth for static occluders. */
+void t3_renderer_set_meshlet_occlusion(t3_renderer *r, bool enabled);
+#define T3_HAS_MESHLET_OCCLUSION 1
 #define T3_TRIANGLE_CULL 1
 /* renderer.compile( scene, camera ): builds the programs the scene's
  * materials need, without drawing */

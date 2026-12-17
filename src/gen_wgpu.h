@@ -234,6 +234,7 @@ typedef struct {
   float u;                /* a bound on the clip position's difference from the vertex program's, clip units */
   int32_t base_vertex;    /* the draw's base vertex */
   uint32_t tbase;         /* the geometry's tile spheres in vbuf (t3_wgpu_cull_tiles), UINT32_MAX: none */
+  float hiz[20];         /* old view-projection times model, clip expansion XYZ, relative depth margin */
   uint32_t meshlets;     /* variable tiles when nonzero */
   uint32_t ttile0;        /* the draw's first triangle counted in the geometry (start / 3) */
   int id_; uint32_t out0_;   /* (internal) */
@@ -246,7 +247,13 @@ WGPUBuffer t3_wgpu_cull_positions(t3_wgpu *w, t3_attribute *a, uint32_t *base);
 uint32_t t3_wgpu_cull_tiles(t3_wgpu *w, t3_attribute *index, t3_attribute *pos, int *budget, WGPUBuffer *buf, uint32_t *meshlets);
 void t3_wgpu_cull_begin(t3_wgpu *w);
 int t3_wgpu_cull_add(t3_wgpu *w, const t3_wgpu_cull_job *j);   /* the job's id, or -1: draw it as before */
-bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int samples);
+typedef struct {
+  int levels, w, h;
+  const float *max_depth[16]; /* level 1 starts at ceil(w/2) x ceil(h/2) */
+  unsigned submitted;
+  float dilation;
+} t3_wgpu_hiz;
+bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int samples, t3_wgpu_hiz *hz);
 bool t3_wgpu_cull_draw(t3_wgpu *w, int id);
 int32_t t3_wgpu_cull_base_vertex(t3_wgpu *w, int id);
 void t3_wgpu_cull_end(t3_wgpu *w);

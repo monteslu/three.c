@@ -783,6 +783,18 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
   double pn = 0;
   for (int rr = 0; rr < 4; rr++) { double s = fabs(P[rr]) + fabs(P[4 + rr]) + fabs(P[8 + rr]); if (s > pn) pn = s; }
   double tv = fabs(V[12]) + fabs(V[13]) + fabs(V[14]);
+  t3_wgpu_hiz hz = {0};
+  const t3_occlusion *oc = r->occl;
+  if (r->tc_hiz && r->tc_meshlets && oc && oc->camera == cam && oc->depth &&
+      oc->w <= 32768 && oc->h <= 32768 && oc->grow >= 0 && oc->margin >= 0 &&
+      oc->sweep >= 0 && oc->dilate >= 0 && occl_pyramid(oc)) {
+    hz.w = oc->w; hz.h = oc->h; hz.levels = occl_pyr.levels;
+    for (int l = 1; l <= hz.levels; l++) hz.max_depth[l] = occl_pyr.mx[l];
+    /* Sweep at the nearest depth anywhere in the frame is an upper bound
+     * for every rectangle, even when a moving eye crosses an occluder edge. */
+    float nearest = occl_pyr.mn[hz.levels][0];
+    hz.dilation = fmaxf((float)oc->dilate, ceilf(oc->sweep / fmaxf(0.5f, nearest)));
+  }
   /* again when a buffer moved while the jobs were made (an arena grown for a later job: an earlier one holds the old
    * buffer); the second time every buffer is made and none moves */
   for (int pass = 0; pass < 2; pass++) {
@@ -851,6 +863,19 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
     double ext = fabs(g->bounding_sphere.center.x) + fabs(g->bounding_sphere.center.y) + fabs(g->bounding_sphere.center.z) + 2 * g->bounding_sphere.radius;
     double K = fabs(M[12]) + fabs(M[13]) + fabs(M[14]) + tv + sc * ext;
     J.u = (float)(1.5e-6 * (pn + 1) * K);
+    if (hz.levels && J.meshlets && o->frustum_culled) {
+      double old[16];
+      for (int k = 0; k < 16; k++) old[k] = oc->view_proj.e[k];
+      m4d_mul(MVP, old, M);
+      for (int k = 0; k < 16; k++) J.hiz[k] = (float)MVP[k];
+      for (int a = 0; a < 3; a++) {
+        int row = a == 2 ? 3 : a;
+        double x = old[row], y = old[4+row], z = old[8+row];
+        double norm = sqrt(x*x + y*y + z*z);
+        J.hiz[16+a] = (float)(oc->grow * norm + 4e-6 * (norm * K + fabs(old[12+row]) + 1));
+      }
+      J.hiz[19] = 1.00001f + oc->margin;
+    }
     int id = t3_wgpu_cull_add(w, &J);
     if (id < 0) continue;
     r->tc_job[i] = id;
@@ -861,7 +886,8 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
   }
   if (t3_wgpu_buf_moves() == moves) break;
   }
-  if (any) r->tc_live = t3_wgpu_cull_run(w, (float)vx, (float)vy, (float)vw, (float)vh, r->wg_samples);
+  if (any) r->tc_live = t3_wgpu_cull_run(w, (float)vx, (float)vy, (float)vw, (float)vh, r->wg_samples, &hz);
+  if (r->tc_live) r->info.meshlets_hiz += hz.submitted;
 }
 /* draw item it from its culled list when it has one and this draw is the one culled for (its cull mode, base vertex,
  * a program that places vertices as the compute did) */

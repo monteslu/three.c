@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.77 (2026-12-17)
+
+- Added optional WebGPU [meshlet occlusion](docs/meshlets.md#reject-hidden-parts-of-a-mesh).
+  Use `t3_renderer_set_meshlet_occlusion` with a matching camera depth grid.
+  Check `meshlets_hiz` for the number of clusters submitted with depth data.
+- The GPU reuses the draw table for maximum-depth levels and previous camera
+  transforms. Fixed tiles, partial ranges and GLES retain their existing paths.
+
 ## v0.187.76 (2026-12-17)
 
 - Alpha-tested meshes now cast cutout shadows on GLES and WebGPU. The depth

@@ -197,6 +197,55 @@ static unsigned draw(t3_renderer *r, int samples, uint8_t *out) {
   return culled;
 }
 
+/* A wall covers only the left half of one dense mesh. Its object bound
+ * must survive. A hole in the old depth must keep the triangles behind it. */
+static void partial_wall(t3_renderer *r, uint8_t *ref, uint8_t *got) {
+  enum { X = 161, Y = 97 };
+  static float z[X*Y];
+  scene = t3_scene_new();
+  cam = t3_perspective_camera_new(60, (float)W/H, 0.1f, 100);
+  t3_mesh *rear = t3_mesh_new(t3_plane_geometry_new(10, 6, 384, 36), t3_mesh_basic_material_new(0x44aa88));
+  t3_mesh *wall = t3_mesh_new(t3_plane_geometry_new(5, 5, 1, 1), t3_mesh_basic_material_new(0xbb4400));
+  t3_object_set_position(rear, 0, 0, -6);
+  t3_object_set_position(wall, -2.5f, 0, -3);
+  t3_object_add(&scene->base, rear);
+  t3_object_add(&scene->base, wall);
+  t3_renderer_set_prepass_layers(r, 0);
+  t3_renderer_set_meshlet_occlusion(r, false);
+  draw(r, 1, ref);
+  uint64_t all = kept;
+  t3_occlusion oc = { .camera = cam, .depth = z, .w = X, .h = Y, .margin = 0.01f, .dilate = 1 };
+  t3_mat4_multiply(&oc.view_proj, &cam->projection_matrix, &cam->matrix_world_inverse);
+  for (int i = 0; i < X*Y; i++) z[i] = i % X < X/2 ? 3 : 1e30f;
+  t3_renderer_set_occlusion(r, &oc);
+  draw(r, 1, got);
+  check(all && kept == all && memcmp(ref, got, W*H*4) == 0, "whole mesh survives partial occlusion");
+  t3_renderer_set_meshlet_occlusion(r, true);
+  draw(r, 1, got);
+  uint64_t partial = kept;
+  printf("partial wall: %llu of %llu triangles kept\n", (unsigned long long)partial, (unsigned long long)all);
+  check(t3_renderer_info(r)->meshlets_hiz > 0 && partial < all*9/10 && partial >= all/2 && !memcmp(ref,got,W*H*4), "Hi-Z skips hidden meshlets and preserves every pixel");
+  for (int y = 20; y < 70; y++) for (int x = 25; x < 57; x++) z[y*X+x] = 1e30f;
+  t3_renderer_set_occlusion(r, &oc);
+  draw(r, 1, got);
+  check(kept > partial && kept <= all && !memcmp(ref,got,W*H*4), "a hole opens the matching depth tiles");
+  oc.grow = 4;
+  t3_renderer_set_occlusion(r, &oc);
+  draw(r, 1, got);
+  check(kept == all && !memcmp(ref,got,W*H*4), "growth keeps meshlets reaching through the wall");
+  oc.grow = 0;
+  oc.sweep = X*3;
+  t3_renderer_set_occlusion(r, &oc);
+  draw(r, 1, got);
+  check(kept == all && !memcmp(ref,got,W*H*4), "camera sweep keeps exposed meshlets");
+  oc.sweep = 0;
+  oc.camera = ortho;
+  t3_renderer_set_occlusion(r, &oc);
+  draw(r, 1, got);
+  check(!t3_renderer_info(r)->meshlets_hiz && kept == all && !memcmp(ref,got,W*H*4), "depth from another camera is ignored");
+  t3_renderer_set_occlusion(r, NULL);
+}
+
 int main(void) {
   int st = setup();
   if (st == 77) { puts("test_triangle_cull: no WebGPU adapter, skipped"); return 77; }
@@ -246,6 +295,7 @@ int main(void) {
   }
   check(meshlets ? clusters > 0 : clusters == 0, "variable meshlet path matches requested mode");
   check(total > 0, "draws made from culled lists");
+  if (meshlets) partial_wall(r, ref, got);
   check(!wgpu_errors, "no WebGPU errors");
   t3_renderer_destroy(r);
   if (fails) return 1;
