@@ -22,6 +22,7 @@
 #include <webgpu/webgpu.h>
 
 #include "three.h"
+#include "gen_wgpu.h"
 
 #define W 128
 #define H 96
@@ -123,7 +124,7 @@ int main(int argc, char **argv) {
     t3_object_add(&scene->base, mesh[i]);
   }
 
-  static uint8_t px[5][W * H * 4], ref[5][W * H * 4];
+  static uint8_t px[6][W * H * 4], ref[6][W * H * 4];
   t3_renderer *r = renderer();
   t3_renderer_set_shadow_map(r, true, T3_PCF_SHADOW_MAP);
   draw(r, px[0]);
@@ -178,7 +179,42 @@ int main(int argc, char **argv) {
   }
   t3_object_add(&scene->base, big);
   draw(r, px[4]);
+  /* Three parts use the same transform buffer in the same frame. One is
+   * uncoloured, two have different colours. All three must stay distinct. */
+  t3_instanced_mesh *parts[3];
+  for (int i = 0; i < 3; i++) {
+    parts[i] = t3_instanced_mesh_new(shape, mat, 3);
+    if (i) {
+      t3_release(parts[i]->instance_matrix);
+      parts[i]->instance_matrix = t3_retain(parts[0]->instance_matrix);
+    } else {
+      for (int k = 0; k < 3; k++) {
+        t3_mat4 m;
+        t3_mat4_identity(&m);
+        m.e[13] = 0.3f + k * 0.55f;
+        t3_instanced_mesh_set_matrix_at(parts[0], k, &m);
+      }
+    }
+    t3_object_set_position(parts[i], 0.7f * (i - 1), 0, 1.4f);
+    for (int k = 0; k < 3; k++)
+      if (i) t3_instanced_mesh_set_color_at(parts[i], k, t3_color_hex(i == 1 ? 0xff5020 : 0x20c080));
+    t3_object_add(&scene->base, parts[i]);
+  }
   int fails = 0;
+  if (!write) {
+    /* Check the record itself so draw sorting cannot hide a bad memo hit. */
+    t3_wgpu *w = t3_wgpu_new(dev, queue, WGPUTextureFormat_RGBA8Unorm);
+    t3_wgpu_irec record;
+    for (int i = 0; i < 3; i++) {
+      if (!t3_wgpu_instance_record(w, parts[i], shape, &record) || record.off_color != (i ? 16 : 255)) {
+        printf("FAIL  shared matrices: part %d got the wrong colour layout\n", i);
+        fails++;
+      }
+    }
+    t3_wgpu_destroy(w);
+  }
+  draw(r, px[5]);
+  for (int i = 0; i < 3; i++) t3_release(parts[i]);
   if (write) {
     FILE *f = fopen(argv[2], "wb");
     if (!f || fwrite(&made, sizeof made, 1, f) != 1 || fwrite(px, sizeof px, 1, f) != 1) { fprintf(stderr, "cannot write %s\n", argv[2]); return 1; }
@@ -189,11 +225,11 @@ int main(int argc, char **argv) {
     unsigned want = 0;
     if (!f || fread(&want, sizeof want, 1, f) != 1 || fread(ref, sizeof ref, 1, f) != 1) { fprintf(stderr, "cannot read %s\n", argv[2]); return 1; }
     fclose(f);
-    static const char *step[5] = { "drawn", "matrices and colours changed", "a third freed", "one mesh changed a dozen times",
-                                   "a mesh of 6000 instances added" };
+    static const char *step[6] = { "drawn", "matrices and colours changed", "a third freed", "one mesh changed a dozen times",
+                                   "a mesh of 6000 instances added", "shared matrices with different colours" };
     printf("instance records: %u pass sets in a frame (separate buffers: %u)\n", made, want);
     if (!(made < want)) { printf("FAIL  no fewer pass sets than with separate buffers\n"); fails++; }
-    for (int k = 0; k < 5; k++) {
+    for (int k = 0; k < 6; k++) {
       int d = differ(px[k], ref[k]);
       if (d) { printf("FAIL  %s: the picture differs from the separate buffers' (%d bytes)\n", step[k], d); fails++; }
     }

@@ -1969,11 +1969,14 @@ bool t3_wgpu_instance_record(t3_wgpu *w, t3_instanced_mesh *im, const t3_geometr
   struct irec *R = mv->rec;
   if (!R) { R = calloc(1, sizeof *R); T3_CHECK_ALLOC(R); mv->rec = R; }
   if (R->off_for_good) return false;
-  if (R->made && R->m_w == w && R->m_epoch == memo_epoch && R->m_moves == buf_moves && irec_geometry_ok(R, g) && !inter_memo_off()) {
+  /* Multipart meshes can share the same matrix attribute while only some
+   * parts have colours, or each part has a different palette. */
+  const t3_attribute *ca = im->instance_color;
+  if (R->made && R->m_w == w && R->m_epoch == memo_epoch && R->m_moves == buf_moves &&
+      irec_color_ok(R, ca) && irec_geometry_ok(R, g) && !inter_memo_off()) {
     out->buf = R->m_buf;   /* (found earlier in this render, nothing moved since) */
     goto answer;
   }
-  const t3_attribute *ca = im->instance_color;
   struct rarena *A = R->own ? NULL : R->w == w ? arena_by_gen(w, R->gen) : NULL;
   bool current = R->made && (R->own ? R->vb && R->vb->current && R->w == w : A != NULL) && irec_geometry_ok(R, g) &&
                  irec_color_ok(R, ca) && R->mver == ma->version;

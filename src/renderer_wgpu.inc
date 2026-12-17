@@ -523,12 +523,8 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
   bool use_rec = o->type == T3_INSTANCED_MESH && !batched && t3_wgpu_instance_record(w, (t3_instanced_mesh *)o, g, &rec) &&
                  ((t3_instanced_mesh *)o)->count <= rec.n;
   P->rec_n = use_rec ? rec.n : -1;
-  bool rec_bound = false;
-  /* (the record's arena bound whole and the draw started at the record, unless the program reads instance_index, which
-   * counts firstInstance: then bound at the record) */
-#define REC_INPUT(a, off) do { if (!rec_bound) { bool ii = t3_wgpu_reads_instance_index(gl); vbs[nvb] = rec.buf; \
-                                                 voffs[nvb++] = ii ? (uint64_t)rec.base * rec.stride * 4 : 0; \
-                                                 first_instance = ii ? 0 : rec.base; rec_bound = true; } \
+  int rec_at = -1;
+#define REC_INPUT(a, off) do { if (rec_at < 0) { rec_at = nvb; vbs[nvb] = rec.buf; voffs[nvb++] = 0; } \
                                st.irec_mask |= (uint16_t)(1u << (a)); st.inter_off[a] = (uint8_t)(off); } while (0)
   for (int a = 0; a < gl->src->n_attributes && a < 16; a++) {
     const t3_gen_attribute *A = &gl->src->attributes[a];
@@ -622,7 +618,14 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
     voffs[nvb++] = 0;
   }
 #undef REC_INPUT
-  if (st.irec_mask) st.irec_stride = rec.stride;
+  if (rec_at >= 0) {
+    st.irec_stride = rec.stride;
+    /* firstInstance offsets every instance stream. A named attribute that
+     * did not fit in the record starts at row zero in its own buffer. */
+    if (st.named_instanced || t3_wgpu_reads_instance_index(gl))
+      voffs[rec_at] = (uint64_t)rec.base * rec.stride * 4;
+    else first_instance = rec.base;
+  }
   /* the geometry's interleaved vertices sit in an arena at ibase: the arena bound whole and the draw's vertices counted
    * from there (baseVertex), unless another per-vertex buffer is bound (it would be read from there too) or the
    * program reads vertex_index (which counts baseVertex): then bound at the geometry's vertices */

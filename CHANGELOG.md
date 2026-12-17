@@ -5,6 +5,10 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.81 (2026-12-17)
+
+- Fixed WebGPU draws of [multipart instances](docs/r187-renderer.md#shared-instance-matrices) that share matrices but have different colour attributes. Separate named instance buffers now start at their own first row.
+
 ## v0.187.80 (2026-12-17)
 
 - Added [rectangular atlas updates](docs/r187-renderer.md#atlas-tiles) on GLES and WebGPU. Rebuild consumers against the updated `t3_texture` layout.

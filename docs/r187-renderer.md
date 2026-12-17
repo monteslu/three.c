@@ -6,6 +6,21 @@ those same programs by capturing them from three.js itself and turning them
 into C tables. This document covers how the tables are made, how the
 renderer uses them, and what is specific to WebGPU.
 
+## Shared instance matrices
+
+Parts of a multipart mesh can share an instance matrix attribute while
+each uses its own instance colours. A canopy can change colour with the
+season while a trunk shares its position and keeps its bark colour.
+When sharing a matrix, retain the shared attribute and release the original
+attribute on each part. Set each part's count within its attribute capacity
+and increment the attribute version after edits.
+
+On WebGPU the renderer checks the colour attribute identity and version
+when looking up an instance record within a frame. If a named instance
+attribute uses a separate buffer, the renderer binds the record at its
+offset and starts the draw at instance zero. This keeps the offset local
+to the record buffer.
+
 ## Blending and draw order
 
 With `transparent = false`, normal blending is off. Explicit additive,
