@@ -12,6 +12,8 @@ run() { local name=$1; shift; if "$@"; then echo "ok    $name"; else echo "FAIL 
 run test_math ./build/test/test_math
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_meshlets.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_meshlets
 run test_meshlets ./build/test/test_meshlets
+"$CC" -std=c99 -O2 -I include test/test_geometry_page.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_geometry_page
+run test_geometry_page ./build/test/test_geometry_page
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_lod_screen.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_lod_screen
 run test_lod_screen ./build/test/test_lod_screen
 "$CC" -std=c99 -O2 -I src test/test_wgpu_write.c -o build/test/test_wgpu_write

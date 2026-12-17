@@ -763,3 +763,5 @@ void t3_geometry_translate(t3_geometry *g, float x, float y, float z) {
 }
 
 #include "meshlets.inc"
+
+#include "geometry_page.inc"

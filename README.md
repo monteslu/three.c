@@ -181,6 +181,8 @@ has conservative depth, [hierarchical occlusion](docs/meshlets.md#reject-hidden-
 can also skip hidden sections of partly visible meshes.
 [Pixel-budget LOD](docs/meshlets.md#pick-a-level-by-projected-error)
 selects detail independently for each viewport using local simplification errors.
+[Geometry pages](docs/meshlets.md#independent-geometry-pages) let a streaming
+loader create and release individual static triangle ranges.
 
 First-use (compile) stalls, frame hitches and per-draw CPU cost on both
 backends have their own suite with a baseline and a regression check:

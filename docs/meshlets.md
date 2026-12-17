@@ -109,3 +109,27 @@ With automatic updates disabled, update world matrices first and call
 `t3_lod_update_view(lod, camera, height)`. For your own cluster hierarchy
 compute `t3_lod_lens` once per view and call `t3_lod_pixels` for each
 world-space sphere. Multiply the returned scale by world-space error.
+
+## Independent geometry pages
+
+`t3_geometry_page_encode(g, NULL, 0)` measures a static mesh. Allocate
+that many bytes and call the same function with the destination and size.
+Zero means the geometry is unsupported or the destination is too small.
+`t3_geometry_page_decode(bytes, size)` validates the page and creates an
+independent geometry, or returns NULL. Call it on the renderer thread.
+Release the input bytes immediately. Drop the geometry and any meshes
+referencing it to allow the renderer to recycle its buffers.
+
+One page contains a full triangle list with one material supplied by the
+caller. Split groups first. Each page has 1–65,535 vertices and at most
+131,072 triangles. Positions are required. Normals, UVs, tangents, RGBA
+colours and a second UV set are optional. Named, instanced, skinned and
+morph attributes are unsupported. A non-indexed list gets sequential indices.
+
+The little-endian format starts with four ASCII bytes `T3P1`, then three
+unsigned 32-bit integers for the attribute mask, vertex count and index
+count. Bits 0–5 denote position (3), normal (3), UV (2), tangent (4),
+colour (4) and UV1 (2). Each present attribute is a contiguous array of
+finite float32 components in mask order. Unsigned 16-bit vertex indices
+follow without padding. The decoder accepts unaligned input and requires
+the exact byte count. Keep texture data and the page hierarchy separate.

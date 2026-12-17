@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.78"
+#define T3_VERSION "0.187.79"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -442,6 +442,10 @@ typedef struct t3_geometry {
 } t3_geometry;
 
 t3_geometry *t3_geometry_new(void);
+/* Static geometry pages (docs/meshlets.md). Encode returns the byte count
+ * (NULL destination: measure) or zero on failure. Decode owns its copy. */
+size_t t3_geometry_page_encode(const t3_geometry *g, void *data, size_t capacity);
+t3_geometry *t3_geometry_page_decode(const void *data, size_t size);
 void t3_geometry_set_attribute(t3_geometry *g, t3_attr_slot slot, t3_attribute *a);
 void t3_geometry_set_index(t3_geometry *g, t3_attribute *index);
 /* geometry.setAttribute(name, a) for a name outside the fixed slots (a
