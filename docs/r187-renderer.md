@@ -883,3 +883,24 @@ backend (`tools/ref-r187.mjs`, webgl-node or webgpu-node), then compares the
 two images. `tools/ref-r187-browser.mjs` is the same reference in Chromium.
 Measured three.js defects that three.c does not copy are listed in the tool
 and reported apart from failures.
+
+## Atlas tiles
+
+For a 2D data texture with `flip_y` disabled, edit a rectangle of
+`texture->pixels` and mark it in texels. Include the border texels used for
+filtering. For example, a 128 by 128 tile with a one-texel border at slot
+(2, 1) has its top-left texel at (260, 130).
+
+```c
+if (t3_texture_add_update_rect(texture, 260, 130, 130, 130))
+  texture->version++;
+```
+
+The call rejects empty and out-of-bounds rectangles. Batch up to 16 tiles
+before incrementing the version once. GLES and WebGPU read each tile with
+the source stride of the full image. The first upload, a change of storage,
+flipped pixels or too many rectangles triggers a full upload. Use a
+non-mipmapped filter for an atlas with independently managed levels.
+
+You may mix rectangles with component ranges. The upload consumes both.
+Use `t3_texture_clear_update_ranges` to clear both lists manually.

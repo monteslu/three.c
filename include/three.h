@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.79"
+#define T3_VERSION "0.187.80"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -221,6 +221,7 @@ typedef struct t3_texture {
   /* texture.updateRanges (t3_texture_add_update_range): up to T3_TEXTURE_UPDATE_RANGES ranges, in components */
   int update_range_n;
   struct { int start, count; } update_ranges[16];
+  int update_rect_n, update_rects[16][4];
 } t3_texture;
 #define T3_TEXTURE_UPDATE_RANGES 16
 /* Texture.addUpdateRange(start, count), in components of pixels (three.js counts the elements of image.data: four a
@@ -230,7 +231,11 @@ typedef struct t3_texture {
  * range, all of it). The mip chain, if any, is made again. The ranges are cleared by the upload (three.js
  * clearUpdateRanges); past T3_TEXTURE_UPDATE_RANGES ranges the last one grows to cover those added after it. */
 void t3_texture_add_update_range(t3_texture *t, int start, int count);
-static inline void t3_texture_clear_update_ranges(t3_texture *t) { t->update_range_n = 0; }
+/* Mark an atlas tile in texels after editing pixels. Returns false for an
+ * empty or out-of-bounds rectangle. Bump version once after all edits.
+ * More than 16 tiles before upload trigger a full refresh. */
+bool t3_texture_add_update_rect(t3_texture *t, int x, int y, int width, int height);
+static inline void t3_texture_clear_update_ranges(t3_texture *t) { t->update_range_n = t->update_rect_n = 0; }
 
 /* Takes a copy of w*h RGBA8 pixels. three.js Texture defaults: flipY,
  * mipmaps, linear filtering, clamp. */

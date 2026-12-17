@@ -171,6 +171,29 @@ int main(void) {
       CHECK(sent > 0, "%s texture, round %d: no range was sent (the whole texture went)", kind ? "half" : "rgba8", rd);
       CHECK(tex->update_range_n == 0, "the ranges were not cleared by the upload");
     }
+    CHECK(!t3_texture_add_update_rect(tex, W-1, 0, 2, 1), "accepted a tile past the right edge");
+    CHECK(!t3_texture_add_update_rect(tex, 0, -1, 1, 1), "accepted a negative position");
+    for (int rd = 0; rd < 3; rd++) {
+      int tiles = rd == 2 ? 17 : 1;
+      for (int k = 0; k < tiles; k++) {
+        int x = 5 + 2*k;
+        for (int v = 7; v < 30; v++)
+          for (int u = x; u < x + 11; u++) put(tex, v*W + u, 11 + rd);
+        CHECK(t3_texture_add_update_rect(tex, x, 7, 11, 23), "tile rejected");
+      }
+      if (rd == 1) {
+        put(tex, 1, 15);
+        t3_texture_add_update_range(tex, 4, 4);
+      }
+      tex->version++;
+      unsigned before = t3__tex_range_uploads;
+      draw(r, s, cam, a);
+      unsigned sent = t3__tex_range_uploads - before;
+      reference(r, tex, b);
+      CHECK(!differ(a,b), "atlas tile mismatch, round %d", rd);
+      CHECK(sent == (rd == 2 ? 0u : 1u + rd), "unexpected upload count %u", sent);
+      CHECK(!tex->update_rect_n, "tiles left after upload");
+    }
     /* a version bump with no range: the whole texture (nothing counted as ranges) */
     for (int i = 0; i < W * H; i++) put(tex, i, 9);
     tex->version++;

@@ -148,6 +148,18 @@ t3_attribute *t3_instanced_buffer_attribute_new(t3_attr_type type, const void *d
   return a;
 }
 
+bool t3_texture_add_update_rect(t3_texture *t, int x, int y, int width, int height) {
+  if (!t || x < 0 || y < 0 || width <= 0 || height <= 0 || x > t->width || y > t->height ||
+      width > t->width - x || height > t->height - y) return false;
+  if (t->update_rect_n >= T3_TEXTURE_UPDATE_RANGES) {
+    t->update_rect_n = T3_TEXTURE_UPDATE_RANGES + 1;
+    return true;
+  }
+  int *rect = t->update_rects[t->update_rect_n++];
+  rect[0] = x; rect[1] = y; rect[2] = width; rect[3] = height;
+  return true;
+}
+
 void t3_texture_add_update_range(t3_texture *t, int start, int count) {
   if (!t || count <= 0 || start < 0) return;
   int n = t->update_range_n;
@@ -169,7 +181,14 @@ int t3__texture_channels(const t3_texture *t) {
 }
 int t3__texture_range_rects(const t3_texture *t, int comps, int (*rect)[4], int cap) {
   int n = t->update_range_n;
-  if (n <= 0 || comps <= 0 || t->width <= 0) return 0;
+  if (t->update_rect_n > T3_TEXTURE_UPDATE_RANGES || t->update_rect_n > cap ||
+      comps <= 0 || t->width <= 0) return 0;
+  for (int i = 0; i < t->update_rect_n; i++) {
+    const int *q = t->update_rects[i];
+    if (q[0] > t->width - q[2] || q[1] > t->height - q[3]) return 0;
+    memcpy(rect[i],q,sizeof t->update_rects[i]);
+  }
+  if (!n) return t->update_rect_n;
   struct { long s, e; } r[T3_TEXTURE_UPDATE_RANGES];
   long total = (long)t->width * t->height * comps;
   for (int i = 0; i < n; i++) {
@@ -185,7 +204,7 @@ int t3__texture_range_rects(const t3_texture *t, int comps, int (*rect)[4], int 
     if (m && r[i].s <= r[m - 1].e) { if (r[i].e > r[m - 1].e) r[m - 1].e = r[i].e; }
     else r[m++] = r[i];
   }
-  int k = 0;
+  int k = t->update_rect_n;
   long W = t->width;
   for (int i = 0; i < m; i++) {
     long s = r[i].s, e = r[i].e;

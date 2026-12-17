@@ -1726,9 +1726,9 @@ static void bind_texture(t3_texture *t, int unit) {
     bool same = tg->up_w == t->width && tg->up_h == t->height && tg->up_ifmt == ifmt && tg->up_fmt == fmt && tg->up_type == type;
     /* texture.updateRanges (WebGLTextures.uploadTexture): the texels they cover alone, into the storage as it is */
     int rects[3 * T3_TEXTURE_UPDATE_RANGES][4], nr = 0;
-    if (same && t->update_range_n && !t->flip_y && !t3__tex_ranges_off())
+    if (same && (t->update_range_n || t->update_rect_n) && !t->flip_y && !t3__tex_ranges_off())
       nr = t3__texture_range_rects(t, t3__texture_channels(t), rects, 3 * T3_TEXTURE_UPDATE_RANGES);
-    t->update_range_n = 0;
+    t3_texture_clear_update_ranges(t);
     if (nr) {
       glPixelStorei(0x0CF2 /* GL_UNPACK_ROW_LENGTH */, t->width);
       for (int k = 0; k < nr; k++)

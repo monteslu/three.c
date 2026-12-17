@@ -2256,9 +2256,9 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
   bool fresh = !x || x->w != t->width || x->h != t->height || x->fmt != fmt || x->levels != levels || x->layers != layers || x->is3d != is3d;
   /* texture.updateRanges: the texels they cover alone, into the texture as it is (a 2D one, not flipped) */
   int rects[3 * T3_TEXTURE_UPDATE_RANGES][4], nr = 0;
-  if (!fresh && t->update_range_n && !t->flip_y && !t->is_cube && t->depth == 0 && !is3d && !t3__tex_ranges_off())
+  if (!fresh && (t->update_range_n || t->update_rect_n) && !t->flip_y && !t->is_cube && t->depth == 0 && !is3d && !t3__tex_ranges_off())
     nr = t3__texture_range_rects(t, t3__texture_channels(t), rects, 3 * T3_TEXTURE_UPDATE_RANGES);
-  t->update_range_n = 0;
+  t3_texture_clear_update_ranges(t);
   if (nr) {
     size_t tb = t3_texture_texel_bytes(t->format, t->type), row = (size_t)t->width * tb;
     for (int k = 0; k < nr; k++) {
