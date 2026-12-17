@@ -16,7 +16,9 @@ attribute on each part. Set each part's count within its attribute capacity
 and increment the attribute version after edits.
 
 On WebGPU the renderer checks the colour attribute identity and version
-when looking up an instance record within a frame. If a named instance
+when looking up an instance record within a frame. Up to four combinations of
+colours and named instance attributes can stay cached per matrix attribute.
+Further combinations use separate buffers. If a named instance
 attribute uses a separate buffer, the renderer binds the record at its
 offset and starts the draw at instance zero. This keeps the offset local
 to the record buffer.
