@@ -5,6 +5,13 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.87 (2026-12-18)
+
+- [glTF texture transforms](docs/r187-renderer.md#gltf-texture-transforms)
+  now preserve offset, scale and rotation per material slot. Matching views
+  share one texture. Different views retain their own UV channels and
+  transforms even when a transformed slot loads first.
+
 ## v0.187.86 (2026-12-17)
 
 - [Fractional shadow coverage](docs/r187-renderer.md#fractional-shadow-coverage)

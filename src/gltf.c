@@ -34,13 +34,17 @@ char *t3__inflate(const void *z, int zlen, int raw, int *outlen) {
   return stbi_zlib_decode_malloc_guesssize_headerflag((const char *)z, zlen, raw, outlen, 1);
 }
 
+typedef struct texture_view {
+  t3_texture *texture;
+  struct texture_view *next;
+} texture_view;
+
 typedef struct {
   const cgltf_data *d;
   t3_gltf_read_fn read;
   void *ctx;
   /* per glTF index */
-  t3_texture **textures;     /* decoded on first use */
-  t3_texture **textures1;    /* the same image on the second UV set (a copy with channel 1) */
+  texture_view *views;       /* per texture, keyed by UV channel and transform */
   bool *texture_tried;
   t3_material **materials;
   t3_object **nodes;
@@ -247,23 +251,43 @@ static t3_geometry *load_geometry(const cgltf_primitive *pr) {
 
 /* ── textures ────────────────────────────────────────────────────── */
 static t3_texture *load_texture(loader *L, const cgltf_texture *tx);
-/* a material's texture with its texCoord (GLTFLoader's assignTexture: a clone
- * with channel set); KHR_texture_transform's own texCoord wins. three.c has two
- * UV sets; a higher texCoord stays on the first. */
+/* As in GLTFLoader.extendTexture, the transform belongs to a use of a
+ * texture. Reuse the decoded texture on the first use, then clone only
+ * when the same texture needs a different UV channel or transform. */
 static t3_texture *load_view(loader *L, const cgltf_texture_view *v) {
   t3_texture *t = load_texture(L, v->texture);
-  int tc = v->has_transform && v->transform.has_texcoord ? v->transform.texcoord : v->texcoord;
-  if (!t || tc != 1) return t;
-  cgltf_size ti = cgltf_texture_index(L->d, v->texture);
-  if (!L->textures1[ti]) {
-    t3_texture *c = t3_texture_new(t->width, t->height, t->pixels);
+  if (!t) return NULL;
+  const cgltf_texture_transform *x = &v->transform;
+  int tc = (v->has_transform && x->has_texcoord ? x->texcoord : v->texcoord) == 1 ? 1 : 0;
+  t3_vec2 offset = { 0, 0 }, scale = { 1, 1 };
+  float rotation = 0;
+  if (v->has_transform) {
+    offset = (t3_vec2){ x->offset[0], x->offset[1] };
+    scale = (t3_vec2){ x->scale[0], x->scale[1] };
+    rotation = x->rotation;
+  }
+  texture_view *head = &L->views[cgltf_texture_index(L->d, v->texture)];
+  for (texture_view *it = head; it && it->texture; it = it->next) {
+    t3_texture *c = it->texture;
+    if (c->channel == tc && c->rotation == rotation && c->offset.x == offset.x && c->offset.y == offset.y &&
+        c->repeat.x == scale.x && c->repeat.y == scale.y) return c;
+  }
+  t3_texture *c = t;
+  if (!head->texture) head->texture = t;
+  else {
+    c = t3_texture_new(t->width, t->height, t->pixels);
     c->flip_y = t->flip_y;
     c->mag_filter = t->mag_filter; c->min_filter = t->min_filter;
     c->wrap_s = t->wrap_s; c->wrap_t = t->wrap_t;
-    c->channel = 1;
-    L->textures1[ti] = c;
+    texture_view *it = malloc(sizeof *it);
+    *it = (texture_view){ c, head->next };
+    head->next = it;
   }
-  return L->textures1[ti];
+  c->channel = tc;
+  c->offset = offset;
+  c->repeat = scale;
+  c->rotation = rotation;
+  return c;
 }
 static t3_filter gl_to_filter(cgltf_int f, t3_filter def) {
   switch (f) {
@@ -283,7 +307,7 @@ static t3_wrapping gl_to_wrap(cgltf_int w) {
 static t3_texture *load_texture(loader *L, const cgltf_texture *tx) {
   if (!tx || !tx->image) return NULL;
   cgltf_size ti = cgltf_texture_index(L->d, tx);
-  if (L->texture_tried[ti]) return L->textures[ti];
+  if (L->texture_tried[ti]) return L->views[ti].texture;
   L->texture_tried[ti] = true;
   const cgltf_image *im = tx->image;
   const uint8_t *bytes = NULL;
@@ -317,7 +341,6 @@ static t3_texture *load_texture(loader *L, const cgltf_texture *tx) {
   t->min_filter = s ? gl_to_filter(s->min_filter, T3_LINEAR_MIPMAP_LINEAR) : T3_LINEAR_MIPMAP_LINEAR;
   t->wrap_s = s ? gl_to_wrap(s->wrap_s) : T3_REPEAT;
   t->wrap_t = s ? gl_to_wrap(s->wrap_t) : T3_REPEAT;
-  L->textures[ti] = t;
   return t;
 }
 
@@ -756,9 +779,8 @@ t3_gltf *t3_gltf_parse(const void *data, size_t len, t3_gltf_read_fn read, void 
   L.d = d;
   L.read = read;
   L.ctx = ctx;
-  L.textures = calloc(d->textures_count + 1, sizeof *L.textures);
   L.texture_tried = calloc(d->textures_count + 1, sizeof *L.texture_tried);
-  L.textures1 = calloc(d->textures_count + 1, sizeof *L.textures1);
+  L.views = calloc(d->textures_count + 1, sizeof *L.views);
   L.materials = calloc(d->materials_count + 1, sizeof *L.materials);
   L.nodes = calloc(d->nodes_count + 1, sizeof *L.nodes);
   L.is_bone = calloc(d->nodes_count + 1, sizeof *L.is_bone);
@@ -791,7 +813,14 @@ t3_gltf *t3_gltf_parse(const void *data, size_t len, t3_gltf_read_fn read, void 
   for (int i = 0; i < g->animation_count; i++) g->animations[i] = load_animation(&L, &d->animations[i], i);
 
   /* the scene graph holds what it uses; drop the loader's references */
-  for (cgltf_size i = 0; i < d->textures_count; i++) { t3_release(L.textures[i]); t3_release(L.textures1[i]); }
+  for (cgltf_size i = 0; i < d->textures_count; i++) {
+    t3_release(L.views[i].texture);
+    for (texture_view *it = L.views[i].next, *next; it; it = next) {
+      next = it->next;
+      t3_release(it->texture);
+      free(it);
+    }
+  }
   for (cgltf_size i = 0; i < d->materials_count; i++) t3_release(L.materials[i]);
   for (int i = 0; i < L.clone_n; i++) t3_release(L.clones[i].clone);
   t3_release(L.default_material);
@@ -801,7 +830,7 @@ t3_gltf *t3_gltf_parse(const void *data, size_t len, t3_gltf_read_fn read, void 
   g->name_count = L.name_n;
   g->_owned = L.owned;
   g->_owned_count = L.owned_n;
-  free(L.textures); free(L.textures1); free(L.texture_tried); free(L.materials); free(L.nodes); free(L.is_bone);
+  free(L.views); free(L.texture_tried); free(L.materials); free(L.nodes); free(L.is_bone);
   free(L.mesh_skinned); free(L.mesh_uses); free(L.mesh_objects); free(L.clones); free(L.target_names);
   cgltf_free(d);
   return g;

@@ -1027,3 +1027,33 @@ non-mipmapped filter for an atlas with independently managed levels.
 
 You may mix rectangles with component ranges. The upload consumes both.
 Use `t3_texture_clear_update_ranges` to clear both lists manually.
+
+## glTF texture transforms
+
+`t3_gltf_parse` reads `KHR_texture_transform` on the texture slots the
+loader supports. For example, this base color map samples the upper right
+quarter of an atlas using the second UV set.
+
+```json
+{
+  "baseColorTexture": {
+    "index": 0,
+    "extensions": {
+      "KHR_texture_transform": {
+        "texCoord": 1, "offset": [0.5, 0], "scale": [0.5, 0.5]
+      }
+    }
+  }
+}
+```
+
+As in r187's GLTFLoader, the transform sets `t3_texture.offset`,
+`repeat` (from scale) and `rotation` in radians about the UV origin.
+The extension's `texCoord` overrides the slot's selection. Set 1 selects
+UV1. Other values use UV0. Export the chosen coordinates on the mesh.
+
+The loader decodes each texture once. Slots with the same texture index,
+UV channel and transform share a texture object. A distinct view copies
+the pixels and sampler settings, so budget for an additional texture.
+The original texture stays unchanged when another slot selects a different
+atlas region. See `test/test_gltf_materials.c` for the shared-image test.

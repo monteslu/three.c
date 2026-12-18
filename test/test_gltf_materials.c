@@ -53,8 +53,14 @@ int main(void) {
     "{\"name\":\"CoatMesh\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":1}]},"
     "{\"name\":\"GlassMesh\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":2}]},"
     "{\"name\":\"PlainMesh\",\"primitives\":[{\"attributes\":{\"POSITION\":0},\"material\":3}]}],"
+    "\"images\":[{\"uri\":\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=\"}],"
+    "\"textures\":[{\"source\":0,\"sampler\":0}],\"samplers\":[{\"wrapS\":33071,\"magFilter\":9728}],"
     "\"materials\":["
-    "{\"name\":\"Skin\",\"pbrMetallicRoughness\":{\"roughnessFactor\":0.6,\"metallicFactor\":0},"
+    "{\"name\":\"Skin\",\"pbrMetallicRoughness\":{\"roughnessFactor\":0.6,\"metallicFactor\":0,"
+    "\"baseColorTexture\":{\"index\":0,\"extensions\":{\"%s_texture_transform\":{"
+    "\"offset\":[0.25,0.125],\"scale\":[0.5,-1],\"rotation\":0.3,\"texCoord\":1}}}},"
+    "\"emissiveTexture\":{\"index\":0,\"texCoord\":1,\"extensions\":{\"%s_texture_transform\":{"
+    "\"offset\":[0.25,0.125],\"scale\":[0.5,-1],\"rotation\":0.3}}},"
     "\"extensions\":{\"%s_materials_sheen\":{\"sheenColorFactor\":[0.8,0.3,0.2],\"sheenRoughnessFactor\":0.7},"
     "\"%s_materials_specular\":{\"specularFactor\":0.4,\"specularColorFactor\":[1,0.9,0.8]},"
     "\"%s_materials_ior\":{\"ior\":1.4}}},"
@@ -63,14 +69,16 @@ int main(void) {
     "\"%s_materials_emissive_strength\":{\"emissiveStrength\":4}}},"
     "{\"name\":\"Glass\",\"extensions\":{\"%s_materials_transmission\":{\"transmissionFactor\":0.95},"
     "\"%s_materials_volume\":{\"thicknessFactor\":0.02,\"attenuationColor\":[0.9,1,0.95],\"attenuationDistance\":0.5}}},"
-    "{\"name\":\"Plain\"}],"
+    "{\"name\":\"Plain\",\"pbrMetallicRoughness\":{\"baseColorTexture\":{\"index\":0}},"
+    "\"emissiveTexture\":{\"index\":0,\"texCoord\":1,\"extensions\":{\"%s_texture_transform\":{"
+    "\"texCoord\":0,\"offset\":[0.75,0]}}}}],"
     "\"buffers\":[{\"byteLength\":108,\"uri\":\"data:application/octet-stream;base64,%s\"}],"
     "\"bufferViews\":[{\"buffer\":0,\"byteOffset\":0,\"byteLength\":36},{\"buffer\":0,\"byteOffset\":36,\"byteLength\":36},"
     "{\"buffer\":0,\"byteOffset\":72,\"byteLength\":36}],"
     "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[1,1,0]},"
     "{\"bufferView\":1,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[0,0.5,0]},"
     "{\"bufferView\":2,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\",\"min\":[0,0,0],\"max\":[0.25,0,0]}]}",
-    K, K, K, K, K, K, K, enc);
+    K, K, K, K, K, K, K, K, K, K, enc);
   t3_gltf *g = t3_gltf_parse(json, strlen(json), NULL, NULL);
   CHECK(g != NULL);
   if (!g) return 1;
@@ -91,6 +99,21 @@ int main(void) {
   /* a material named like a node does not rename the node */
   CHECK(t3_object_get_by_name(g->scene, "Skin") != NULL);
   CHECK(t3_object_get_by_name(g->scene, "Skin_1") == NULL);
+
+  /* One texture, three views. The transformed use comes before the default. */
+  CHECK(skin->map && plain->map && plain->emissive_map);
+  if (skin->map && plain->map && plain->emissive_map) {
+    CHECK(skin->map == skin->emissive_map && skin->map != plain->map);
+    CHECK(skin->map->channel == 1 && NEAR(skin->map->rotation, 0.3));
+    CHECK(NEAR(skin->map->repeat.x, 0.5) && NEAR(skin->map->repeat.y, -1));
+    CHECK(NEAR(skin->map->offset.x, 0.25) && NEAR(skin->map->offset.y, 0.125));
+    CHECK(plain->map->channel == 0 && plain->map->rotation == 0 && plain->map->offset.x == 0);
+    CHECK(plain->map->repeat.x == 1 && plain->map->repeat.y == 1);
+    CHECK(plain->emissive_map->channel == 0 && NEAR(plain->emissive_map->offset.x, 0.75));
+    CHECK(plain->emissive_map->repeat.x == 1 && plain->emissive_map->repeat.y == 1);
+    CHECK(!plain->map->flip_y && plain->map->wrap_s == T3_CLAMP_TO_EDGE && plain->map->mag_filter == T3_NEAREST);
+    CHECK(!memcmp(skin->map->pixels, plain->map->pixels, 4));
+  }
 
   /* KHR_materials_sheen / specular / ior: a MeshPhysicalMaterial */
   CHECK(skin->type == T3_MESH_PHYSICAL_MATERIAL);
