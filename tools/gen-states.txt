@@ -144,3 +144,25 @@ depth+morph+map+amap+atest
 depth+batch+map+atest
 depth+batch+amap+atest
 depth+batch+map+amap+atest
+
+# Fractional shadow coverage, with optional RGBA alpha and grayscale masks.
+depth+trans
+depth+map+trans
+depth+amap+trans
+depth+map+amap+trans
+depth+instbig+trans
+depth+instbig+map+trans
+depth+instbig+amap+trans
+depth+instbig+map+amap+trans
+depth+skin+trans
+depth+skin+map+trans
+depth+skin+amap+trans
+depth+skin+map+amap+trans
+depth+morph+trans
+depth+morph+map+trans
+depth+morph+amap+trans
+depth+morph+map+amap+trans
+depth+batch+trans
+depth+batch+map+trans
+depth+batch+amap+trans
+depth+batch+map+amap+trans

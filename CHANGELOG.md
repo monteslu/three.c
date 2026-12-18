@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.86 (2026-12-17)
+
+- [Fractional shadow coverage](docs/r187-renderer.md#fractional-shadow-coverage)
+  on GLES and WebGPU. Enable `t3_material.shadow_dither` to cast a
+  neutral shadow from opacity, texture alpha and a separate mask.
+  Both program tables include plain, instanced, skinned, morph and
+  batched casters. Rebuild applications that use `t3_material`.
+
 ## v0.187.85 (2026-12-17)
 
 - [Copy render target regions](docs/r187-renderer.md#copy-render-target-regions)

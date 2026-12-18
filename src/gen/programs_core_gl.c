@@ -128,6 +128,33 @@ static const t3_gen_attribute a_depth_amap_atest[] = {
   { "position", "vec3", 1, false },
 };
 
+/* ── depth+amap+trans ── */
+static const t3_bk_group_layout g_depth_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_amap_trans_object[] = {
+  { "nodeUniform1", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+};
+static const t3_bk_group_layout g_depth_amap_trans_object = { "object", 1, 224, 0, t_depth_amap_trans_object, 1, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_amap_trans[] = { &g_depth_amap_trans_render, &g_depth_amap_trans_object };
+static const t3_gen_property p_depth_amap_trans[] = {
+  { "material.opacity", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 80, 64, false },
+  { "material.alphaTest", 1, 68, 4, false },
+  { "alphaMap.matrix", 1, 16, 44, true },
+  { "alphaMap.matrix#1", 1, 160, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "alphaMap.flipY", 1, 64, 4, false },
+  { "alphaMap.flipY#1", 1, 208, 4, false },
+};
+static const uint8_t kb_depth_amap_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_amap_trans[] = {
+  { 1, 144, 4, kb_depth_amap_trans + 0 },
+};
+static const t3_gen_attribute a_depth_amap_trans[] = {
+  { "uv", "vec2", 0, false },
+  { "position", "vec3", 1, false },
+};
+
 /* ── depth+batch ── */
 static const t3_bk_group_layout g_depth_batch_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
 static const t3_bk_texture_layout t_depth_batch_object[] = {
@@ -189,6 +216,42 @@ static const t3_gen_attribute a_depth_batch_amap_atest[] = {
   { "t3_batchId", "float", 3, false },
 };
 
+/* ── depth+batch+amap+trans ── */
+static const t3_bk_group_layout g_depth_batch_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_batch_amap_trans_object[] = {
+  { "nodeUniform8", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+  { "nodeUniform0", 2, T3_BK_SAMPLE_UINT, T3_BK_DIM_2D, false, false, false, "batch.indirect", 0 },
+  { "nodeUniform2", 3, T3_BK_SAMPLE_UNFILTERABLE_FLOAT, T3_BK_DIM_2D, false, false, false, "batch.matrices", 0 },
+};
+static const t3_bk_group_layout g_depth_batch_amap_trans_object = { "object", 1, 240, 0, t_depth_batch_amap_trans_object, 3, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_batch_amap_trans[] = { &g_depth_batch_amap_trans_render, &g_depth_batch_amap_trans_object };
+static const t3_gen_property p_depth_batch_amap_trans[] = {
+  { "material.opacity", 1, 20, 4, false },
+  { "object.matrixWorld", 1, 96, 64, false },
+  { "material.alphaTest", 1, 84, 4, false },
+  { "alphaMap.matrix", 1, 32, 44, true },
+  { "alphaMap.matrix#1", 1, 176, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "alphaMap.flipY", 1, 80, 4, false },
+  { "alphaMap.flipY#1", 1, 224, 4, false },
+};
+static const uint8_t kb_depth_batch_amap_trans[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_batch_amap_trans[] = {
+  { 1, 0, 4, kb_depth_batch_amap_trans + 0 },
+  { 1, 4, 4, kb_depth_batch_amap_trans + 4 },
+  { 1, 8, 4, kb_depth_batch_amap_trans + 8 },
+  { 1, 12, 4, kb_depth_batch_amap_trans + 12 },
+  { 1, 16, 4, kb_depth_batch_amap_trans + 16 },
+  { 1, 160, 4, kb_depth_batch_amap_trans + 20 },
+};
+static const t3_gen_attribute a_depth_batch_amap_trans[] = {
+  { "position", "vec3", 0, false },
+  { "normal", "vec3", 1, false },
+  { "uv", "vec2", 2, false },
+  { "t3_batchId", "float", 3, false },
+};
+
 /* ── depth+batch+map+amap+atest ── */
 static const t3_bk_group_layout g_depth_batch_map_amap_atest_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
 static const t3_bk_texture_layout t_depth_batch_map_amap_atest_object[] = {
@@ -219,6 +282,47 @@ static const t3_gen_constant k_depth_batch_map_amap_atest[] = {
   { 1, 84, 4, kb_depth_batch_map_amap_atest + 20 },
 };
 static const t3_gen_attribute a_depth_batch_map_amap_atest[] = {
+  { "position", "vec3", 0, false },
+  { "normal", "vec3", 1, false },
+  { "uv", "vec2", 2, false },
+  { "t3_batchId", "float", 3, false },
+};
+
+/* ── depth+batch+map+amap+trans ── */
+static const t3_bk_group_layout g_depth_batch_map_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_batch_map_amap_trans_object[] = {
+  { "nodeUniform8", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+  { "nodeUniform11", 2, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+  { "nodeUniform0", 3, T3_BK_SAMPLE_UINT, T3_BK_DIM_2D, false, false, false, "batch.indirect", 0 },
+  { "nodeUniform2", 4, T3_BK_SAMPLE_UNFILTERABLE_FLOAT, T3_BK_DIM_2D, false, false, false, "batch.matrices", 0 },
+};
+static const t3_bk_group_layout g_depth_batch_map_amap_trans_object = { "object", 1, 352, 0, t_depth_batch_map_amap_trans_object, 4, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_batch_map_amap_trans[] = { &g_depth_batch_map_amap_trans_render, &g_depth_batch_map_amap_trans_object };
+static const t3_gen_property p_depth_batch_map_amap_trans[] = {
+  { "material.opacity", 1, 20, 4, false },
+  { "object.matrixWorld", 1, 160, 64, false },
+  { "material.alphaTest", 1, 148, 4, false },
+  { "map.matrix", 1, 32, 44, true },
+  { "map.matrix#1", 1, 224, 44, true },
+  { "alphaMap.matrix", 1, 96, 44, true },
+  { "alphaMap.matrix#1", 1, 288, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 80, 4, false },
+  { "alphaMap.flipY", 1, 144, 4, false },
+  { "map.flipY#1", 1, 272, 4, false },
+  { "alphaMap.flipY#1", 1, 336, 4, false },
+};
+static const uint8_t kb_depth_batch_map_amap_trans[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_batch_map_amap_trans[] = {
+  { 1, 0, 4, kb_depth_batch_map_amap_trans + 0 },
+  { 1, 4, 4, kb_depth_batch_map_amap_trans + 4 },
+  { 1, 8, 4, kb_depth_batch_map_amap_trans + 8 },
+  { 1, 12, 4, kb_depth_batch_map_amap_trans + 12 },
+  { 1, 16, 4, kb_depth_batch_map_amap_trans + 16 },
+  { 1, 276, 4, kb_depth_batch_map_amap_trans + 20 },
+};
+static const t3_gen_attribute a_depth_batch_map_amap_trans[] = {
   { "position", "vec3", 0, false },
   { "normal", "vec3", 1, false },
   { "uv", "vec2", 2, false },
@@ -256,6 +360,72 @@ static const t3_gen_attribute a_depth_batch_map_atest[] = {
   { "normal", "vec3", 1, false },
   { "uv", "vec2", 2, false },
   { "t3_batchId", "float", 3, false },
+};
+
+/* ── depth+batch+map+trans ── */
+static const t3_bk_group_layout g_depth_batch_map_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_batch_map_trans_object[] = {
+  { "nodeUniform8", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+  { "nodeUniform0", 2, T3_BK_SAMPLE_UINT, T3_BK_DIM_2D, false, false, false, "batch.indirect", 0 },
+  { "nodeUniform2", 3, T3_BK_SAMPLE_UNFILTERABLE_FLOAT, T3_BK_DIM_2D, false, false, false, "batch.matrices", 0 },
+};
+static const t3_bk_group_layout g_depth_batch_map_trans_object = { "object", 1, 224, 0, t_depth_batch_map_trans_object, 3, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_batch_map_trans[] = { &g_depth_batch_map_trans_render, &g_depth_batch_map_trans_object };
+static const t3_gen_property p_depth_batch_map_trans[] = {
+  { "material.opacity", 1, 20, 4, false },
+  { "object.matrixWorld", 1, 96, 64, false },
+  { "material.alphaTest", 1, 84, 4, false },
+  { "map.matrix", 1, 32, 44, true },
+  { "map.matrix#1", 1, 160, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 80, 4, false },
+  { "map.flipY#1", 1, 208, 4, false },
+};
+static const uint8_t kb_depth_batch_map_trans[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_batch_map_trans[] = {
+  { 1, 0, 4, kb_depth_batch_map_trans + 0 },
+  { 1, 4, 4, kb_depth_batch_map_trans + 4 },
+  { 1, 8, 4, kb_depth_batch_map_trans + 8 },
+  { 1, 12, 4, kb_depth_batch_map_trans + 12 },
+  { 1, 16, 4, kb_depth_batch_map_trans + 16 },
+  { 1, 212, 4, kb_depth_batch_map_trans + 20 },
+};
+static const t3_gen_attribute a_depth_batch_map_trans[] = {
+  { "position", "vec3", 0, false },
+  { "normal", "vec3", 1, false },
+  { "uv", "vec2", 2, false },
+  { "t3_batchId", "float", 3, false },
+};
+
+/* ── depth+batch+trans ── */
+static const t3_bk_group_layout g_depth_batch_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_batch_trans_object[] = {
+  { "nodeUniform0", 1, T3_BK_SAMPLE_UINT, T3_BK_DIM_2D, false, false, false, "batch.indirect", 0 },
+  { "nodeUniform2", 2, T3_BK_SAMPLE_UNFILTERABLE_FLOAT, T3_BK_DIM_2D, false, false, false, "batch.matrices", 0 },
+};
+static const t3_bk_group_layout g_depth_batch_trans_object = { "object", 1, 112, 0, t_depth_batch_trans_object, 2, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_batch_trans[] = { &g_depth_batch_trans_render, &g_depth_batch_trans_object };
+static const t3_gen_property p_depth_batch_trans[] = {
+  { "material.opacity", 1, 20, 4, false },
+  { "object.matrixWorld", 1, 32, 64, false },
+  { "material.alphaTest", 1, 24, 4, false },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+};
+static const uint8_t kb_depth_batch_trans[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_batch_trans[] = {
+  { 1, 0, 4, kb_depth_batch_trans + 0 },
+  { 1, 4, 4, kb_depth_batch_trans + 4 },
+  { 1, 8, 4, kb_depth_batch_trans + 8 },
+  { 1, 12, 4, kb_depth_batch_trans + 12 },
+  { 1, 16, 4, kb_depth_batch_trans + 16 },
+  { 1, 96, 4, kb_depth_batch_trans + 20 },
+};
+static const t3_gen_attribute a_depth_batch_trans[] = {
+  { "position", "vec3", 0, false },
+  { "normal", "vec3", 1, false },
+  { "t3_batchId", "float", 2, false },
 };
 
 /* ── depth+inst ── */
@@ -331,6 +501,38 @@ static const t3_gen_attribute a_depth_instbig_amap_atest[] = {
   { "nodeAttribute3", "vec4", 6, false },
 };
 
+/* ── depth+instbig+amap+trans ── */
+static const t3_bk_group_layout g_depth_instbig_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_instbig_amap_trans_object[] = {
+  { "nodeUniform5", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+};
+static const t3_bk_group_layout g_depth_instbig_amap_trans_object = { "object", 1, 224, 0, t_depth_instbig_amap_trans_object, 1, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_instbig_amap_trans[] = { &g_depth_instbig_amap_trans_render, &g_depth_instbig_amap_trans_object };
+static const t3_gen_property p_depth_instbig_amap_trans[] = {
+  { "material.opacity", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 80, 64, false },
+  { "material.alphaTest", 1, 68, 4, false },
+  { "alphaMap.matrix", 1, 16, 44, true },
+  { "alphaMap.matrix#1", 1, 160, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "alphaMap.flipY", 1, 64, 4, false },
+  { "alphaMap.flipY#1", 1, 208, 4, false },
+};
+static const uint8_t kb_depth_instbig_amap_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_instbig_amap_trans[] = {
+  { 1, 144, 4, kb_depth_instbig_amap_trans + 0 },
+};
+static const t3_gen_attribute a_depth_instbig_amap_trans[] = {
+  { "position", "vec3", 0, false },
+  { "normal", "vec3", 1, false },
+  { "uv", "vec2", 2, false },
+  { "nodeAttribute0", "vec4", 3, false },
+  { "nodeAttribute1", "vec4", 4, false },
+  { "nodeAttribute2", "vec4", 5, false },
+  { "nodeAttribute3", "vec4", 6, false },
+};
+
 /* ── depth+instbig+map+amap+atest ── */
 static const t3_bk_group_layout g_depth_instbig_map_amap_atest_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
 static const t3_bk_texture_layout t_depth_instbig_map_amap_atest_object[] = {
@@ -354,6 +556,43 @@ static const t3_gen_constant k_depth_instbig_map_amap_atest[] = {
   { 1, 52, 4, kb_depth_instbig_map_amap_atest + 0 },
 };
 static const t3_gen_attribute a_depth_instbig_map_amap_atest[] = {
+  { "position", "vec3", 0, false },
+  { "normal", "vec3", 1, false },
+  { "uv", "vec2", 2, false },
+  { "nodeAttribute0", "vec4", 3, false },
+  { "nodeAttribute1", "vec4", 4, false },
+  { "nodeAttribute2", "vec4", 5, false },
+  { "nodeAttribute3", "vec4", 6, false },
+};
+
+/* ── depth+instbig+map+amap+trans ── */
+static const t3_bk_group_layout g_depth_instbig_map_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_instbig_map_amap_trans_object[] = {
+  { "nodeUniform5", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+  { "nodeUniform8", 2, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+};
+static const t3_bk_group_layout g_depth_instbig_map_amap_trans_object = { "object", 1, 336, 0, t_depth_instbig_map_amap_trans_object, 2, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_instbig_map_amap_trans[] = { &g_depth_instbig_map_amap_trans_render, &g_depth_instbig_map_amap_trans_object };
+static const t3_gen_property p_depth_instbig_map_amap_trans[] = {
+  { "material.opacity", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 144, 64, false },
+  { "material.alphaTest", 1, 132, 4, false },
+  { "map.matrix", 1, 16, 44, true },
+  { "map.matrix#1", 1, 208, 44, true },
+  { "alphaMap.matrix", 1, 80, 44, true },
+  { "alphaMap.matrix#1", 1, 272, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 64, 4, false },
+  { "alphaMap.flipY", 1, 128, 4, false },
+  { "map.flipY#1", 1, 256, 4, false },
+  { "alphaMap.flipY#1", 1, 320, 4, false },
+};
+static const uint8_t kb_depth_instbig_map_amap_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_instbig_map_amap_trans[] = {
+  { 1, 260, 4, kb_depth_instbig_map_amap_trans + 0 },
+};
+static const t3_gen_attribute a_depth_instbig_map_amap_trans[] = {
   { "position", "vec3", 0, false },
   { "normal", "vec3", 1, false },
   { "uv", "vec2", 2, false },
@@ -392,6 +631,62 @@ static const t3_gen_attribute a_depth_instbig_map_atest[] = {
   { "nodeAttribute3", "vec4", 6, false },
 };
 
+/* ── depth+instbig+map+trans ── */
+static const t3_bk_group_layout g_depth_instbig_map_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_instbig_map_trans_object[] = {
+  { "nodeUniform5", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+};
+static const t3_bk_group_layout g_depth_instbig_map_trans_object = { "object", 1, 208, 0, t_depth_instbig_map_trans_object, 1, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_instbig_map_trans[] = { &g_depth_instbig_map_trans_render, &g_depth_instbig_map_trans_object };
+static const t3_gen_property p_depth_instbig_map_trans[] = {
+  { "material.opacity", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 80, 64, false },
+  { "material.alphaTest", 1, 68, 4, false },
+  { "map.matrix", 1, 16, 44, true },
+  { "map.matrix#1", 1, 144, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 64, 4, false },
+  { "map.flipY#1", 1, 192, 4, false },
+};
+static const uint8_t kb_depth_instbig_map_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_instbig_map_trans[] = {
+  { 1, 196, 4, kb_depth_instbig_map_trans + 0 },
+};
+static const t3_gen_attribute a_depth_instbig_map_trans[] = {
+  { "position", "vec3", 0, false },
+  { "normal", "vec3", 1, false },
+  { "uv", "vec2", 2, false },
+  { "nodeAttribute0", "vec4", 3, false },
+  { "nodeAttribute1", "vec4", 4, false },
+  { "nodeAttribute2", "vec4", 5, false },
+  { "nodeAttribute3", "vec4", 6, false },
+};
+
+/* ── depth+instbig+trans ── */
+static const t3_bk_group_layout g_depth_instbig_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_group_layout g_depth_instbig_trans_object = { "object", 1, 96, 0, NULL, 0, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_instbig_trans[] = { &g_depth_instbig_trans_render, &g_depth_instbig_trans_object };
+static const t3_gen_property p_depth_instbig_trans[] = {
+  { "material.opacity", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 16, 64, false },
+  { "material.alphaTest", 1, 4, 4, false },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+};
+static const uint8_t kb_depth_instbig_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_instbig_trans[] = {
+  { 1, 80, 4, kb_depth_instbig_trans + 0 },
+};
+static const t3_gen_attribute a_depth_instbig_trans[] = {
+  { "position", "vec3", 0, false },
+  { "normal", "vec3", 1, false },
+  { "nodeAttribute0", "vec4", 2, false },
+  { "nodeAttribute1", "vec4", 3, false },
+  { "nodeAttribute2", "vec4", 4, false },
+  { "nodeAttribute3", "vec4", 5, false },
+};
+
 /* ── depth+map+amap+atest ── */
 static const t3_bk_group_layout g_depth_map_amap_atest_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
 static const t3_bk_texture_layout t_depth_map_amap_atest_object[] = {
@@ -419,6 +714,38 @@ static const t3_gen_attribute a_depth_map_amap_atest[] = {
   { "position", "vec3", 1, false },
 };
 
+/* ── depth+map+amap+trans ── */
+static const t3_bk_group_layout g_depth_map_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_map_amap_trans_object[] = {
+  { "nodeUniform1", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+  { "nodeUniform4", 2, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+};
+static const t3_bk_group_layout g_depth_map_amap_trans_object = { "object", 1, 336, 0, t_depth_map_amap_trans_object, 2, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_map_amap_trans[] = { &g_depth_map_amap_trans_render, &g_depth_map_amap_trans_object };
+static const t3_gen_property p_depth_map_amap_trans[] = {
+  { "material.opacity", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 144, 64, false },
+  { "material.alphaTest", 1, 132, 4, false },
+  { "map.matrix", 1, 16, 44, true },
+  { "map.matrix#1", 1, 208, 44, true },
+  { "alphaMap.matrix", 1, 80, 44, true },
+  { "alphaMap.matrix#1", 1, 272, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 64, 4, false },
+  { "alphaMap.flipY", 1, 128, 4, false },
+  { "map.flipY#1", 1, 256, 4, false },
+  { "alphaMap.flipY#1", 1, 320, 4, false },
+};
+static const uint8_t kb_depth_map_amap_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_map_amap_trans[] = {
+  { 1, 260, 4, kb_depth_map_amap_trans + 0 },
+};
+static const t3_gen_attribute a_depth_map_amap_trans[] = {
+  { "uv", "vec2", 0, false },
+  { "position", "vec3", 1, false },
+};
+
 /* ── depth+map+atest ── */
 static const t3_bk_group_layout g_depth_map_atest_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
 static const t3_bk_texture_layout t_depth_map_atest_object[] = {
@@ -439,6 +766,33 @@ static const t3_gen_constant k_depth_map_atest[] = {
   { 1, 52, 4, kb_depth_map_atest + 0 },
 };
 static const t3_gen_attribute a_depth_map_atest[] = {
+  { "uv", "vec2", 0, false },
+  { "position", "vec3", 1, false },
+};
+
+/* ── depth+map+trans ── */
+static const t3_bk_group_layout g_depth_map_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_map_trans_object[] = {
+  { "nodeUniform1", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+};
+static const t3_bk_group_layout g_depth_map_trans_object = { "object", 1, 208, 0, t_depth_map_trans_object, 1, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_map_trans[] = { &g_depth_map_trans_render, &g_depth_map_trans_object };
+static const t3_gen_property p_depth_map_trans[] = {
+  { "material.opacity", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 80, 64, false },
+  { "material.alphaTest", 1, 68, 4, false },
+  { "map.matrix", 1, 16, 44, true },
+  { "map.matrix#1", 1, 144, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 64, 4, false },
+  { "map.flipY#1", 1, 192, 4, false },
+};
+static const uint8_t kb_depth_map_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_map_trans[] = {
+  { 1, 196, 4, kb_depth_map_trans + 0 },
+};
+static const t3_gen_attribute a_depth_map_trans[] = {
   { "uv", "vec2", 0, false },
   { "position", "vec3", 1, false },
 };
@@ -504,6 +858,42 @@ static const t3_gen_attribute a_depth_morph_amap_atest[] = {
   { "uv", "vec2", 1, false },
 };
 
+/* ── depth+morph+amap+trans ── */
+static const t3_bk_group_layout g_depth_morph_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_morph_amap_trans_object[] = {
+  { "nodeUniform5", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+  { "nodeUniform2", 3, T3_BK_SAMPLE_UNFILTERABLE_FLOAT, T3_BK_DIM_2D_ARRAY, false, false, false, "morphTexture", 0 },
+};
+static const t3_bk_buffer_layout b_depth_morph_amap_trans_object[] = {
+  { "NodeBuffer_object_2", 2, 48, false, "morphInfluences" },
+};
+static const t3_bk_group_layout g_depth_morph_amap_trans_object = { "object", 1, 224, 0, t_depth_morph_amap_trans_object, 2, b_depth_morph_amap_trans_object, 1 };
+static const t3_bk_group_layout *const groups_depth_morph_amap_trans[] = { &g_depth_morph_amap_trans_render, &g_depth_morph_amap_trans_object };
+static const t3_gen_property p_depth_morph_amap_trans[] = {
+  { "material.opacity", 1, 8, 4, false },
+  { "morph.influence[0]", 1, 0, 4, false },
+  { "morph.influence[1]", 1, 16, 4, false },
+  { "morph.influence[2]", 1, 32, 4, false },
+  { "morph.baseInfluence", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 80, 64, false },
+  { "material.alphaTest", 1, 68, 4, false },
+  { "alphaMap.matrix", 1, 16, 44, true },
+  { "alphaMap.matrix#1", 1, 160, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "alphaMap.flipY", 1, 64, 4, false },
+  { "alphaMap.flipY#1", 1, 208, 4, false },
+};
+static const uint8_t kb_depth_morph_amap_trans[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_morph_amap_trans[] = {
+  { 1, 4, 4, kb_depth_morph_amap_trans + 0 },
+  { 1, 144, 4, kb_depth_morph_amap_trans + 4 },
+};
+static const t3_gen_attribute a_depth_morph_amap_trans[] = {
+  { "position", "vec3", 0, false },
+  { "uv", "vec2", 1, false },
+};
+
 /* ── depth+morph+map+amap+atest ── */
 static const t3_bk_group_layout g_depth_morph_map_amap_atest_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
 static const t3_bk_texture_layout t_depth_morph_map_amap_atest_object[] = {
@@ -540,6 +930,47 @@ static const t3_gen_attribute a_depth_morph_map_amap_atest[] = {
   { "uv", "vec2", 1, false },
 };
 
+/* ── depth+morph+map+amap+trans ── */
+static const t3_bk_group_layout g_depth_morph_map_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_morph_map_amap_trans_object[] = {
+  { "nodeUniform5", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+  { "nodeUniform8", 2, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+  { "nodeUniform2", 4, T3_BK_SAMPLE_UNFILTERABLE_FLOAT, T3_BK_DIM_2D_ARRAY, false, false, false, "morphTexture", 0 },
+};
+static const t3_bk_buffer_layout b_depth_morph_map_amap_trans_object[] = {
+  { "NodeBuffer_object_3", 3, 48, false, "morphInfluences" },
+};
+static const t3_bk_group_layout g_depth_morph_map_amap_trans_object = { "object", 1, 336, 0, t_depth_morph_map_amap_trans_object, 3, b_depth_morph_map_amap_trans_object, 1 };
+static const t3_bk_group_layout *const groups_depth_morph_map_amap_trans[] = { &g_depth_morph_map_amap_trans_render, &g_depth_morph_map_amap_trans_object };
+static const t3_gen_property p_depth_morph_map_amap_trans[] = {
+  { "material.opacity", 1, 8, 4, false },
+  { "morph.influence[0]", 1, 0, 4, false },
+  { "morph.influence[1]", 1, 16, 4, false },
+  { "morph.influence[2]", 1, 32, 4, false },
+  { "morph.baseInfluence", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 144, 64, false },
+  { "material.alphaTest", 1, 132, 4, false },
+  { "map.matrix", 1, 16, 44, true },
+  { "map.matrix#1", 1, 208, 44, true },
+  { "alphaMap.matrix", 1, 80, 44, true },
+  { "alphaMap.matrix#1", 1, 272, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 64, 4, false },
+  { "alphaMap.flipY", 1, 128, 4, false },
+  { "map.flipY#1", 1, 256, 4, false },
+  { "alphaMap.flipY#1", 1, 320, 4, false },
+};
+static const uint8_t kb_depth_morph_map_amap_trans[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_morph_map_amap_trans[] = {
+  { 1, 4, 4, kb_depth_morph_map_amap_trans + 0 },
+  { 1, 260, 4, kb_depth_morph_map_amap_trans + 4 },
+};
+static const t3_gen_attribute a_depth_morph_map_amap_trans[] = {
+  { "position", "vec3", 0, false },
+  { "uv", "vec2", 1, false },
+};
+
 /* ── depth+morph+map+atest ── */
 static const t3_bk_group_layout g_depth_morph_map_atest_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
 static const t3_bk_texture_layout t_depth_morph_map_atest_object[] = {
@@ -571,6 +1002,72 @@ static const t3_gen_constant k_depth_morph_map_atest[] = {
 static const t3_gen_attribute a_depth_morph_map_atest[] = {
   { "position", "vec3", 0, false },
   { "uv", "vec2", 1, false },
+};
+
+/* ── depth+morph+map+trans ── */
+static const t3_bk_group_layout g_depth_morph_map_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_morph_map_trans_object[] = {
+  { "nodeUniform5", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+  { "nodeUniform2", 3, T3_BK_SAMPLE_UNFILTERABLE_FLOAT, T3_BK_DIM_2D_ARRAY, false, false, false, "morphTexture", 0 },
+};
+static const t3_bk_buffer_layout b_depth_morph_map_trans_object[] = {
+  { "NodeBuffer_object_2", 2, 48, false, "morphInfluences" },
+};
+static const t3_bk_group_layout g_depth_morph_map_trans_object = { "object", 1, 208, 0, t_depth_morph_map_trans_object, 2, b_depth_morph_map_trans_object, 1 };
+static const t3_bk_group_layout *const groups_depth_morph_map_trans[] = { &g_depth_morph_map_trans_render, &g_depth_morph_map_trans_object };
+static const t3_gen_property p_depth_morph_map_trans[] = {
+  { "material.opacity", 1, 8, 4, false },
+  { "morph.influence[0]", 1, 0, 4, false },
+  { "morph.influence[1]", 1, 16, 4, false },
+  { "morph.influence[2]", 1, 32, 4, false },
+  { "morph.baseInfluence", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 80, 64, false },
+  { "material.alphaTest", 1, 68, 4, false },
+  { "map.matrix", 1, 16, 44, true },
+  { "map.matrix#1", 1, 144, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 64, 4, false },
+  { "map.flipY#1", 1, 192, 4, false },
+};
+static const uint8_t kb_depth_morph_map_trans[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_morph_map_trans[] = {
+  { 1, 4, 4, kb_depth_morph_map_trans + 0 },
+  { 1, 196, 4, kb_depth_morph_map_trans + 4 },
+};
+static const t3_gen_attribute a_depth_morph_map_trans[] = {
+  { "position", "vec3", 0, false },
+  { "uv", "vec2", 1, false },
+};
+
+/* ── depth+morph+trans ── */
+static const t3_bk_group_layout g_depth_morph_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_morph_trans_object[] = {
+  { "nodeUniform2", 2, T3_BK_SAMPLE_UNFILTERABLE_FLOAT, T3_BK_DIM_2D_ARRAY, false, false, false, "morphTexture", 0 },
+};
+static const t3_bk_buffer_layout b_depth_morph_trans_object[] = {
+  { "NodeBuffer_object_1", 1, 48, false, "morphInfluences" },
+};
+static const t3_bk_group_layout g_depth_morph_trans_object = { "object", 1, 96, 0, t_depth_morph_trans_object, 1, b_depth_morph_trans_object, 1 };
+static const t3_bk_group_layout *const groups_depth_morph_trans[] = { &g_depth_morph_trans_render, &g_depth_morph_trans_object };
+static const t3_gen_property p_depth_morph_trans[] = {
+  { "material.opacity", 1, 8, 4, false },
+  { "morph.influence[0]", 1, 0, 4, false },
+  { "morph.influence[1]", 1, 16, 4, false },
+  { "morph.influence[2]", 1, 32, 4, false },
+  { "morph.baseInfluence", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 16, 64, false },
+  { "material.alphaTest", 1, 12, 4, false },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+};
+static const uint8_t kb_depth_morph_trans[] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_morph_trans[] = {
+  { 1, 4, 4, kb_depth_morph_trans + 0 },
+  { 1, 80, 4, kb_depth_morph_trans + 4 },
+};
+static const t3_gen_attribute a_depth_morph_trans[] = {
+  { "position", "vec3", 0, false },
 };
 
 /* ── depth+skin ── */
@@ -630,6 +1127,41 @@ static const t3_gen_attribute a_depth_skin_amap_atest[] = {
   { "uv", "vec2", 4, false },
 };
 
+/* ── depth+skin+amap+trans ── */
+static const t3_bk_group_layout g_depth_skin_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_skin_amap_trans_object[] = {
+  { "nodeUniform4", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+};
+static const t3_bk_buffer_layout b_depth_skin_amap_trans_object[] = {
+  { "NodeBuffer_object_2", 2, 448, false, "boneMatrices" },
+};
+static const t3_bk_group_layout g_depth_skin_amap_trans_object = { "object", 1, 352, 0, t_depth_skin_amap_trans_object, 1, b_depth_skin_amap_trans_object, 1 };
+static const t3_bk_group_layout *const groups_depth_skin_amap_trans[] = { &g_depth_skin_amap_trans_render, &g_depth_skin_amap_trans_object };
+static const t3_gen_property p_depth_skin_amap_trans[] = {
+  { "material.opacity", 1, 128, 4, false },
+  { "skin.bindMatrix", 1, 64, 64, false },
+  { "skin.bindMatrixInverse", 1, 0, 64, false },
+  { "object.matrixWorld", 1, 208, 64, false },
+  { "material.alphaTest", 1, 196, 4, false },
+  { "alphaMap.matrix", 1, 144, 44, true },
+  { "alphaMap.matrix#1", 1, 288, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "alphaMap.flipY", 1, 192, 4, false },
+  { "alphaMap.flipY#1", 1, 336, 4, false },
+};
+static const uint8_t kb_depth_skin_amap_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_skin_amap_trans[] = {
+  { 1, 272, 4, kb_depth_skin_amap_trans + 0 },
+};
+static const t3_gen_attribute a_depth_skin_amap_trans[] = {
+  { "position", "vec3", 0, false },
+  { "skinIndex", "vec4", 1, false },
+  { "skinWeight", "vec4", 2, false },
+  { "normal", "vec3", 3, false },
+  { "uv", "vec2", 4, false },
+};
+
 /* ── depth+skin+map+amap+atest ── */
 static const t3_bk_group_layout g_depth_skin_map_amap_atest_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
 static const t3_bk_texture_layout t_depth_skin_map_amap_atest_object[] = {
@@ -658,6 +1190,46 @@ static const t3_gen_constant k_depth_skin_map_amap_atest[] = {
   { 1, 180, 4, kb_depth_skin_map_amap_atest + 0 },
 };
 static const t3_gen_attribute a_depth_skin_map_amap_atest[] = {
+  { "position", "vec3", 0, false },
+  { "skinIndex", "vec4", 1, false },
+  { "skinWeight", "vec4", 2, false },
+  { "normal", "vec3", 3, false },
+  { "uv", "vec2", 4, false },
+};
+
+/* ── depth+skin+map+amap+trans ── */
+static const t3_bk_group_layout g_depth_skin_map_amap_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_skin_map_amap_trans_object[] = {
+  { "nodeUniform4", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+  { "nodeUniform7", 2, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "alphaMap", 0 },
+};
+static const t3_bk_buffer_layout b_depth_skin_map_amap_trans_object[] = {
+  { "NodeBuffer_object_3", 3, 448, false, "boneMatrices" },
+};
+static const t3_bk_group_layout g_depth_skin_map_amap_trans_object = { "object", 1, 464, 0, t_depth_skin_map_amap_trans_object, 2, b_depth_skin_map_amap_trans_object, 1 };
+static const t3_bk_group_layout *const groups_depth_skin_map_amap_trans[] = { &g_depth_skin_map_amap_trans_render, &g_depth_skin_map_amap_trans_object };
+static const t3_gen_property p_depth_skin_map_amap_trans[] = {
+  { "material.opacity", 1, 128, 4, false },
+  { "skin.bindMatrix", 1, 64, 64, false },
+  { "skin.bindMatrixInverse", 1, 0, 64, false },
+  { "object.matrixWorld", 1, 272, 64, false },
+  { "material.alphaTest", 1, 260, 4, false },
+  { "map.matrix", 1, 144, 44, true },
+  { "map.matrix#1", 1, 336, 44, true },
+  { "alphaMap.matrix", 1, 208, 44, true },
+  { "alphaMap.matrix#1", 1, 400, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 192, 4, false },
+  { "alphaMap.flipY", 1, 256, 4, false },
+  { "map.flipY#1", 1, 384, 4, false },
+  { "alphaMap.flipY#1", 1, 448, 4, false },
+};
+static const uint8_t kb_depth_skin_map_amap_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_skin_map_amap_trans[] = {
+  { 1, 388, 4, kb_depth_skin_map_amap_trans + 0 },
+};
+static const t3_gen_attribute a_depth_skin_map_amap_trans[] = {
   { "position", "vec3", 0, false },
   { "skinIndex", "vec4", 1, false },
   { "skinWeight", "vec4", 2, false },
@@ -695,6 +1267,87 @@ static const t3_gen_attribute a_depth_skin_map_atest[] = {
   { "skinWeight", "vec4", 2, false },
   { "normal", "vec3", 3, false },
   { "uv", "vec2", 4, false },
+};
+
+/* ── depth+skin+map+trans ── */
+static const t3_bk_group_layout g_depth_skin_map_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_texture_layout t_depth_skin_map_trans_object[] = {
+  { "nodeUniform4", 1, T3_BK_SAMPLE_FLOAT, T3_BK_DIM_2D, false, false, false, "map", 0 },
+};
+static const t3_bk_buffer_layout b_depth_skin_map_trans_object[] = {
+  { "NodeBuffer_object_2", 2, 448, false, "boneMatrices" },
+};
+static const t3_bk_group_layout g_depth_skin_map_trans_object = { "object", 1, 336, 0, t_depth_skin_map_trans_object, 1, b_depth_skin_map_trans_object, 1 };
+static const t3_bk_group_layout *const groups_depth_skin_map_trans[] = { &g_depth_skin_map_trans_render, &g_depth_skin_map_trans_object };
+static const t3_gen_property p_depth_skin_map_trans[] = {
+  { "material.opacity", 1, 128, 4, false },
+  { "skin.bindMatrix", 1, 64, 64, false },
+  { "skin.bindMatrixInverse", 1, 0, 64, false },
+  { "object.matrixWorld", 1, 208, 64, false },
+  { "material.alphaTest", 1, 196, 4, false },
+  { "map.matrix", 1, 144, 44, true },
+  { "map.matrix#1", 1, 272, 44, true },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+  { "map.flipY", 1, 192, 4, false },
+  { "map.flipY#1", 1, 320, 4, false },
+};
+static const uint8_t kb_depth_skin_map_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_skin_map_trans[] = {
+  { 1, 324, 4, kb_depth_skin_map_trans + 0 },
+};
+static const t3_gen_attribute a_depth_skin_map_trans[] = {
+  { "position", "vec3", 0, false },
+  { "skinIndex", "vec4", 1, false },
+  { "skinWeight", "vec4", 2, false },
+  { "normal", "vec3", 3, false },
+  { "uv", "vec2", 4, false },
+};
+
+/* ── depth+skin+trans ── */
+static const t3_bk_group_layout g_depth_skin_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_buffer_layout b_depth_skin_trans_object[] = {
+  { "NodeBuffer_object_1", 1, 448, false, "boneMatrices" },
+};
+static const t3_bk_group_layout g_depth_skin_trans_object = { "object", 1, 224, 0, NULL, 0, b_depth_skin_trans_object, 1 };
+static const t3_bk_group_layout *const groups_depth_skin_trans[] = { &g_depth_skin_trans_render, &g_depth_skin_trans_object };
+static const t3_gen_property p_depth_skin_trans[] = {
+  { "material.opacity", 1, 128, 4, false },
+  { "skin.bindMatrix", 1, 64, 64, false },
+  { "skin.bindMatrixInverse", 1, 0, 64, false },
+  { "object.matrixWorld", 1, 144, 64, false },
+  { "material.alphaTest", 1, 132, 4, false },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+};
+static const uint8_t kb_depth_skin_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_skin_trans[] = {
+  { 1, 208, 4, kb_depth_skin_trans + 0 },
+};
+static const t3_gen_attribute a_depth_skin_trans[] = {
+  { "position", "vec3", 0, false },
+  { "skinIndex", "vec4", 1, false },
+  { "skinWeight", "vec4", 2, false },
+  { "normal", "vec3", 3, false },
+};
+
+/* ── depth+trans ── */
+static const t3_bk_group_layout g_depth_trans_render = { "render", 0, 128, 0, NULL, 0, NULL, 0 };
+static const t3_bk_group_layout g_depth_trans_object = { "object", 1, 96, 0, NULL, 0, NULL, 0 };
+static const t3_bk_group_layout *const groups_depth_trans[] = { &g_depth_trans_render, &g_depth_trans_object };
+static const t3_gen_property p_depth_trans[] = {
+  { "material.opacity", 1, 0, 4, false },
+  { "object.matrixWorld", 1, 16, 64, false },
+  { "material.alphaTest", 1, 4, 4, false },
+  { "camera.projectionMatrix", 0, 0, 64, false },
+  { "camera.matrixWorldInverse", 0, 64, 64, false },
+};
+static const uint8_t kb_depth_trans[] = {0x00, 0x00, 0x80, 0x3f };
+static const t3_gen_constant k_depth_trans[] = {
+  { 1, 80, 4, kb_depth_trans + 0 },
+};
+static const t3_gen_attribute a_depth_trans[] = {
+  { "position", "vec3", 0, false },
 };
 
 /* ── output ── */
@@ -1090,287 +1743,377 @@ static const t3_gen_attribute a_pmremintegration[] = {
   { "normal", "vec3", 1, false },
 };
 
-/* 72 distinct shaders, 42 KB packed, deflated (packText) */
+/* 112 distinct shaders, 62 KB packed, deflated (packText) */
 static const uint8_t text_z[] = {
-  120,218,237,125,11,148,36,69,153,110,101,100,85,102,103,237,222,187,231,158,227,238,221,221,227,217,147,123,246,94,183,159,
-  213,25,17,249,60,61,227,94,1,199,197,199,184,119,97,81,64,118,110,209,93,221,93,116,77,213,88,93,61,93,61,200,
-  61,62,96,25,7,25,29,25,30,34,48,136,60,116,89,192,1,17,24,158,51,200,67,132,229,229,11,17,20,84,88,80,
-  68,116,80,145,69,239,141,124,70,68,70,214,171,219,209,221,35,156,51,83,153,25,249,199,31,223,255,199,255,138,200,152,
-  79,131,92,238,111,115,185,220,254,147,115,185,191,218,90,105,46,86,27,117,29,27,134,94,89,44,22,39,39,245,163,231,
-  155,149,74,233,164,69,189,9,93,71,159,208,55,54,102,42,250,81,43,139,173,202,102,242,184,210,110,85,234,228,157,69,
-  114,181,165,89,153,174,146,171,98,252,75,159,175,206,205,111,209,103,107,141,114,107,42,117,187,90,23,220,92,44,111,222,
-  82,171,52,209,17,153,143,112,246,163,195,151,78,172,116,32,249,166,102,179,188,146,126,190,212,161,207,165,14,157,46,117,
-  236,117,169,91,183,213,14,221,86,59,116,91,237,216,109,181,91,183,241,243,163,230,203,51,141,229,110,112,117,105,69,152,
-  136,154,76,78,234,139,173,230,210,116,203,87,135,165,122,117,182,209,220,188,88,172,149,87,26,75,173,97,125,177,53,3,
-  77,67,31,137,158,232,205,74,125,166,210,212,79,46,106,190,130,232,245,198,76,229,31,130,103,230,148,224,166,53,85,212,
-  54,151,91,166,62,93,222,92,105,150,255,174,217,56,169,50,221,170,54,234,239,40,183,154,213,54,251,244,152,106,101,57,
-  190,191,181,50,141,104,74,104,170,120,202,84,54,99,141,19,9,97,194,216,230,114,11,211,47,194,169,162,182,84,173,51,
-  108,97,17,175,118,196,13,117,207,243,33,218,90,110,174,84,235,115,139,197,173,149,105,172,111,105,44,86,201,16,222,222,
-  152,46,215,252,231,229,86,171,89,61,113,169,85,73,144,171,53,166,203,164,145,190,94,39,108,86,235,58,243,110,68,118,
-  177,232,247,184,185,49,83,169,209,195,247,27,19,62,142,41,55,109,191,241,116,99,166,178,88,220,218,168,206,232,155,203,
-  213,250,240,8,25,235,228,164,222,106,150,235,139,129,212,52,255,198,108,173,177,236,255,32,111,20,53,142,180,190,94,31,
-  78,193,173,143,50,99,214,71,166,138,90,117,86,31,142,155,242,114,59,94,199,75,250,9,193,159,250,250,245,58,44,145,
-  65,250,44,105,12,60,250,122,106,200,154,22,141,200,231,130,109,56,234,3,52,236,119,74,200,77,102,118,13,253,174,201,
-  159,250,136,62,170,227,176,111,194,244,41,122,165,182,88,241,217,160,186,226,4,166,157,226,107,87,32,231,195,27,245,197,
-  22,164,80,225,251,11,24,51,9,91,60,148,209,147,168,171,113,221,8,120,41,181,87,182,141,71,160,76,241,189,33,125,
-  61,245,98,192,64,169,61,78,95,173,48,87,203,236,149,79,114,114,82,111,86,22,151,106,173,162,54,87,219,244,119,225,
-  8,245,245,84,55,83,225,163,106,189,117,84,117,91,69,247,197,52,85,60,37,75,71,27,75,45,159,47,125,182,89,158,
-  59,188,81,107,52,167,138,209,244,138,13,12,173,40,134,175,167,166,126,68,117,118,118,105,177,18,190,18,79,220,99,202,
-  77,131,189,132,236,37,154,42,158,216,104,212,162,75,204,62,53,67,234,225,165,21,94,190,115,169,181,101,169,53,85,140,
-  4,108,248,178,35,47,14,235,115,181,77,27,124,222,27,205,153,82,123,37,2,53,178,32,165,21,125,34,213,102,69,31,
-  209,39,153,102,62,190,17,199,62,117,218,154,196,138,26,116,25,113,65,250,34,2,159,72,238,172,232,35,177,18,148,218,
-  43,9,81,172,175,215,201,192,25,194,56,153,117,113,179,17,90,147,205,80,184,1,142,241,237,80,155,18,86,204,20,43,
-  38,97,133,123,133,162,20,1,172,175,215,91,149,118,107,169,89,121,123,99,134,225,205,24,143,69,198,32,106,250,100,105,
-  241,199,112,249,4,233,9,18,57,132,112,74,208,47,149,150,253,215,184,91,140,77,178,197,47,249,10,205,77,47,162,16,
-  155,203,237,225,176,111,230,29,127,94,114,84,70,194,105,59,85,212,2,221,162,39,17,33,31,79,7,254,1,239,44,224,
-  84,218,251,96,65,59,119,170,24,206,53,172,111,221,84,111,52,55,151,107,239,106,52,107,51,111,169,52,54,87,90,205,
-  149,208,254,71,207,136,201,73,30,117,241,48,193,43,194,102,80,232,136,168,183,66,3,73,221,97,187,166,189,82,160,57,
-  241,91,62,54,65,207,154,136,239,248,121,117,91,101,88,236,130,34,51,203,76,138,81,154,181,88,86,129,137,13,39,106,
-  231,174,132,204,140,80,92,50,200,243,108,70,250,203,83,136,248,24,77,15,36,97,173,127,215,235,50,243,20,254,166,220,
-  36,221,1,239,28,211,190,106,245,158,17,246,232,25,113,218,51,34,198,51,34,198,51,34,198,51,162,208,51,102,184,67,
-  156,114,102,36,14,230,220,89,52,59,58,205,202,172,39,38,229,244,180,174,170,37,214,190,17,161,53,19,57,160,88,43,
-  25,2,52,180,148,127,204,54,235,145,50,77,80,61,150,218,100,158,81,215,68,157,251,176,251,70,39,187,159,14,188,214,
-  204,86,195,44,91,13,69,209,190,35,48,204,72,96,192,133,105,141,43,178,254,198,154,154,62,179,187,233,235,223,190,192,
-  0,187,100,60,177,142,77,215,202,155,183,48,12,4,225,108,168,81,189,234,83,74,85,135,217,208,170,23,221,141,172,4,
-  7,136,21,14,37,100,121,196,39,142,226,56,39,190,61,34,86,78,198,32,25,180,29,18,104,171,51,88,148,226,114,232,
-  38,134,37,165,45,56,180,25,91,55,197,82,76,236,107,236,255,35,227,76,30,135,47,28,243,230,191,63,250,205,239,222,
-  148,241,222,0,58,17,4,158,29,178,54,150,13,159,98,150,189,103,168,208,193,239,182,104,234,135,236,247,151,122,177,28,
-  208,70,174,19,26,250,250,116,111,41,255,208,5,78,78,141,2,118,252,105,145,252,17,77,144,62,149,37,120,137,55,55,
-  72,160,43,78,28,47,198,201,17,41,71,152,93,98,65,164,47,109,77,230,173,255,134,190,62,184,215,191,150,56,132,219,
-  142,217,32,140,220,39,207,36,157,227,33,54,199,195,172,231,52,249,180,46,109,59,240,48,67,93,156,96,161,222,18,44,
-  196,38,88,56,73,139,12,46,72,98,18,44,156,74,176,48,151,96,65,150,18,149,192,133,150,147,53,147,113,118,5,179,
-  244,72,224,30,151,67,11,152,178,93,129,73,139,251,244,177,73,234,57,28,141,117,235,57,191,30,66,50,83,93,156,46,
-  55,103,200,152,210,213,51,81,69,205,20,220,179,4,247,236,68,139,150,178,138,10,29,213,12,9,181,30,5,90,31,152,
-  222,22,222,116,98,185,53,61,127,228,204,84,241,175,102,42,179,213,58,19,231,29,209,44,47,31,57,163,19,206,134,169,
-  182,250,72,113,182,86,110,249,101,16,159,235,173,135,249,15,234,51,213,102,101,186,69,136,117,201,169,162,4,168,202,149,
-  64,170,92,13,36,198,36,152,1,85,174,234,193,92,91,236,252,177,217,9,227,112,173,93,238,218,99,223,134,6,251,58,
-  132,60,115,136,191,129,57,10,92,85,6,90,252,11,54,127,195,225,40,184,28,5,143,40,103,157,11,71,2,217,4,147,
-  229,40,63,110,98,227,12,131,104,117,48,161,233,87,97,244,106,90,220,169,182,40,182,48,225,171,255,147,137,35,248,230,
-  152,111,62,201,55,167,44,87,53,49,24,65,95,227,52,161,145,46,150,10,166,140,73,53,93,108,34,147,185,23,148,72,
-  125,139,45,74,233,19,190,214,142,176,5,169,86,165,93,169,109,168,180,166,231,51,74,63,112,60,232,207,136,77,10,63,
-  65,18,171,135,121,244,204,110,50,69,153,50,181,162,87,135,131,233,205,212,199,70,117,51,142,5,152,183,108,86,92,22,
-  45,93,51,221,220,225,155,79,242,205,41,35,206,75,215,30,167,9,81,141,237,222,252,144,205,250,33,43,37,112,179,39,
-  129,35,129,192,77,78,224,116,31,105,167,235,100,235,1,138,245,192,162,245,32,121,215,77,184,166,161,209,199,72,223,89,
-  0,65,67,132,144,153,66,136,228,45,52,68,94,10,34,119,96,136,220,12,136,188,4,34,151,226,24,246,130,145,39,198,
-  8,162,76,144,80,7,144,76,17,72,86,26,36,147,5,9,226,20,74,16,13,12,19,68,25,56,65,42,110,34,254,35,
-  190,111,245,130,20,196,25,80,217,153,80,225,14,80,185,34,168,236,52,84,46,7,149,147,134,202,30,28,42,59,11,42,
-  135,130,202,166,216,246,122,130,202,225,160,138,243,4,31,8,215,175,165,180,146,36,215,73,222,164,66,76,43,249,233,9,
-  51,191,97,154,100,79,137,93,156,195,248,47,121,1,31,152,166,115,188,110,232,39,4,57,55,125,19,138,110,162,224,38,
-  85,220,21,112,230,133,165,133,228,241,100,152,29,204,52,90,116,187,227,117,99,73,63,97,60,117,135,232,80,170,41,76,
-  53,133,89,77,81,170,41,10,42,173,35,116,161,43,149,127,30,226,116,23,78,5,49,109,181,158,21,210,246,155,181,58,
-  162,42,222,154,46,185,192,204,53,23,104,8,18,102,79,144,100,4,36,248,50,12,132,162,170,157,56,139,198,89,249,132,
-  40,17,183,58,165,36,194,68,220,26,60,17,135,102,215,76,220,21,102,226,22,183,248,202,173,205,34,200,101,234,92,170,
-  142,184,92,29,81,113,3,74,101,235,158,40,91,183,50,178,117,113,16,108,164,243,117,46,97,71,148,231,65,116,202,142,
-  82,57,59,74,39,237,136,207,218,17,228,200,197,35,205,72,220,221,100,89,116,77,50,119,135,206,220,81,127,169,59,132,
-  81,238,206,79,16,87,48,65,60,225,252,16,77,47,223,163,167,230,151,112,255,12,153,74,233,249,229,12,166,229,221,235,
-  77,78,183,122,20,191,219,128,159,0,54,167,240,14,247,156,75,84,145,215,73,225,221,85,43,188,199,228,133,89,58,231,
-  116,210,185,184,66,25,112,194,212,41,137,209,13,150,12,41,21,243,117,145,238,214,74,45,55,161,126,6,230,8,103,178,
-  160,242,230,112,51,217,165,166,158,69,207,73,59,53,147,221,244,76,118,249,153,108,115,228,98,17,102,149,224,146,0,9,
-  217,107,49,149,33,83,133,67,94,127,115,57,174,195,245,233,156,3,155,217,209,23,5,234,252,166,104,195,154,209,201,251,
-  165,155,67,97,115,51,171,185,184,86,103,101,53,199,169,152,214,96,98,218,132,235,113,142,45,238,26,113,215,184,91,160,
-  107,244,22,232,138,246,59,132,139,122,254,54,188,45,141,197,10,201,23,200,182,220,202,48,31,5,27,162,40,216,16,69,
-  193,6,21,5,251,255,115,75,129,217,1,38,58,164,241,37,234,63,126,52,133,171,30,182,192,201,136,22,104,33,236,79,
-  95,141,254,244,21,246,167,175,98,245,182,59,170,119,255,158,16,118,245,132,86,135,101,19,123,181,203,38,14,95,253,18,
-  217,79,107,109,151,48,204,193,151,48,220,172,48,200,234,2,162,201,122,127,46,88,224,98,5,46,84,224,34,5,175,131,
-  60,172,213,202,195,238,69,30,102,7,121,244,25,36,164,98,4,171,167,88,63,99,72,78,143,161,62,23,31,80,225,129,
-  197,237,35,78,87,1,153,216,128,15,13,108,150,18,85,235,235,28,225,219,107,30,224,39,49,1,111,249,144,40,186,198,
-  29,148,10,174,86,169,80,47,74,101,112,74,149,165,15,214,106,245,129,81,113,175,171,138,175,137,104,176,88,52,189,152,
-  28,103,192,104,13,211,134,157,124,166,115,216,210,236,108,165,185,41,248,148,97,19,36,36,99,179,18,73,250,120,124,130,
-  192,144,249,159,125,112,42,148,104,80,176,10,201,92,243,11,127,252,186,31,183,236,103,10,195,39,241,206,68,110,41,218,
-  223,17,211,104,6,117,84,189,74,118,40,76,233,85,125,157,142,201,95,99,99,236,68,39,170,109,148,12,193,90,122,12,
-  128,94,37,161,209,20,251,14,189,49,58,148,89,252,244,47,215,71,59,167,252,158,210,139,141,113,145,55,88,18,158,171,
-  109,58,166,210,108,85,218,71,30,17,6,95,36,183,30,211,3,43,165,165,87,28,153,64,114,82,183,109,39,106,25,67,
-  26,7,103,233,146,54,49,86,204,194,226,104,64,129,169,114,135,75,130,252,14,238,56,10,99,118,137,103,44,57,105,140,
-  133,141,22,11,152,237,15,108,9,124,240,197,130,212,90,1,253,101,134,104,195,69,48,134,83,168,129,116,94,61,168,50,
-  6,134,172,33,16,184,152,234,184,214,85,99,199,178,246,170,251,106,67,239,180,35,187,32,226,207,70,248,40,216,60,164,
-  49,183,41,220,53,187,102,213,87,156,85,124,197,157,108,21,210,79,238,188,57,34,40,129,210,22,134,219,22,224,178,79,
-  61,110,147,128,193,46,170,14,28,226,186,217,33,46,61,57,220,244,114,99,18,8,106,180,243,98,38,140,151,10,63,60,
-  46,252,112,88,74,244,50,104,231,184,218,89,243,184,26,198,11,249,217,114,197,250,201,236,7,60,92,77,13,114,159,240,
-  64,238,27,30,104,118,144,155,181,90,185,217,169,165,228,206,129,130,179,218,88,24,26,124,48,12,225,106,162,97,136,123,
-  12,135,33,247,45,16,164,63,6,162,191,6,130,169,207,129,96,250,123,32,200,127,16,4,17,71,142,91,194,237,16,23,
-  67,180,230,129,49,180,226,240,139,207,255,69,59,105,69,159,109,194,227,157,19,186,108,215,50,245,197,133,106,253,200,250,
-  76,165,221,181,100,70,90,190,171,82,157,155,111,117,41,63,96,234,35,152,206,219,248,81,151,138,83,102,189,42,14,173,
-  70,245,225,248,255,132,193,18,95,62,56,94,95,10,250,137,135,235,111,179,57,33,70,60,222,56,61,198,147,90,233,133,
-  212,138,136,148,128,216,182,94,136,109,235,145,216,114,47,196,150,197,196,196,197,188,168,90,55,156,5,243,32,16,143,13,
-  136,230,216,128,192,141,13,136,209,8,219,20,233,35,84,169,242,247,136,132,136,192,223,35,194,33,146,20,169,185,2,245,
-  64,149,78,59,99,241,194,228,23,210,215,50,213,55,51,125,13,28,176,94,139,187,214,107,59,149,114,204,213,150,114,172,
-  94,74,57,184,199,82,142,187,218,82,142,215,75,41,199,89,219,82,142,61,120,41,7,198,101,2,254,248,9,209,222,17,
-  107,32,5,241,5,20,124,103,95,55,67,254,245,105,63,26,29,97,74,62,225,215,3,209,65,12,17,26,108,53,131,210,
-  35,225,199,41,81,166,151,110,24,145,36,19,56,218,60,53,29,35,59,50,158,92,76,21,181,102,165,181,212,172,179,159,
-  245,99,125,182,142,130,1,96,122,0,97,219,205,213,118,96,21,183,52,150,67,202,227,113,156,109,66,219,182,67,171,18,
-  220,131,37,195,242,3,63,125,34,137,198,131,59,227,17,175,73,99,84,242,80,240,40,184,81,171,44,46,30,61,95,174,
-  191,249,189,75,229,90,170,55,195,192,16,27,110,178,59,43,132,31,11,224,15,185,79,99,52,218,13,163,190,15,36,128,
-  189,29,72,0,51,62,11,157,173,155,220,103,109,102,224,159,168,111,249,130,2,62,253,161,82,84,146,163,114,252,217,58,
-  142,8,205,214,233,141,205,70,96,221,153,143,65,151,99,4,137,252,177,151,173,0,195,137,222,250,19,53,248,53,150,72,
-  5,153,150,227,218,161,84,40,169,27,134,225,25,22,14,234,170,147,28,21,94,21,140,146,231,98,39,88,97,167,136,155,
-  24,121,22,12,105,39,183,17,118,13,23,82,106,64,6,97,26,204,32,198,195,109,95,149,246,150,198,226,82,179,194,12,
-  42,196,54,10,23,97,201,54,76,199,26,215,39,140,18,52,144,225,250,191,12,3,35,199,255,101,97,72,238,193,18,52,
-  92,178,213,149,60,116,144,99,135,191,176,237,132,47,216,70,176,167,194,177,13,228,207,10,130,109,210,143,81,178,60,7,
-  122,190,32,157,224,203,76,228,154,228,111,108,153,150,75,126,120,134,139,253,59,16,99,23,251,77,76,23,5,63,160,101,
-  251,47,185,216,113,156,208,110,242,64,82,195,29,137,13,130,81,138,228,67,77,182,48,57,142,231,109,230,167,189,145,78,
-  153,6,175,84,227,156,67,230,85,172,87,13,133,41,13,133,113,138,158,73,160,127,118,104,101,129,145,178,180,99,123,141,
-  105,123,205,31,146,64,95,35,214,76,180,69,7,141,132,95,80,39,117,72,214,225,39,137,61,149,49,211,54,58,152,118,
-  161,112,172,146,21,138,59,38,65,191,229,207,187,168,177,105,148,160,153,217,218,136,231,18,221,1,134,37,143,241,183,136,
-  33,105,151,92,219,101,73,194,44,146,241,204,69,158,203,148,3,82,45,32,244,32,221,194,224,204,7,194,40,81,218,68,
-  112,168,135,89,78,9,103,58,56,206,38,29,169,37,159,184,115,179,134,111,28,76,221,120,34,33,199,159,158,134,237,5,
-  231,33,64,219,164,231,20,70,158,63,89,61,232,89,254,115,215,101,166,156,137,195,185,12,253,191,93,207,178,169,176,156,
-  87,21,17,7,174,101,219,200,129,22,198,208,242,2,19,1,177,131,161,235,57,200,67,158,107,58,254,45,8,93,207,69,
-  16,121,158,231,89,12,11,158,5,17,68,166,97,97,23,90,174,111,117,28,27,34,19,122,158,97,27,200,10,7,230,216,
-  142,231,153,208,181,13,12,61,3,179,163,112,145,5,109,195,134,166,229,90,33,15,6,52,177,103,96,219,180,29,203,70,
-  254,224,32,196,6,194,182,139,61,219,181,188,46,227,244,139,223,209,245,184,14,43,19,48,213,166,214,152,67,195,29,144,
-  162,158,69,170,52,1,81,201,116,176,135,25,139,56,76,190,56,66,182,97,123,250,4,215,132,35,202,186,97,163,139,245,
-  164,94,36,70,102,184,71,169,194,18,68,14,52,12,203,133,46,52,77,108,7,30,8,154,16,35,207,177,177,233,185,166,
-  239,14,210,55,201,78,183,136,15,242,20,26,182,97,219,38,54,60,219,54,48,241,28,176,4,45,199,69,216,49,16,130,
-  54,114,208,120,186,33,242,76,134,12,81,107,15,123,216,117,160,227,98,211,114,66,175,199,222,70,150,67,200,35,11,122,
-  216,54,13,219,242,44,195,52,172,46,130,246,35,201,104,169,67,84,175,77,94,140,56,66,37,52,30,255,209,109,146,194,
-  146,237,251,97,50,72,100,134,78,26,186,136,25,160,229,18,7,12,75,4,203,208,239,27,44,146,134,131,162,56,192,13,
-  80,36,71,49,10,134,214,193,99,162,181,244,152,253,83,163,67,60,183,7,187,25,59,57,246,8,166,46,81,6,109,180,
-  205,32,194,136,242,149,208,153,249,18,31,230,183,234,13,11,246,238,249,222,6,113,225,158,21,122,129,201,129,105,192,146,
-  147,10,34,13,155,141,135,18,205,202,22,40,118,215,82,160,253,83,163,5,106,15,16,238,102,75,113,224,168,16,219,107,
-  10,137,189,154,160,14,247,0,9,191,129,130,141,252,130,204,63,19,37,241,169,43,155,171,117,246,171,94,246,198,74,98,
-  209,74,219,162,175,92,103,121,213,93,231,7,11,124,69,32,181,49,129,68,101,118,9,89,113,48,22,107,190,224,248,20,
-  154,10,241,218,153,113,208,4,91,31,130,226,177,66,222,75,251,99,101,110,244,50,86,232,143,213,177,227,177,166,202,18,
-  124,199,65,196,28,172,126,5,111,166,219,96,170,13,211,29,162,177,65,161,25,161,152,25,99,27,79,36,188,9,252,76,
-  42,114,28,166,57,152,100,182,122,132,239,211,133,20,62,138,160,63,39,31,167,216,15,206,4,35,212,141,18,228,100,13,
-  233,163,114,112,104,212,226,162,64,55,143,132,215,212,35,225,213,24,48,103,32,143,212,101,122,242,22,143,217,211,195,92,
-  142,177,70,110,53,38,208,89,83,19,232,12,2,170,224,67,30,246,88,94,255,148,166,232,96,90,234,224,194,104,125,210,
-  127,126,132,255,69,161,127,104,142,160,9,169,133,138,91,136,142,25,212,178,104,243,155,238,185,69,24,225,122,234,234,15,
-  205,10,99,53,241,96,252,247,39,184,161,10,86,0,248,195,230,44,250,176,185,44,36,211,45,56,32,249,243,234,4,199,
-  53,102,209,230,202,22,92,149,130,190,196,220,222,65,147,125,108,113,143,109,174,99,142,101,255,217,198,119,254,253,59,222,
-  244,118,138,233,212,161,147,225,141,102,101,182,86,153,110,29,83,153,110,145,100,156,233,200,225,174,93,238,218,163,214,208,
-  59,233,81,166,182,165,178,15,49,146,145,155,42,159,184,56,204,250,48,226,173,60,207,19,185,102,62,129,129,92,157,62,
-  105,3,83,181,124,102,19,96,60,140,233,102,99,113,145,62,114,145,174,178,176,103,125,176,77,169,211,93,59,198,41,169,
-  45,199,56,48,119,152,36,150,150,135,108,11,91,174,231,120,152,95,129,138,188,83,165,189,37,218,176,144,29,127,140,250,
-  57,22,229,108,169,14,217,162,56,239,103,45,1,172,28,100,118,188,189,52,107,50,11,245,130,109,68,232,165,20,56,244,
-  241,169,179,255,70,227,98,2,149,233,83,47,9,102,130,198,40,189,248,244,64,202,38,199,134,47,124,45,56,206,49,131,
-  245,113,138,71,209,145,130,194,157,186,200,16,109,213,117,68,187,208,23,223,219,244,25,168,53,230,134,153,160,42,62,188,
-  165,26,236,165,13,69,140,162,99,84,233,229,216,64,11,144,224,192,82,215,239,147,162,52,170,163,18,246,60,207,198,8,
-  121,14,114,109,11,167,14,241,24,214,23,169,168,218,137,151,87,226,29,97,162,45,100,252,217,134,214,56,91,36,74,86,
-  131,22,25,210,116,137,148,42,162,166,27,187,84,227,120,106,70,13,105,134,227,101,43,225,83,39,41,206,243,75,125,22,
-  123,24,243,24,125,156,10,179,162,69,47,149,166,62,150,160,78,169,25,163,90,114,113,8,125,128,165,223,219,36,75,219,
-  14,88,140,172,220,0,14,30,254,230,28,60,204,254,158,206,56,164,123,123,13,225,49,155,217,103,182,138,65,12,206,111,
-  205,120,182,178,77,176,58,194,174,94,164,81,176,15,41,10,220,25,103,220,206,224,212,25,102,220,57,5,169,45,168,22,
-  215,222,158,18,39,7,51,27,102,218,195,122,86,40,64,173,55,34,234,44,91,204,127,9,48,179,97,102,101,53,84,16,
-  63,5,50,137,113,199,158,78,112,25,36,171,74,209,87,7,195,122,185,85,174,51,231,43,111,99,206,80,110,251,76,146,
-  220,209,131,150,233,145,34,47,116,61,11,91,137,217,14,44,97,217,183,66,84,141,59,57,160,121,2,210,171,205,132,26,
-  134,46,54,60,215,181,161,139,29,207,112,40,31,32,222,173,194,155,95,56,206,159,37,157,66,14,247,140,220,88,175,200,
-  89,157,144,195,12,114,120,181,200,225,129,144,19,236,43,239,248,129,156,147,218,12,236,132,123,129,41,15,219,85,6,118,
-  150,12,204,65,181,119,44,83,6,94,39,25,152,140,12,204,213,202,192,92,149,12,32,117,126,136,199,135,21,236,158,108,
-  152,222,147,13,249,61,217,6,75,141,222,170,221,125,146,24,89,18,178,6,157,37,217,18,130,184,147,136,44,70,68,214,
-  106,69,100,173,78,68,212,185,119,254,254,62,102,67,61,43,35,43,45,35,139,151,145,201,145,163,15,47,235,46,36,51,
-  17,146,40,150,98,130,72,127,107,79,18,129,185,225,190,203,49,250,100,55,238,142,29,239,205,100,125,14,21,134,137,156,
-  189,123,72,157,189,219,181,82,130,184,99,88,216,234,131,201,30,167,234,176,59,42,178,210,65,170,176,28,199,128,126,25,
-  221,128,124,178,222,97,190,37,71,179,9,54,218,209,135,9,133,59,206,69,153,117,151,28,87,240,22,76,31,93,193,29,
-  68,218,123,65,130,46,10,100,86,36,232,79,247,82,237,97,230,78,67,179,83,121,2,167,202,19,180,207,205,170,79,152,
-  169,236,36,252,86,84,156,182,90,54,147,183,210,190,50,248,210,179,202,126,85,233,176,59,1,28,125,221,58,29,218,75,
-  250,136,254,62,250,238,27,223,24,222,21,190,76,53,124,131,14,77,12,109,203,114,108,139,180,39,228,34,106,76,51,228,
-  218,24,67,104,97,131,60,38,244,123,35,239,90,174,231,97,211,242,66,234,72,72,29,155,216,242,28,236,98,59,164,142,
-  122,163,142,44,100,155,22,196,17,239,166,144,186,105,152,8,147,237,1,17,239,102,143,208,216,14,132,94,76,220,21,19,
-  71,142,139,44,11,199,196,221,132,120,250,219,218,200,7,81,245,129,73,162,5,209,183,92,236,241,177,78,84,62,64,46,
-  54,108,19,219,22,118,109,207,198,193,238,145,176,147,204,165,162,73,61,169,111,112,225,243,24,255,57,47,247,60,131,182,
-  25,163,36,164,58,209,149,234,40,127,198,176,150,90,64,51,245,55,178,223,66,243,76,88,172,113,65,254,23,9,118,9,
-  185,24,186,22,54,28,232,120,150,107,135,212,249,151,109,70,206,177,117,66,97,137,39,170,13,49,140,143,102,141,119,36,
-  107,76,92,64,227,240,219,119,70,249,21,50,83,84,148,49,211,69,153,16,128,84,89,198,74,23,94,152,166,35,233,46,
-  109,74,204,61,68,214,244,241,208,206,120,180,117,34,216,178,148,37,245,104,253,142,95,224,49,74,70,170,107,200,238,27,
-  164,198,230,166,10,65,20,100,44,17,97,49,136,58,32,57,248,72,90,220,163,168,26,36,140,122,146,36,47,114,63,130,
-  179,49,214,238,31,89,177,186,255,35,43,194,24,201,57,164,49,146,211,53,70,178,185,165,15,36,46,227,119,15,54,250,
-  142,53,132,235,237,200,55,144,148,185,77,62,26,226,23,48,2,7,158,248,239,217,242,116,37,112,225,254,47,255,152,8,
-  255,87,236,198,147,182,43,65,195,21,125,29,171,33,250,10,229,244,147,230,237,160,121,59,213,188,77,53,231,220,10,142,
-  77,90,224,92,194,49,249,21,182,240,247,74,178,59,8,37,123,142,70,117,254,8,248,100,199,19,162,23,135,19,43,29,
-  12,61,248,23,60,34,110,50,2,174,180,81,100,206,87,224,41,66,154,34,29,159,241,123,9,194,148,135,169,107,172,68,
-  93,112,125,116,162,67,69,143,209,177,14,162,83,31,204,144,119,218,204,88,236,41,242,98,63,25,30,177,22,121,20,246,
-  116,94,204,226,147,236,113,72,153,179,248,61,38,202,180,56,185,196,47,172,227,124,39,29,223,76,4,255,20,33,119,55,
-  190,41,46,201,115,5,120,39,195,230,210,113,188,205,58,69,51,195,21,91,148,87,140,119,171,4,48,140,241,15,38,226,
-  127,7,137,51,207,157,60,60,197,16,203,78,151,203,73,246,152,253,81,206,157,246,234,49,109,250,56,250,212,81,14,171,
-  240,124,34,207,205,108,187,71,180,231,179,187,45,132,164,92,31,98,50,240,185,28,0,82,46,47,231,148,194,16,32,255,
-  253,183,215,1,0,254,236,245,0,128,191,252,31,0,252,117,110,116,36,151,203,229,198,199,74,254,83,224,173,35,127,106,
-  94,110,3,120,75,238,173,224,109,185,141,0,252,239,163,143,202,29,243,15,239,6,199,190,7,156,240,127,54,157,88,158,
-  1,149,249,185,25,165,90,91,168,131,70,19,44,110,93,106,47,207,119,239,103,219,10,233,39,164,31,118,119,216,201,27,
-  222,156,219,104,4,23,224,12,201,239,233,61,224,132,157,18,0,187,164,221,210,89,210,57,18,56,87,154,159,59,95,250,
-  132,84,91,184,64,242,219,93,38,53,237,43,164,246,114,163,143,193,181,151,64,222,91,183,165,90,91,36,99,155,7,123,
-  165,220,91,79,2,215,75,185,141,39,129,106,237,102,137,26,227,109,126,47,119,73,39,150,103,102,238,145,230,231,102,102,
-  191,36,213,22,238,151,192,3,82,243,31,31,148,200,112,223,213,235,112,153,158,207,147,30,150,54,236,148,30,149,114,27,
-  141,119,131,183,37,195,253,38,233,241,111,192,255,2,223,149,154,173,239,75,237,229,247,246,60,178,215,93,46,129,235,37,
-  210,67,253,176,155,164,91,200,69,15,3,52,39,129,241,211,78,3,60,182,103,121,38,221,198,188,116,24,39,33,112,108,
-  50,206,99,123,30,167,66,134,120,64,2,119,145,225,221,34,129,155,165,219,164,211,64,168,162,239,164,6,183,221,167,243,
-  81,208,188,88,218,5,200,80,222,210,243,80,34,242,68,37,255,107,194,245,110,0,222,27,235,220,166,126,57,254,243,175,
-  75,127,244,188,244,109,138,237,63,249,36,200,189,245,43,210,28,145,13,195,250,197,0,252,119,150,247,185,62,120,143,58,
-  122,94,250,52,216,240,29,233,50,224,79,172,203,37,0,246,72,244,96,254,28,92,3,174,5,123,193,231,1,184,30,204,
-  207,221,8,110,0,181,133,125,0,220,12,110,3,183,130,59,0,216,15,106,11,151,74,241,136,31,144,122,29,242,186,237,
-  224,67,224,159,0,0,229,33,162,14,10,200,127,156,52,127,24,228,54,128,125,18,0,27,31,37,2,219,1,190,10,114,
-  27,119,0,0,77,192,253,119,167,52,71,227,241,171,224,238,233,50,97,119,135,252,97,57,226,246,35,114,104,47,118,74,
-  224,19,242,5,242,39,229,139,228,11,229,249,185,139,229,61,114,109,225,18,25,128,203,228,207,200,87,200,255,44,127,86,
-  158,159,251,23,249,74,185,182,112,181,12,192,94,249,243,242,117,242,23,228,235,9,37,249,6,185,182,176,79,6,224,86,
-  249,14,249,118,249,128,188,95,158,159,251,162,124,167,92,91,184,91,6,224,12,176,19,128,199,164,63,253,162,4,30,150,
-  99,129,188,163,103,129,48,88,228,54,236,148,31,149,121,181,58,32,1,240,152,220,124,30,60,46,183,151,31,29,0,230,
-  159,17,187,241,89,57,130,250,60,233,44,41,1,123,183,244,172,236,195,189,91,122,78,254,143,2,248,95,128,167,36,22,
-  241,205,253,35,30,194,242,5,249,69,121,195,78,249,47,94,34,192,255,204,127,247,69,64,227,255,188,4,126,45,127,48,
-  255,129,252,169,121,112,90,126,126,110,123,254,244,124,109,97,71,30,156,145,223,153,63,51,31,78,133,111,200,137,144,190,
-  218,191,144,238,14,124,22,120,234,63,149,152,208,46,192,138,233,84,169,111,57,37,200,60,35,131,79,229,57,81,13,147,
-  63,246,200,137,188,174,206,131,107,242,41,105,93,155,7,0,220,144,223,151,191,41,127,75,30,220,154,159,159,187,35,127,
-  123,190,182,112,32,15,238,204,223,157,191,75,36,197,71,7,147,34,252,253,84,19,137,144,192,242,140,188,39,223,97,170,
-  101,138,238,117,247,100,205,180,233,254,252,236,31,132,46,214,151,199,105,129,155,57,72,244,235,193,124,110,227,73,12,242,
-  59,192,189,0,156,45,159,39,95,7,254,248,126,0,30,203,15,16,41,68,221,165,34,133,123,193,43,32,142,110,170,125,
-  142,225,234,60,120,9,28,4,87,228,163,129,248,145,130,175,86,219,0,0,207,101,15,229,122,112,63,248,54,96,71,211,
-  123,236,144,116,252,249,252,11,249,78,177,195,183,0,120,41,159,10,30,14,230,193,203,249,95,228,127,30,201,241,105,41,
-  134,96,161,63,8,110,203,95,147,120,181,254,65,248,87,233,41,137,5,225,255,246,12,2,221,245,129,252,25,210,139,50,
-  11,196,35,254,235,175,80,6,105,123,1,124,184,144,2,227,35,133,255,223,203,174,194,238,194,89,133,115,10,224,220,194,
-  252,220,249,133,79,20,106,11,23,20,192,133,5,74,217,41,144,170,3,128,164,252,22,244,36,233,248,64,254,213,14,122,
-  146,9,204,13,210,87,101,177,158,148,251,131,0,60,157,7,127,125,77,20,91,117,143,171,199,254,132,141,171,123,87,11,
-  170,167,195,222,159,26,117,90,41,46,45,128,203,210,99,255,76,225,207,94,15,174,76,43,197,213,5,112,77,225,218,194,
-  222,66,58,236,222,212,63,34,47,229,15,65,162,145,116,116,216,201,217,42,144,9,195,27,174,43,136,211,140,237,189,59,
-  229,3,210,173,97,78,69,198,254,239,121,240,90,222,219,87,184,169,64,89,255,183,229,54,254,136,68,6,224,166,188,199,
-  206,132,91,228,187,10,247,22,238,41,220,87,0,224,129,194,67,133,7,11,143,144,25,11,30,43,124,171,240,120,225,201,
-  194,19,133,239,20,190,93,120,186,240,84,225,123,133,239,22,158,41,0,240,92,225,135,133,31,20,114,181,133,75,192,31,
-  63,45,131,23,11,49,106,71,246,145,158,221,26,167,129,2,167,113,142,4,126,90,104,158,90,120,185,208,94,222,217,39,
-  16,137,215,32,104,220,86,248,27,6,141,192,52,92,93,120,165,240,155,64,228,98,223,158,176,160,84,251,3,69,232,123,
-  62,152,127,31,0,224,229,60,141,210,143,101,112,154,178,93,57,93,217,161,128,51,148,249,185,157,202,153,74,109,225,99,
-  10,216,165,80,54,229,39,133,4,201,143,245,135,228,62,218,249,16,44,191,89,56,254,144,98,73,220,23,139,229,251,165,
-  190,192,220,151,233,195,2,64,201,187,87,200,207,82,243,244,34,5,236,73,131,122,137,66,26,42,255,172,124,86,249,23,
-  5,92,165,204,207,125,78,185,70,169,45,92,171,128,235,20,202,135,209,96,239,28,0,108,229,63,172,218,238,19,186,194,
-  180,218,102,226,251,0,96,92,33,141,228,108,207,64,254,178,240,229,252,141,242,57,210,107,133,208,18,158,42,253,186,192,
-  68,193,63,46,0,112,187,146,142,7,110,204,131,211,10,219,11,224,230,60,27,12,244,110,209,168,190,5,38,237,98,249,
-  97,57,118,238,181,62,7,20,121,246,64,49,14,75,134,20,104,5,25,83,241,75,217,131,186,44,63,246,167,236,168,170,
-  125,142,42,100,160,115,148,179,27,28,4,226,56,231,14,233,203,10,229,212,169,48,167,222,23,18,224,61,167,129,127,149,
-  1,216,7,206,82,66,131,244,134,254,193,248,92,254,78,78,200,125,88,21,158,141,243,148,189,96,79,215,32,232,43,10,
-  248,170,146,2,230,27,202,151,164,251,37,240,184,146,10,131,158,84,192,183,149,167,149,167,148,52,98,181,190,17,187,92,
-  250,45,234,78,204,192,121,202,195,74,182,238,100,3,244,130,188,71,18,235,206,113,125,4,132,87,43,159,85,188,117,223,
-  203,223,45,93,169,116,169,151,255,155,242,68,158,141,5,63,216,179,122,112,61,5,171,57,200,31,237,149,224,232,115,148,
-  231,148,31,42,63,80,114,63,82,94,80,126,172,188,168,204,207,253,68,121,73,169,45,228,14,42,63,85,218,203,63,83,
-  94,86,142,59,54,247,11,229,231,74,123,249,151,202,43,228,226,223,149,87,149,246,114,46,64,233,87,202,215,37,97,20,
-  249,13,233,215,74,243,99,202,7,212,246,242,241,125,161,178,95,122,54,79,184,61,47,48,91,157,112,185,87,185,53,207,
-  101,74,231,244,7,12,221,25,7,205,231,148,15,169,199,29,155,251,39,245,52,181,189,252,124,23,156,182,171,167,147,198,
-  59,212,15,171,171,3,237,15,207,80,155,23,40,103,254,198,81,99,180,233,35,191,3,160,245,175,92,23,41,31,85,219,
-  203,159,89,51,222,111,83,118,169,187,85,0,206,85,207,87,1,184,80,189,88,221,211,195,32,46,81,63,165,238,86,207,
-  82,47,85,169,66,162,186,87,93,253,252,89,119,115,164,10,23,253,78,143,177,127,201,221,175,220,170,246,22,141,246,54,
-  170,110,86,236,14,245,118,245,184,99,15,168,251,213,47,170,119,174,114,130,110,184,43,146,202,169,191,53,254,251,71,252,
-  107,202,61,106,123,249,204,67,198,241,125,234,151,200,212,190,95,253,242,42,225,222,248,64,4,247,135,126,59,204,247,143,
-  245,147,202,131,106,123,249,242,67,198,238,35,234,195,234,87,212,71,213,175,169,224,235,234,55,213,199,212,111,169,143,171,
-  243,115,79,170,79,168,181,133,239,168,224,41,245,123,234,119,213,103,212,239,171,181,133,127,83,1,248,129,250,35,245,133,
-  85,138,101,203,139,145,88,46,248,157,31,103,255,18,124,191,250,210,33,181,79,7,213,159,170,199,29,251,51,245,101,245,
-  23,234,207,87,41,153,109,175,28,122,251,196,243,223,63,226,59,212,87,213,246,242,76,31,137,196,189,210,46,101,175,159,
-  67,220,167,222,165,70,33,207,62,21,188,86,120,191,114,218,80,188,137,1,204,223,32,49,89,196,175,10,126,147,7,20,
-  243,245,116,12,212,87,194,197,118,254,21,245,204,161,13,247,169,0,156,53,148,219,120,175,10,30,87,158,84,124,10,4,
-  53,255,199,85,224,3,74,148,87,92,59,4,174,27,250,194,208,245,67,55,14,221,48,52,63,183,111,232,166,161,218,194,
-  45,65,151,224,52,117,187,10,192,3,67,15,13,61,56,244,72,112,239,241,161,218,66,174,249,67,245,137,161,246,242,123,
-  122,6,168,222,240,211,171,8,151,91,84,233,213,8,23,62,30,220,1,190,70,82,157,111,40,224,251,67,49,28,135,247,
-  136,198,229,100,31,209,253,170,148,15,198,126,171,242,117,41,25,168,253,236,80,243,23,234,115,67,125,4,179,235,126,89,
-  56,91,250,126,158,97,126,159,250,106,65,24,201,134,194,252,142,2,94,72,56,223,221,143,32,73,95,254,102,156,251,212,
-  143,250,3,56,91,141,242,229,247,29,4,47,130,159,128,199,193,147,0,60,70,86,213,94,25,74,70,246,86,34,24,89,
-  160,207,167,106,0,156,174,249,11,198,26,56,67,139,178,231,157,26,0,187,252,219,187,53,112,182,54,63,119,158,118,174,
-  86,91,56,95,3,224,66,255,246,197,26,248,148,54,63,119,169,246,105,173,182,112,185,118,153,214,252,194,208,21,90,123,
-  249,31,251,154,18,143,131,103,121,232,146,249,144,129,222,69,42,184,82,27,32,21,136,59,60,56,116,149,198,170,255,65,
-  149,108,10,220,37,129,143,75,135,191,72,161,6,62,40,93,175,221,168,221,160,237,211,192,43,202,126,48,63,119,155,6,
-  110,215,14,104,251,181,47,106,119,106,119,107,119,105,247,106,247,104,164,2,120,159,6,192,3,218,67,218,131,218,35,90,
-  20,113,62,165,125,79,251,174,246,76,120,253,146,70,106,134,57,210,248,160,182,87,37,153,120,174,121,170,246,178,214,95,
-  117,238,94,233,151,210,107,249,93,242,85,171,178,37,100,254,190,150,160,120,121,127,40,242,28,220,173,253,154,67,244,238,
-  161,39,164,192,154,252,23,31,216,226,17,12,174,15,73,100,11,232,126,41,50,31,31,41,158,81,204,237,44,158,89,204,
-  125,172,248,209,226,199,139,187,138,187,139,103,21,207,41,158,93,60,175,120,110,49,119,126,241,19,197,11,138,159,44,94,
-  84,188,176,120,113,113,79,241,146,226,167,138,151,22,63,93,188,188,120,89,241,51,69,0,174,44,94,93,188,170,248,185,
-  226,53,126,243,107,139,123,253,39,159,47,6,192,223,94,140,129,207,17,204,31,210,246,23,219,203,255,15,71,238,202,29,
+  120,218,237,125,121,120,28,197,157,232,116,205,221,51,179,187,239,123,217,77,118,191,252,209,249,246,189,60,201,146,229,174,
+  170,62,63,217,188,4,130,243,32,132,236,38,89,18,32,196,17,210,72,26,52,150,156,145,132,36,8,251,113,153,195,24,
+  39,28,27,8,230,62,76,128,132,112,25,176,137,73,8,225,90,194,105,206,64,194,125,19,88,115,5,8,129,247,250,174,
+  170,174,158,233,158,25,155,192,11,124,159,60,221,93,93,199,239,190,170,122,117,58,149,90,149,74,165,228,203,82,169,127,
+  62,176,218,152,174,77,77,74,88,150,165,234,180,40,46,89,34,125,125,188,81,173,14,28,48,45,53,160,161,75,139,165,
+  61,167,70,170,210,215,22,166,103,170,43,173,199,213,249,153,234,164,245,206,180,117,181,170,81,29,174,89,87,162,255,75,
+  26,175,141,141,175,146,70,235,83,67,51,131,161,219,181,73,206,205,233,161,149,171,234,213,6,250,66,228,35,28,253,104,
+  151,217,253,171,77,186,252,124,163,49,180,16,126,62,219,100,204,217,38,131,206,54,29,117,182,213,176,181,38,195,214,154,
+  12,91,107,58,108,173,213,176,254,243,175,141,15,141,76,205,181,2,87,139,86,214,36,188,38,75,150,72,211,51,141,217,
+  225,25,155,28,102,39,107,163,83,141,149,211,98,125,104,97,106,118,166,71,154,158,25,129,138,44,245,122,79,164,70,117,
+  114,164,218,144,14,22,139,54,129,72,147,83,35,213,127,115,158,41,131,156,155,234,160,88,92,57,52,163,72,195,67,43,
+  171,141,161,127,105,76,29,80,29,158,169,77,77,126,121,104,166,81,155,167,159,238,85,171,206,249,247,15,172,14,35,178,
+  39,52,40,30,50,24,61,177,169,253,173,142,173,137,173,28,154,193,228,139,112,80,44,206,214,38,169,105,97,222,92,53,
+  111,54,196,61,211,6,209,129,67,141,133,218,228,216,180,120,96,117,24,75,171,166,166,107,214,18,246,152,26,30,170,219,
+  207,135,102,102,26,181,253,103,103,170,1,228,234,83,195,67,86,35,105,153,100,77,179,54,41,81,239,122,221,78,139,246,
+  136,43,167,70,170,117,114,249,118,99,107,30,123,13,53,52,187,241,240,212,72,117,90,60,112,170,54,34,173,28,170,77,
+  246,244,90,107,93,178,68,154,105,12,77,78,59,88,43,218,55,70,235,83,115,246,15,235,13,177,200,116,45,45,147,122,
+  66,224,150,22,81,107,150,122,7,197,98,109,84,234,241,155,178,120,219,87,194,179,210,126,206,95,105,217,50,9,14,88,
+  139,180,167,84,164,192,35,45,35,150,92,44,122,43,178,103,65,55,92,100,3,168,199,30,212,234,110,73,228,208,208,30,
+  218,250,43,245,74,139,36,236,142,109,77,250,16,169,90,159,174,218,211,32,134,98,16,86,60,196,166,46,7,207,187,76,
+  77,78,207,64,2,42,236,120,206,196,20,107,90,44,40,189,39,222,80,253,146,236,204,101,96,126,225,160,126,15,40,131,
+  236,104,72,90,70,188,232,76,96,96,190,159,188,90,160,174,230,232,43,187,203,37,75,164,70,117,122,182,62,35,22,199,
+  234,43,254,197,93,161,180,140,24,102,208,125,84,155,156,249,90,237,160,170,100,163,105,80,60,36,138,70,167,102,103,236,
+  121,73,163,141,161,177,93,166,234,83,141,65,209,99,47,95,192,144,132,34,219,116,170,72,95,168,141,142,206,78,87,221,
+  87,124,198,221,107,168,33,211,151,144,190,68,131,226,254,83,83,117,239,18,211,79,21,183,119,247,82,117,47,191,50,59,
+  179,106,118,102,80,244,16,44,219,184,179,94,236,145,198,234,43,150,219,115,159,106,140,12,204,47,120,64,245,36,200,192,
+  130,180,56,212,102,65,234,149,150,80,205,108,248,122,51,182,123,39,165,137,79,168,206,144,222,44,172,177,44,132,47,14,
+  238,44,72,189,62,17,12,204,47,4,157,98,105,153,100,45,156,234,24,7,92,231,55,235,37,41,89,113,145,235,192,209,
+  191,237,82,83,48,21,37,52,21,197,154,10,243,10,209,147,7,96,105,153,52,83,157,159,153,109,84,247,152,26,161,230,
+  38,247,251,40,163,32,170,216,221,146,232,247,193,101,119,72,50,136,167,16,92,150,32,95,26,152,179,95,99,110,81,50,
+  73,227,191,100,19,52,195,94,22,65,172,28,154,239,113,199,166,222,177,249,146,233,165,215,101,219,65,177,232,208,22,201,
+  68,86,247,62,59,176,15,88,101,1,7,195,218,7,115,218,25,131,162,203,107,88,58,112,197,228,84,99,229,80,253,27,
+  83,141,250,200,23,171,83,43,171,51,141,5,87,254,123,207,44,145,19,60,106,161,97,156,87,184,205,32,87,17,17,111,
+  185,2,146,184,67,15,77,106,37,135,114,252,183,108,216,56,35,23,121,243,246,159,215,14,170,246,240,85,144,39,102,41,
+  166,88,68,78,205,199,149,35,98,93,70,109,62,20,119,50,189,196,44,41,200,179,211,244,232,151,237,193,155,199,162,240,
+  66,130,169,37,87,189,6,197,167,112,123,169,73,114,0,86,57,134,117,85,231,154,17,198,212,140,56,172,25,17,165,25,
+  17,165,25,17,165,25,145,171,25,35,212,33,14,41,51,203,14,102,212,153,199,29,205,184,50,234,137,66,40,189,98,75,
+  210,226,83,95,47,87,154,241,20,144,79,149,84,7,36,104,9,253,24,45,214,61,98,90,76,140,56,48,111,241,25,113,
+  109,145,115,2,185,47,55,147,251,97,195,171,107,178,26,70,201,106,200,179,246,117,142,96,70,28,1,206,117,107,12,158,
+  244,151,187,42,250,148,214,162,47,185,124,129,14,236,130,245,248,52,54,92,31,90,185,138,154,128,99,206,186,20,21,151,
+  158,66,164,218,67,155,86,113,104,215,147,18,12,64,84,119,41,238,148,123,237,206,145,111,231,248,183,123,249,196,73,9,
+  36,153,148,67,28,106,213,219,179,82,12,6,186,129,96,9,81,11,118,101,198,129,43,124,44,6,242,213,215,255,158,112,
+  182,30,187,47,236,181,235,87,191,190,235,55,87,68,188,215,6,77,56,134,103,19,175,141,158,134,221,99,148,188,167,122,
+  33,141,223,131,60,214,119,167,159,204,245,162,103,64,10,185,102,208,144,150,133,71,11,233,135,22,224,100,200,200,153,142,
+  205,22,193,31,143,65,18,18,139,243,18,43,110,16,135,86,116,223,94,244,157,35,43,28,161,180,176,5,145,52,123,96,
+  192,183,246,27,210,50,231,94,114,42,209,173,217,54,245,6,161,167,62,217,73,146,62,30,162,125,60,76,107,78,133,117,
+  235,194,178,3,247,80,189,243,29,44,20,207,193,66,180,131,133,3,183,72,102,140,36,202,193,194,33,7,11,51,14,22,
+  164,123,34,28,56,87,114,210,98,210,247,174,96,20,29,113,212,227,156,43,1,67,178,203,17,105,254,152,54,108,130,120,
+  14,211,199,210,101,140,94,119,65,50,82,155,30,30,106,140,88,107,10,211,163,202,161,91,157,19,101,163,253,28,143,133,
+  109,161,207,167,104,149,38,87,213,35,87,230,101,150,52,212,120,242,39,57,209,171,129,201,194,74,18,188,67,229,22,38,
+  77,83,6,144,28,166,83,105,46,99,46,53,154,37,117,250,169,65,179,164,57,40,58,250,108,116,82,149,122,36,27,197,
+  211,213,234,136,67,39,62,198,9,91,181,199,121,190,72,210,21,93,55,53,69,86,103,165,94,169,79,66,134,9,49,214,
+  20,21,207,218,32,160,223,133,238,187,61,100,119,59,237,196,185,131,12,167,63,101,214,166,214,111,179,70,1,210,117,67,
+  198,58,214,157,97,26,213,153,217,198,164,212,227,100,52,152,33,160,221,33,154,165,251,129,118,199,139,36,52,128,145,129,
+  101,77,193,154,138,13,205,212,112,117,49,12,25,67,173,165,148,202,72,41,142,249,197,112,240,34,34,152,227,209,32,166,
+  129,53,90,159,154,106,216,46,42,195,28,222,4,20,217,212,8,159,207,229,255,207,132,32,202,10,128,207,126,54,212,196,
+  11,240,126,239,123,236,187,163,147,106,143,139,55,11,159,61,146,253,135,140,107,186,176,212,177,161,106,178,137,29,80,71,
+  181,94,112,91,67,19,43,166,166,97,15,197,81,237,15,114,219,27,88,49,145,110,66,167,61,249,255,193,17,58,220,129,
+  17,165,201,253,112,29,29,19,99,12,195,24,248,245,24,139,167,133,140,144,22,210,105,45,100,4,186,67,101,66,230,148,
+  22,50,66,90,200,96,180,144,70,247,228,49,116,75,45,164,117,67,11,105,164,22,50,125,45,20,142,46,116,205,253,67,
+  81,238,31,226,168,38,94,82,72,225,220,83,57,247,180,192,16,154,141,138,139,55,181,148,16,215,112,67,142,225,230,8,
+  135,25,188,98,255,161,153,225,241,221,70,6,197,127,30,169,142,214,38,169,80,197,23,26,67,115,187,141,184,76,17,180,
+  149,122,197,209,250,208,140,29,201,183,103,125,224,206,246,131,201,145,90,163,58,60,99,117,214,34,44,232,197,240,106,76,
+  20,191,198,132,241,125,152,56,70,92,141,9,220,215,24,245,67,234,27,141,86,48,58,211,218,96,174,77,250,109,40,211,
+  175,67,200,78,14,177,55,48,211,3,147,88,128,42,251,130,198,222,208,153,30,24,29,9,77,139,165,89,77,232,224,198,
+  225,180,175,217,174,63,237,42,203,22,75,56,210,128,85,132,190,152,163,209,29,106,139,124,241,228,190,250,63,41,101,200,
+  54,199,108,243,37,108,115,66,173,213,2,105,227,140,213,79,118,212,219,194,216,134,33,123,184,22,206,151,88,90,35,14,
+  148,44,173,64,231,85,164,197,54,213,246,210,57,149,153,234,124,181,190,188,58,51,60,30,145,189,128,253,206,120,114,32,
+  143,24,6,9,68,38,102,161,167,180,194,41,138,196,169,234,189,234,91,33,68,138,103,145,164,248,102,33,245,150,70,163,
+  75,37,177,171,132,155,235,108,243,37,108,115,194,15,97,177,171,245,147,29,17,141,181,120,174,148,70,43,49,53,132,112,
+  37,22,194,17,7,225,10,131,112,114,140,176,223,168,71,211,1,242,233,64,37,233,32,120,215,8,102,77,130,70,234,179,
+  198,142,2,16,148,121,16,82,66,16,178,12,71,18,68,102,8,68,70,219,32,50,34,64,100,6,32,50,136,25,195,56,
+  48,50,249,48,130,40,18,72,168,9,144,20,30,144,212,48,144,20,26,72,16,135,160,4,81,219,96,130,40,2,78,144,
+  112,253,45,253,225,223,87,227,64,10,226,8,80,105,145,160,194,77,64,101,240,64,165,133,65,101,48,160,210,195,160,210,
+  218,7,149,22,5,42,157,0,149,70,76,219,140,5,42,157,1,149,31,90,176,1,97,216,246,224,76,16,167,213,131,55,
+  137,40,137,26,252,52,185,193,203,30,178,203,120,177,1,47,156,97,191,100,58,243,192,100,63,251,74,178,180,159,99,149,
+  146,55,33,239,38,114,110,18,249,73,206,204,76,55,58,30,60,94,226,186,22,35,83,164,151,99,238,43,201,179,210,126,
+  253,161,59,22,13,133,154,194,80,83,24,213,20,133,154,34,39,89,216,75,230,106,66,33,212,29,28,177,133,131,142,77,
+  91,155,140,50,105,147,6,94,117,94,34,170,171,85,3,48,178,108,0,202,156,216,153,201,115,80,100,94,38,1,66,94,
+  226,137,31,8,198,81,254,68,180,239,17,4,141,219,72,45,41,45,35,196,6,83,254,195,84,7,33,200,196,138,153,96,
+  49,98,162,197,136,80,251,40,20,68,49,19,120,234,136,111,195,202,225,136,49,19,50,70,132,226,64,100,208,24,133,162,
+  198,40,28,54,70,108,220,24,65,166,59,127,165,17,78,187,17,20,230,116,37,118,172,147,94,59,74,22,60,134,208,11,
+  184,132,8,20,113,105,25,115,88,1,242,156,112,203,67,227,133,139,53,58,92,172,197,12,23,67,180,189,226,197,16,53,
+  145,155,59,54,98,12,49,55,50,172,49,44,197,132,134,17,19,27,70,76,112,24,49,158,47,50,19,179,160,214,60,24,
+  10,101,94,200,205,167,72,126,56,180,123,241,80,200,4,68,109,162,102,35,162,48,50,36,10,227,196,68,19,6,69,19,
+  71,69,99,134,69,125,18,8,241,135,18,7,111,62,133,112,69,103,216,180,71,76,156,19,17,129,78,68,70,58,81,40,
+  212,137,194,177,78,196,6,59,145,198,116,231,83,104,107,209,217,149,128,39,196,148,236,140,10,121,194,174,198,60,97,100,
+  208,19,242,106,89,12,142,112,53,185,178,153,103,166,64,110,32,149,91,74,111,139,241,144,26,208,219,19,170,173,83,207,
+  122,171,212,52,108,38,166,140,142,45,5,147,138,135,69,41,107,189,153,178,110,149,152,112,170,253,72,73,56,71,123,155,
+  28,62,70,73,22,198,231,99,58,210,23,153,59,128,221,102,38,57,130,153,98,25,34,74,164,33,194,203,92,219,94,108,
+  136,172,117,46,89,27,188,247,121,230,59,146,99,216,33,219,45,111,237,136,95,170,208,130,177,181,49,99,107,99,182,48,
+  131,177,181,177,194,60,103,12,7,204,24,14,152,49,28,48,99,56,96,51,57,229,198,179,28,154,216,14,115,52,81,121,
+  145,218,120,134,128,242,113,55,4,112,184,212,84,75,96,8,96,190,15,165,135,183,53,176,101,55,132,15,133,73,31,10,
+  135,43,111,56,165,55,172,15,133,33,211,157,79,193,45,13,1,220,177,88,198,33,177,140,195,196,109,38,129,42,87,44,
+  163,176,103,138,25,243,10,19,230,21,38,205,43,28,50,175,112,216,188,194,172,121,133,53,166,59,159,143,91,171,4,220,
+  29,149,96,144,220,139,3,149,144,48,250,3,249,117,119,182,29,19,210,2,220,226,95,91,139,36,116,91,230,90,168,106,
+  220,185,201,173,116,108,83,152,62,241,38,133,169,91,40,213,92,223,153,157,148,137,162,29,235,61,163,176,147,41,119,195,
+  201,244,137,99,39,166,40,132,212,45,65,163,144,114,33,222,111,165,93,228,100,218,69,78,170,93,228,120,218,133,113,127,
+  186,91,241,31,93,242,15,91,196,57,157,57,125,222,219,184,43,55,11,161,134,155,243,123,87,162,154,243,11,62,212,168,
+  230,56,148,24,145,169,196,72,48,235,126,102,90,204,53,98,174,113,171,108,137,28,143,69,121,251,190,220,205,13,246,118,
+  228,85,83,211,85,139,94,172,227,9,170,61,108,42,69,230,165,82,100,94,42,69,38,82,41,46,173,81,91,34,162,163,
+  109,59,86,92,160,228,34,83,225,106,33,158,43,194,219,168,18,65,222,56,25,121,43,201,200,91,77,70,222,90,83,242,
+  78,238,211,192,150,97,0,181,73,97,166,214,105,249,184,206,150,80,240,172,30,181,187,165,220,74,251,165,220,6,225,3,
+  227,80,44,36,100,232,160,40,70,82,118,40,35,41,73,49,216,162,180,54,180,125,91,105,85,90,139,186,23,74,110,170,
+  227,189,38,17,238,99,107,253,142,18,169,119,148,80,187,163,68,174,99,216,158,133,157,214,201,66,106,27,190,217,146,223,
+  182,67,216,41,42,132,139,187,105,194,224,40,11,134,151,29,83,91,8,192,102,236,163,118,42,0,181,56,2,80,105,34,
+  0,19,186,35,33,87,90,141,149,95,82,146,16,153,28,135,200,140,238,18,153,206,165,49,170,222,148,61,54,131,9,214,
+  65,38,88,7,153,96,29,100,130,117,144,9,214,65,38,88,7,153,96,29,52,146,2,61,150,24,142,22,196,84,96,174,
+  69,92,46,78,126,238,99,34,86,195,65,5,126,156,32,66,174,66,212,36,78,64,149,146,33,78,213,29,65,139,69,170,
+  114,144,46,49,11,71,228,96,104,55,28,100,186,35,139,2,91,88,81,29,75,17,24,18,35,80,141,23,231,140,130,170,
+  30,51,206,9,153,136,28,36,34,114,144,140,200,193,80,68,14,134,35,114,144,141,200,65,141,233,142,41,196,107,34,198,
+  96,119,148,165,74,114,45,12,180,101,200,226,148,121,22,39,119,83,62,83,41,18,195,134,155,107,170,33,160,220,177,29,
+  210,49,5,182,31,85,67,116,137,36,225,35,182,136,180,105,219,43,177,164,53,141,106,41,180,108,86,185,81,45,37,58,
+  170,165,124,68,54,148,133,146,125,60,82,198,77,108,49,216,169,45,134,226,216,98,50,99,139,69,49,137,218,169,25,165,
+  197,177,162,148,238,90,81,152,111,169,199,113,141,117,63,52,217,156,139,140,184,193,176,4,96,141,181,21,52,122,51,104,
+  2,67,137,201,95,234,31,199,157,157,145,118,146,217,185,153,36,135,246,47,180,216,187,15,91,24,25,168,115,35,131,170,
+  198,128,173,57,173,75,138,30,70,40,250,132,250,12,71,157,61,211,148,222,155,112,152,214,169,114,167,42,139,172,131,114,
+  119,158,29,29,173,54,86,56,135,137,174,128,84,254,194,131,198,190,120,63,142,27,110,31,188,202,40,133,96,169,206,38,
+  74,234,154,221,183,200,110,91,100,118,45,42,220,192,61,255,108,48,230,48,8,27,234,83,13,103,27,136,84,179,206,8,
+  25,148,106,210,82,9,91,255,244,245,209,102,170,133,16,121,64,230,156,102,225,3,64,170,89,65,249,65,250,29,242,104,
+  66,87,34,249,79,63,179,204,59,187,200,30,169,200,61,53,192,150,0,142,48,24,171,175,216,171,218,152,169,206,239,246,
+  5,79,108,216,91,254,29,158,44,22,57,39,7,16,221,45,145,52,77,247,90,250,32,245,163,123,225,29,57,150,153,77,
+  121,137,139,156,30,168,77,58,238,142,70,246,12,69,63,254,79,157,211,24,177,99,174,72,57,8,222,94,39,234,0,18,
+  122,7,79,251,123,157,66,91,157,200,179,81,121,71,158,56,107,56,132,88,72,243,205,79,53,138,243,172,45,80,22,184,
+  168,205,61,197,150,20,219,23,117,90,164,77,54,228,89,87,214,57,36,197,67,154,48,43,146,14,110,190,185,217,217,217,
+  64,178,24,179,173,151,217,158,96,50,65,21,153,222,20,217,118,118,193,136,206,46,144,212,97,132,183,11,6,27,168,139,
+  164,88,163,40,198,12,121,142,38,227,56,234,116,79,164,14,109,238,140,235,93,79,105,64,153,14,177,178,233,0,109,135,
+  38,31,152,218,120,200,28,79,11,153,243,105,161,146,148,32,90,24,127,184,137,163,235,100,243,67,217,10,165,107,217,10,
+  220,58,91,129,163,204,69,220,218,92,84,18,153,139,74,66,115,81,73,102,46,194,142,210,21,16,55,201,87,80,1,32,
+  230,0,95,72,158,224,75,30,225,11,67,103,248,194,240,33,190,144,61,197,23,34,166,59,102,211,106,179,176,26,234,126,
+  182,196,14,7,241,210,37,106,55,211,37,106,84,186,68,109,102,200,97,2,251,90,39,238,175,209,210,253,141,148,163,74,
+  19,57,154,52,166,41,135,98,154,176,147,220,72,4,69,203,33,135,166,69,88,17,117,61,61,18,16,21,123,30,7,117,
+  205,168,234,208,198,66,70,146,35,70,146,35,230,68,16,114,255,72,76,200,198,18,237,77,132,251,28,189,234,166,158,61,
+  142,145,2,249,216,200,106,173,179,20,136,209,36,5,66,57,210,228,150,118,202,11,167,229,114,216,188,130,158,125,69,238,
+  47,105,33,126,59,150,0,40,36,1,16,236,40,171,129,112,204,172,6,98,148,26,34,148,26,162,206,165,15,41,53,20,
+  86,106,40,116,52,61,98,186,35,75,102,91,108,227,66,221,207,106,160,64,169,37,51,214,230,154,75,231,68,121,137,8,
+  241,220,121,106,76,245,137,136,107,125,171,59,212,250,86,67,198,45,238,98,193,237,14,72,77,224,68,98,19,39,20,155,
+  184,157,106,91,165,155,166,151,18,101,122,241,246,250,113,63,143,176,175,190,95,139,3,200,20,105,122,162,54,185,219,228,
+  72,117,190,101,253,174,213,242,27,213,218,216,248,76,139,90,72,76,124,153,160,249,217,234,173,54,134,71,22,207,18,177,
+  203,30,255,255,96,130,3,108,45,227,190,210,172,51,142,191,92,251,224,168,253,124,217,227,159,103,217,199,118,181,16,167,
+  171,5,94,87,156,206,14,138,211,217,65,49,59,155,139,211,217,28,191,51,126,101,177,87,58,220,19,5,230,118,64,220,
+  215,38,52,251,218,4,92,95,155,48,234,165,155,34,169,151,168,155,254,43,68,92,136,192,191,66,132,129,72,80,49,207,
+  84,203,183,168,1,119,79,126,233,102,94,86,225,88,79,196,182,243,68,165,138,73,43,125,113,184,210,55,86,69,153,254,
+  113,44,40,235,16,169,38,63,217,30,82,240,109,86,246,227,150,149,253,205,138,41,148,78,139,41,212,56,197,20,56,102,
+  49,133,209,105,49,133,25,167,152,66,103,138,41,98,109,139,151,35,183,4,240,78,185,133,49,234,140,32,236,172,68,194,
+  232,78,45,41,238,82,45,169,252,255,87,45,41,234,188,72,2,199,42,146,80,226,23,73,168,157,23,73,104,177,138,36,
+  244,110,23,73,40,17,69,18,137,244,212,92,91,117,130,176,169,235,139,155,30,241,30,52,138,114,125,241,71,164,24,40,
+  92,76,218,90,128,109,183,147,192,16,39,89,215,205,13,196,236,233,20,92,164,202,209,72,141,81,225,149,108,255,112,210,
+  237,195,241,119,15,35,6,167,206,39,74,39,21,151,11,165,97,59,30,65,71,63,220,15,175,120,223,176,245,24,137,46,
+  67,33,12,10,238,119,125,188,80,72,184,161,215,165,101,102,123,135,118,14,251,242,161,183,63,184,8,62,64,65,125,17,
+  21,75,163,147,200,89,0,38,23,224,182,93,89,155,119,240,178,106,106,206,237,185,223,15,234,41,80,211,52,23,118,206,
+  61,56,32,171,118,160,82,90,28,132,254,156,59,253,222,92,131,198,104,192,68,206,35,231,70,189,58,61,253,245,241,161,
+  201,93,191,59,59,84,15,141,38,203,24,98,217,8,78,5,117,193,143,57,224,119,103,31,134,209,162,86,48,74,252,45,
+  87,24,239,91,174,48,226,139,122,163,147,10,243,69,48,197,241,34,137,207,160,57,2,153,252,198,147,87,75,69,4,193,
+  70,39,177,215,209,232,36,162,185,39,248,108,158,123,103,206,135,160,133,127,108,70,19,64,79,64,183,182,186,113,126,245,
+  5,88,65,138,170,27,154,139,21,2,235,178,44,155,178,138,157,18,215,37,76,47,44,41,200,3,166,129,117,231,116,37,
+  162,115,5,35,83,133,110,223,193,109,132,13,217,128,4,25,88,139,80,100,106,17,253,238,113,163,213,249,85,83,211,179,
+  141,42,181,40,23,182,94,80,7,14,104,178,162,171,253,210,98,121,0,202,72,54,236,95,178,140,145,110,255,82,49,180,
+  238,193,1,40,27,214,17,203,214,67,29,233,154,251,11,107,186,251,130,38,59,6,130,174,201,200,230,10,11,182,193,56,
+  242,128,106,234,208,180,17,169,59,31,181,67,134,98,253,139,85,69,53,172,31,166,108,96,251,14,196,216,192,118,19,197,
+  64,206,15,168,106,246,75,6,214,117,221,213,254,44,32,137,229,246,250,2,65,30,208,2,89,70,48,84,112,17,245,25,
+  76,232,11,26,11,192,44,81,245,51,238,54,75,98,113,41,20,134,40,20,250,249,128,200,14,146,79,135,36,22,232,17,
+  203,188,47,175,49,41,175,217,239,203,146,215,136,22,19,243,188,111,52,187,31,159,12,10,200,104,207,47,72,227,17,150,
+  26,253,145,32,247,155,175,22,114,212,1,213,69,183,223,5,249,150,205,119,61,190,214,30,112,13,64,94,107,217,231,37,
+  114,0,12,7,76,234,43,41,136,234,82,27,48,52,131,238,18,70,117,233,115,46,50,169,83,114,96,168,5,132,38,85,
+  205,43,51,226,3,217,167,51,245,178,92,142,98,112,57,129,156,97,231,75,224,97,151,61,248,58,40,195,53,108,99,135,
+  117,125,70,66,186,205,158,178,102,58,159,146,133,154,66,242,20,70,166,205,172,38,52,85,251,185,97,80,44,167,96,151,
+  151,161,253,175,97,170,26,17,60,99,73,133,55,3,67,213,52,164,67,21,99,168,154,142,136,128,88,199,208,48,117,100,
+  34,211,80,116,251,22,132,134,105,32,136,76,211,52,85,106,10,166,10,17,68,138,172,98,3,170,134,45,117,116,13,34,
+  5,154,166,172,201,72,117,23,166,107,186,105,42,208,208,100,12,77,25,211,171,48,144,10,53,89,131,138,106,168,238,28,
+  100,168,96,83,198,154,162,233,170,134,236,197,65,136,101,132,53,3,155,154,161,154,45,214,105,103,135,188,235,126,9,242,
+  62,112,85,159,26,67,61,77,32,69,60,243,72,105,49,68,3,138,142,77,76,73,196,30,235,75,23,72,147,53,83,90,
+  204,52,97,58,165,213,176,220,66,122,18,47,90,66,166,39,38,86,225,0,68,58,148,101,213,128,6,84,20,172,57,26,
+  8,42,16,35,83,215,176,98,26,138,173,14,194,55,173,83,14,189,121,88,79,161,172,201,154,166,96,217,212,52,25,91,
+  154,3,14,64,85,55,16,214,101,132,160,134,116,212,31,110,136,76,133,234,198,34,107,19,155,216,208,161,110,96,69,213,
+  93,173,71,223,70,170,110,117,143,84,104,98,77,145,53,213,84,101,69,86,91,32,218,182,36,189,92,32,47,57,28,188,
+  232,205,8,13,160,126,255,79,43,38,133,3,154,173,135,173,69,34,197,85,210,208,64,212,2,85,67,183,207,180,178,96,
+  233,234,125,153,134,164,172,35,207,14,48,28,40,66,67,231,45,173,137,198,68,221,212,152,201,123,35,77,60,35,134,220,
+  12,59,137,54,154,90,88,25,164,208,86,28,11,195,243,87,92,101,102,99,188,135,61,221,167,135,115,220,143,173,109,16,
+  99,238,169,174,22,88,210,118,31,112,64,15,25,145,178,70,219,67,1,101,69,35,20,27,221,68,104,242,222,72,132,106,
+  109,152,187,209,88,108,219,42,196,90,87,65,162,117,98,212,225,24,32,97,119,190,208,150,159,19,79,137,132,18,127,211,
+  208,202,218,36,253,53,41,250,198,66,32,209,156,72,67,16,14,32,186,89,106,27,11,108,68,32,180,163,196,178,202,180,
+  1,164,250,198,152,79,249,156,47,79,147,189,88,90,59,210,14,90,76,71,58,33,127,173,144,213,210,246,90,169,27,113,
+  214,10,237,181,234,154,191,214,80,88,130,29,216,177,152,157,114,45,231,205,168,42,40,167,13,53,28,34,97,131,92,49,
+  66,76,166,143,110,188,56,152,91,47,255,251,154,148,229,72,213,51,46,97,63,220,73,200,64,59,144,194,90,17,228,103,
+  204,250,137,233,91,255,58,210,78,30,128,12,174,33,249,149,113,236,10,53,63,40,208,74,35,225,174,106,36,220,137,0,
+  211,219,210,72,45,216,147,149,120,212,102,44,234,178,143,22,114,157,136,64,189,171,34,80,111,7,168,78,6,212,137,4,
+  219,97,92,39,20,28,253,217,227,47,216,31,173,177,63,45,206,105,98,5,147,249,45,156,60,190,245,252,139,213,169,149,
+  213,153,198,66,56,182,237,191,201,30,201,199,84,69,112,227,221,242,0,189,221,42,121,196,91,102,142,0,165,22,99,191,
+  191,152,89,42,39,235,187,203,236,254,85,230,192,163,136,239,30,19,112,10,183,96,0,25,52,224,193,209,126,20,213,55,
+  19,161,96,2,18,228,37,102,246,119,42,244,99,149,121,172,49,3,51,83,182,159,237,249,149,175,126,249,243,123,16,147,
+  246,187,100,110,52,170,163,245,234,240,204,94,213,225,25,203,239,166,6,210,153,107,131,185,54,137,162,182,102,116,20,73,
+  109,33,71,131,15,73,79,35,13,237,63,221,67,171,43,75,49,153,166,201,211,194,172,175,2,153,144,124,208,6,134,194,
+  246,212,70,77,127,25,195,141,169,233,96,2,176,159,10,168,208,159,147,164,155,6,167,41,160,166,38,73,232,160,7,236,
+  72,54,108,249,144,170,137,52,21,171,134,169,155,152,173,58,240,20,81,117,126,85,143,196,177,220,153,207,92,47,118,76,
+  244,37,225,1,153,188,80,111,248,20,45,174,11,72,239,102,115,182,0,71,49,51,151,46,232,70,86,127,33,2,118,213,
+  57,203,132,190,94,89,76,58,245,196,75,28,78,40,82,68,207,202,188,144,76,246,5,159,251,90,143,45,144,34,166,222,
+  79,204,209,247,172,8,233,200,221,77,141,100,222,118,106,157,119,246,199,244,119,27,246,4,234,83,99,61,148,253,228,127,
+  31,180,230,236,119,118,81,140,156,9,208,117,85,14,21,160,129,176,229,105,216,99,18,61,217,159,50,55,77,83,195,8,
+  153,58,50,52,21,135,190,19,217,35,77,19,6,180,238,103,82,252,13,75,188,29,78,123,76,141,176,123,28,122,120,6,
+  219,240,212,52,213,53,25,13,37,226,165,225,198,6,209,216,103,77,175,33,57,97,63,67,197,125,170,7,113,120,54,171,
+  167,146,38,166,74,14,4,101,42,121,69,150,63,133,190,179,77,124,8,181,143,104,201,152,28,94,102,204,31,109,9,221,
+  183,230,76,209,147,114,109,40,120,184,253,20,60,140,222,41,32,239,208,157,2,50,173,112,34,142,190,241,60,133,197,17,
+  26,201,202,110,247,71,61,91,56,136,147,8,161,204,0,133,222,53,174,48,103,243,41,212,134,34,158,65,61,178,124,100,
+  190,71,138,210,169,68,142,206,217,131,18,62,143,220,235,101,161,147,94,16,75,75,145,157,45,166,21,208,98,198,235,162,
+  113,226,29,177,208,35,13,205,12,77,210,69,75,253,108,129,212,34,219,223,50,161,170,152,86,96,20,26,166,138,213,64,
+  254,57,34,101,200,102,103,34,46,236,213,76,245,219,74,35,200,208,90,189,97,104,96,217,52,12,13,26,88,55,101,157,
+  16,166,252,82,63,86,142,65,242,147,209,158,196,8,239,78,137,7,185,190,184,144,83,155,65,14,83,144,195,157,66,14,
+  183,5,57,206,25,2,42,35,9,169,45,95,122,104,199,151,78,239,150,51,226,224,64,139,194,129,210,46,245,246,69,226,
+  192,108,134,3,133,194,129,210,41,14,148,142,112,64,30,171,104,178,250,153,222,181,8,195,187,22,33,187,155,92,166,123,
+  35,235,254,90,51,137,28,133,33,181,93,46,137,198,144,189,29,46,18,69,42,133,34,181,83,20,169,157,161,136,248,70,
+  185,93,28,77,149,74,210,56,82,195,56,82,89,28,41,76,119,228,38,217,214,72,82,2,36,241,140,18,202,26,179,203,
+  97,2,83,198,112,119,20,244,145,95,225,102,238,104,254,174,3,90,231,16,246,12,207,118,48,118,168,237,96,180,12,57,
+  48,250,155,241,242,149,65,209,47,148,118,156,235,102,238,170,7,110,34,24,235,27,83,118,232,89,134,172,215,219,132,223,
+  130,207,104,115,138,211,200,47,199,186,85,139,45,143,218,130,60,3,47,186,96,149,235,137,18,199,61,181,246,236,73,239,
+  58,210,181,39,207,41,10,181,135,145,213,121,74,51,63,31,135,252,124,82,231,70,57,250,74,200,204,119,15,198,226,251,
+  127,170,70,57,128,164,174,116,43,32,233,35,164,116,58,123,174,75,75,151,74,80,179,202,32,191,71,222,221,105,39,247,
+  46,247,101,162,225,103,37,168,96,168,169,170,174,169,86,123,171,59,175,55,170,25,50,52,140,33,84,177,108,61,182,250,
+  143,215,189,161,26,166,137,21,213,116,123,71,220,222,177,130,85,83,199,6,214,220,222,81,188,222,145,138,52,69,133,216,
+  155,187,194,237,93,145,21,132,173,148,186,55,119,37,38,104,52,29,66,211,239,220,224,119,142,116,3,169,42,246,59,55,
+  130,206,195,7,137,121,58,136,112,180,151,88,84,224,109,182,118,239,19,46,168,237,135,35,3,203,154,130,53,21,27,154,
+  169,97,167,226,194,29,36,50,189,226,228,37,2,245,64,152,207,125,236,217,101,161,253,7,220,190,21,31,74,220,94,23,
+  183,236,117,17,149,16,9,78,55,35,13,28,105,39,250,224,55,118,18,42,45,92,144,189,215,78,27,64,6,134,134,138,
+  101,29,234,166,106,104,110,239,236,203,26,133,103,95,58,33,55,86,226,5,89,168,137,47,138,90,111,111,212,154,24,131,
+  70,103,75,94,22,177,89,37,133,23,221,80,194,209,13,23,0,161,248,134,26,142,96,80,77,123,195,67,106,4,154,99,
+  88,214,136,176,144,244,126,175,220,192,41,243,137,194,186,151,243,98,147,34,242,128,28,26,26,210,181,118,196,218,140,80,
+  68,133,0,25,221,9,55,170,226,181,118,90,138,81,35,242,194,42,92,171,39,112,242,60,245,195,57,218,151,151,54,224,
+  199,27,169,208,9,25,236,33,54,54,82,91,50,195,113,25,174,141,164,239,80,27,73,111,105,35,105,76,14,1,197,56,
+  215,147,107,108,36,182,53,184,57,106,100,11,72,66,220,6,155,48,216,76,128,163,192,3,253,61,58,52,92,117,84,184,
+  253,203,62,19,211,254,229,171,241,160,237,130,211,112,65,90,74,83,136,180,64,40,253,160,249,188,211,124,62,212,124,158,
+  104,206,168,21,236,139,52,71,185,184,107,178,67,85,238,239,133,160,162,6,5,117,58,139,8,111,194,207,185,187,85,66,
+  136,76,168,6,82,218,89,250,50,137,20,207,17,6,87,88,40,82,135,73,178,61,66,178,71,210,62,99,243,239,174,203,
+  211,207,28,139,225,12,193,140,209,172,31,194,122,244,206,176,228,29,113,169,184,115,39,197,12,225,161,97,174,150,177,198,
+  115,191,100,230,105,148,145,169,25,122,116,74,74,246,209,208,38,196,153,255,30,101,101,170,12,94,252,23,150,50,186,147,
+  180,111,44,151,116,48,116,215,191,201,143,109,51,145,108,61,66,230,146,118,188,70,43,69,37,66,21,171,132,86,244,43,
+  60,28,48,244,177,15,22,187,15,22,177,226,185,153,134,39,38,68,79,167,197,37,85,126,160,146,79,213,36,26,83,11,
+  176,213,31,62,182,179,3,205,199,211,220,84,169,58,34,53,159,214,42,163,16,82,125,136,242,192,199,82,0,8,169,76,
+  58,149,203,22,128,245,223,127,251,4,0,224,31,63,13,0,248,204,255,0,224,127,165,22,245,166,82,169,84,127,223,128,
+  253,20,152,75,173,191,69,51,181,28,124,49,181,59,248,82,106,79,0,254,245,235,95,75,237,245,111,223,4,123,127,11,
+  236,247,157,21,251,15,141,128,234,248,216,72,174,86,159,152,4,83,13,48,125,224,236,252,220,120,235,113,14,90,176,198,
+  113,251,119,135,219,249,224,229,187,166,246,148,157,11,112,156,96,143,244,45,176,223,58,1,128,19,132,147,133,147,132,31,
+  10,224,20,97,124,236,52,225,71,66,125,226,116,193,110,119,129,208,208,46,20,230,231,166,18,44,110,126,22,100,204,165,
+  171,106,245,105,107,109,227,224,114,33,181,251,1,96,163,144,218,243,0,80,171,95,39,16,107,188,222,30,229,38,97,255,
+  161,145,145,91,132,241,177,145,209,219,132,250,196,111,4,112,135,208,248,246,93,130,181,220,111,196,93,46,53,242,169,194,
+  61,194,242,117,194,86,33,181,167,252,77,240,165,96,185,191,181,70,252,223,224,115,224,41,161,49,243,140,48,63,247,221,
+  216,43,251,196,6,1,108,20,172,17,38,119,222,36,252,220,186,136,177,64,101,9,144,95,111,182,192,189,99,227,51,24,
+  214,159,75,147,117,90,29,236,29,172,115,239,216,235,204,89,75,252,149,0,110,178,150,247,115,1,92,39,92,47,172,6,
+  46,137,126,133,88,220,49,118,63,223,7,141,179,133,19,128,181,148,47,198,94,138,215,189,69,146,127,19,204,250,100,0,
+  190,235,211,220,138,164,51,254,167,7,133,191,125,81,120,140,152,246,63,172,7,169,221,239,19,198,44,220,80,83,63,27,
+  128,79,210,115,31,75,48,119,111,160,23,133,243,192,242,199,133,11,128,205,88,27,4,0,206,18,200,197,252,19,248,25,
+  184,2,92,14,174,2,96,35,24,31,187,22,92,3,234,19,155,1,184,14,92,15,182,128,95,2,112,3,168,79,156,47,
+  248,43,30,137,187,98,119,14,39,131,195,192,145,0,28,15,76,27,4,238,178,15,7,187,44,191,61,98,221,119,130,93,
+  150,131,93,255,15,184,63,88,248,90,33,225,202,253,81,237,229,159,8,192,195,193,250,109,249,242,160,5,132,19,193,51,
+  96,159,189,159,7,224,5,240,50,120,9,204,207,165,28,168,188,2,150,113,129,162,129,109,224,13,240,186,7,149,183,0,
+  0,239,128,247,192,159,192,251,0,124,0,198,199,14,79,31,150,174,79,28,153,254,127,50,237,216,116,227,52,112,92,122,
+  126,238,14,33,54,192,238,5,119,128,187,1,0,151,8,5,139,127,114,32,243,168,213,126,125,58,181,28,108,22,0,56,
+  85,56,35,157,218,29,220,7,206,74,167,246,188,15,128,131,255,29,48,255,29,15,198,72,72,222,154,182,239,222,147,182,
+  214,114,95,122,107,218,91,202,3,206,131,251,133,135,4,240,84,250,217,244,51,233,231,211,207,165,199,199,94,76,191,144,
+  174,79,188,156,6,224,213,244,107,233,109,233,55,210,175,167,199,199,222,74,191,153,174,79,188,157,6,224,79,233,247,211,
+  127,78,31,154,249,32,61,62,118,120,230,176,76,125,226,200,12,0,71,103,214,100,142,205,172,205,28,151,25,31,91,151,
+  57,62,83,159,248,65,6,128,251,193,67,0,156,7,62,181,14,128,245,25,31,147,95,142,141,72,26,26,169,229,15,165,
+  207,200,176,156,184,22,0,112,94,166,113,85,250,130,204,252,220,214,118,32,253,75,171,221,235,105,15,218,167,10,39,9,
+  4,188,255,213,162,81,112,31,56,81,184,60,243,81,1,249,109,194,179,194,133,128,134,250,202,54,160,238,66,230,189,244,
+  198,204,242,135,210,55,10,54,7,109,182,87,113,101,154,68,194,165,0,220,152,185,57,115,83,230,214,12,184,45,51,62,
+  246,155,204,237,153,250,196,157,25,112,87,230,222,204,61,25,151,89,206,205,4,152,122,168,93,76,245,0,0,206,202,240,
+  144,181,124,151,83,133,235,133,71,50,31,57,116,45,119,255,125,38,192,214,137,66,155,232,114,192,99,99,236,68,112,179,
+  176,251,115,25,31,101,139,172,63,207,164,155,8,189,55,50,75,184,104,236,1,127,204,188,155,121,39,227,11,189,163,0,
+  248,115,230,208,236,7,153,195,179,224,136,236,248,216,81,217,213,217,250,196,49,89,11,186,217,198,153,153,239,103,231,231,
+  238,79,142,225,247,29,107,14,60,149,249,88,49,227,189,224,164,52,205,140,71,38,71,111,0,155,231,51,224,188,44,203,
+  143,1,114,93,166,220,144,5,23,102,67,184,188,216,66,209,207,178,33,212,93,145,5,87,102,175,206,110,204,114,88,245,
+  209,54,89,117,18,128,79,219,205,143,206,126,188,216,117,20,108,74,211,236,250,139,54,217,149,0,209,123,233,201,243,178,
+  124,158,221,203,135,197,29,153,54,184,119,157,208,199,197,120,127,245,143,153,199,179,143,121,40,127,50,11,158,202,62,155,
+  125,38,251,124,22,188,144,29,31,123,57,251,82,182,62,241,138,69,48,175,103,223,202,190,153,125,59,11,222,201,142,143,
+  189,151,253,83,182,62,241,126,22,76,7,188,190,181,61,94,175,253,85,237,242,25,221,2,204,243,153,115,178,205,180,110,
+  36,131,239,117,88,174,235,74,247,50,1,128,59,178,127,213,186,81,90,215,129,79,151,213,238,207,133,19,4,74,241,174,
+  205,129,227,115,28,181,123,140,0,86,11,1,55,222,211,14,154,115,23,9,247,102,30,201,132,125,14,11,193,31,57,167,
+  227,61,225,202,236,79,132,53,25,112,74,206,199,238,72,27,200,245,160,146,178,209,234,123,31,81,152,60,45,247,163,220,
+  233,185,245,57,223,80,90,155,254,52,56,43,215,184,44,123,78,110,126,110,56,89,164,160,228,6,9,108,137,184,218,17,
+  135,182,99,121,81,46,181,231,1,20,192,215,128,115,51,224,213,204,107,153,227,51,127,191,33,3,174,204,181,17,235,240,
+  134,11,197,58,206,205,108,205,248,241,153,90,194,53,28,147,3,183,103,238,204,28,150,243,22,98,199,58,108,81,97,121,
+  110,224,198,232,181,124,63,179,33,179,41,67,47,39,126,248,35,24,121,93,238,150,92,179,240,199,213,25,112,123,46,228,
+  234,223,153,3,119,229,238,205,221,227,225,242,73,193,135,193,100,108,246,114,38,97,209,208,245,2,88,159,243,226,31,14,
+  91,45,191,61,46,36,158,72,223,156,182,232,249,55,25,240,112,174,157,136,8,51,15,27,34,73,35,34,143,230,254,150,
+  11,166,191,3,143,229,158,204,61,17,208,252,43,105,240,76,46,20,18,121,62,7,0,248,67,174,241,126,246,213,220,252,
+  220,68,50,50,186,58,247,187,116,224,168,183,65,73,39,131,11,1,77,73,255,30,27,120,212,224,155,115,91,192,198,12,
+  77,78,1,236,92,154,122,43,7,254,24,6,213,187,22,4,62,8,67,230,240,60,56,34,79,104,108,130,210,26,137,40,
+  237,4,79,19,125,25,28,150,109,159,214,78,180,100,40,77,106,155,146,145,26,53,145,117,185,19,128,173,22,67,228,118,
+  110,198,211,31,119,165,55,129,54,72,111,247,79,114,193,249,41,243,177,220,233,249,245,121,23,158,103,230,193,89,249,115,
+  243,231,228,207,207,131,11,242,227,99,63,206,95,152,175,79,92,156,183,60,161,252,21,249,203,243,87,229,193,198,252,248,
+  216,181,249,107,242,245,137,205,121,240,149,128,78,107,237,208,105,238,195,144,119,196,208,155,115,175,55,17,120,145,196,249,
+  8,56,43,211,45,129,103,209,250,209,249,15,93,222,57,211,232,170,184,59,112,152,18,119,55,231,193,45,121,142,176,219,
+  31,172,8,168,104,44,62,252,192,233,249,103,178,63,21,104,200,197,84,254,103,11,224,166,44,21,52,255,118,124,136,121,
+  3,91,150,206,131,160,133,157,243,26,216,6,238,203,111,205,251,50,255,98,225,20,33,8,120,15,37,227,26,112,106,30,
+  84,45,234,117,162,188,173,147,34,125,255,64,39,69,226,203,114,114,168,157,223,206,178,124,18,146,228,191,205,131,71,242,
+  33,42,248,125,126,104,4,60,17,70,251,211,121,240,76,254,249,252,115,249,112,206,100,60,89,206,228,10,155,155,205,119,
+  1,0,117,240,88,38,73,226,228,241,236,121,185,229,20,21,108,74,152,58,97,6,127,81,184,59,243,122,174,35,1,30,
+  149,77,185,34,91,228,130,81,252,83,102,27,248,175,252,171,30,32,95,203,131,215,195,34,252,173,252,110,123,128,119,194,
+  34,252,189,60,120,51,19,80,227,138,228,212,120,97,126,7,36,232,130,129,118,62,56,90,92,71,82,224,145,194,7,249,
+  110,229,231,222,72,131,219,51,87,10,59,56,63,231,142,218,213,252,220,173,217,239,103,169,12,221,145,5,176,186,192,73,
+  208,221,156,185,35,187,150,144,89,199,8,9,160,182,197,205,224,90,240,186,51,15,238,202,155,107,11,199,21,8,79,237,
+  75,169,61,127,153,183,43,24,242,38,45,171,215,229,78,41,156,86,248,81,225,244,2,0,103,21,206,45,156,83,56,223,
+  30,238,146,194,165,133,159,22,46,43,252,172,112,69,225,242,194,85,133,43,11,87,23,54,22,174,45,0,112,93,225,250,
+  194,150,66,170,62,113,46,248,123,90,35,238,150,0,228,91,252,164,51,199,193,211,2,93,181,46,33,28,2,7,207,2,
+  198,81,5,149,2,134,99,253,188,149,191,161,176,61,0,114,54,176,44,38,26,38,181,100,48,225,122,137,143,11,207,90,
+  97,207,45,121,18,74,215,230,192,29,133,187,11,119,21,238,45,128,173,133,241,177,7,10,247,23,234,19,15,21,192,195,
+  5,194,106,122,57,23,128,242,164,118,64,73,59,139,12,60,61,35,106,123,1,244,78,224,24,94,119,231,192,239,10,62,
+  72,215,9,109,192,148,239,108,186,144,189,193,10,0,129,11,178,151,55,83,26,207,22,62,201,5,248,223,129,23,10,47,
+  23,94,42,248,198,199,219,89,240,106,225,181,194,182,194,27,5,240,102,97,124,236,237,194,31,11,245,137,119,173,169,126,
+  80,104,252,160,112,88,113,126,238,7,201,112,113,5,229,112,90,152,248,207,194,194,14,165,108,203,99,165,41,251,208,100,
+  104,184,34,218,109,229,97,193,165,243,163,138,224,232,98,8,232,107,138,150,146,43,134,96,124,98,17,156,84,36,92,87,
+  146,250,79,73,78,253,97,7,150,129,250,246,167,127,219,249,165,201,255,186,228,228,223,204,1,102,128,127,95,250,72,112,
+  79,246,190,44,120,44,243,164,101,78,253,71,161,13,150,216,227,191,115,145,243,137,193,23,10,63,46,94,88,116,177,115,
+  113,17,92,82,180,66,166,151,22,193,207,138,94,204,244,10,11,183,215,20,55,23,55,21,127,94,4,91,138,227,99,191,
+  44,254,162,88,159,248,85,17,236,26,240,207,186,118,248,39,247,145,213,11,87,240,189,105,142,98,136,100,152,151,50,148,
+  59,221,5,197,64,56,213,31,101,189,192,113,202,187,161,22,38,247,165,212,194,173,69,112,91,145,163,20,190,250,129,112,
+  133,16,208,245,218,132,168,32,253,115,198,242,115,253,244,237,98,250,221,157,7,55,101,127,149,7,119,21,125,232,127,39,
+  25,240,19,249,247,247,22,239,41,222,87,220,90,36,252,251,171,179,224,193,98,227,249,194,195,197,249,185,209,216,48,59,
+  187,184,45,255,74,182,120,82,222,5,216,3,194,121,69,42,165,113,114,17,128,167,138,225,144,198,163,121,112,81,225,39,
+  133,83,192,77,89,58,34,22,223,230,13,198,230,216,188,47,103,207,200,249,241,173,122,194,245,248,193,10,135,21,207,36,
+  22,229,8,54,107,85,133,151,162,151,117,91,190,239,83,244,178,106,9,151,229,77,161,121,172,239,100,240,100,134,31,237,
+  123,3,252,161,72,68,42,136,96,223,119,219,1,134,249,171,194,229,0,172,206,135,33,226,137,166,86,32,89,159,63,221,
+  10,92,208,66,59,129,132,225,76,198,134,77,82,199,242,181,226,59,124,136,189,11,78,74,63,150,123,171,248,102,192,21,
+  119,103,120,193,191,167,243,39,131,227,210,129,180,159,76,4,80,176,65,184,203,234,24,60,157,249,69,209,181,129,246,73,
+  78,95,143,230,95,205,211,20,118,104,50,88,82,243,248,117,241,17,171,26,161,121,172,236,80,17,28,38,134,0,119,164,
+  120,116,122,77,26,28,45,134,224,180,70,60,34,191,58,189,86,60,78,12,19,225,108,114,34,180,234,38,54,8,231,9,
+  0,188,150,1,247,135,65,23,159,16,127,157,191,61,205,154,15,215,181,65,137,204,140,54,231,238,17,206,201,118,20,71,
+  139,36,206,211,210,37,46,132,203,27,211,143,229,78,21,79,241,64,124,154,8,214,139,161,64,218,153,162,21,50,1,231,
+  136,161,80,218,249,34,216,68,144,114,61,57,41,111,248,80,5,101,48,133,95,23,255,92,140,22,148,209,180,251,72,246,
+  44,161,155,130,210,138,170,110,75,255,101,200,73,103,46,221,21,147,151,166,111,161,197,228,169,121,94,150,238,233,252,63,
+  62,14,182,16,164,117,64,66,104,94,152,183,10,252,57,118,133,107,134,181,48,44,126,148,103,226,151,223,73,8,65,111,
+  252,216,249,146,159,136,151,136,190,230,184,95,120,158,136,61,238,151,192,6,189,172,112,99,225,149,236,25,121,54,86,203,
+  221,250,178,6,108,40,128,11,10,52,7,125,59,129,225,232,143,22,107,153,87,137,87,138,87,139,27,131,101,174,33,173,
+  172,125,18,196,225,15,23,255,92,52,151,158,150,63,33,123,44,104,177,189,231,94,240,69,58,2,127,120,108,102,96,6,
+  114,246,158,33,155,3,46,1,95,127,182,184,73,252,185,120,157,152,186,94,220,34,254,82,252,133,56,62,246,43,241,6,
+  177,62,145,250,181,120,163,56,63,119,179,120,147,184,207,222,169,91,197,91,196,249,185,255,20,111,179,46,126,35,222,46,
+  250,224,184,83,220,198,143,221,191,6,238,18,27,143,23,239,17,231,231,246,77,4,148,199,192,25,121,107,182,121,219,168,
+  109,10,149,252,45,89,166,226,225,135,201,224,66,140,197,0,230,80,113,171,181,214,7,196,251,197,249,185,205,98,115,40,
+  61,36,62,104,53,254,173,248,112,135,32,43,63,34,54,94,46,254,110,123,195,140,34,165,181,31,62,200,146,19,214,43,
+  197,199,196,249,185,31,119,107,234,235,196,39,196,167,69,0,158,19,95,20,1,248,131,248,95,226,171,49,214,240,154,184,
+  77,124,90,124,74,124,67,36,202,4,243,135,149,58,103,157,165,199,149,92,58,56,243,47,121,137,201,241,118,186,120,124,
+  41,137,42,111,177,168,86,226,235,7,165,239,151,246,217,251,196,210,9,165,147,75,39,149,58,195,201,242,255,240,112,114,
+  228,135,53,253,228,240,222,32,158,82,154,159,59,126,71,77,248,180,210,143,74,251,236,157,58,189,180,190,67,96,239,121,
+  134,7,236,35,62,148,185,39,135,244,165,226,89,165,249,185,13,59,106,182,231,150,206,41,157,95,58,175,180,161,4,46,
+  44,93,92,186,168,244,147,210,37,165,241,177,75,75,63,45,213,39,46,43,129,203,75,87,149,174,44,93,93,218,88,170,
+  79,92,91,2,224,186,210,245,165,45,29,34,101,213,47,60,164,156,254,151,190,204,228,248,187,91,188,97,71,74,166,95,
+  151,110,44,237,179,247,205,165,155,74,183,150,110,233,16,47,7,221,182,195,37,19,59,253,228,240,254,173,120,123,41,73,
+  25,199,217,197,175,222,80,184,220,246,178,79,45,157,84,242,204,156,99,74,224,246,226,157,197,173,37,191,120,31,140,95,
+  35,80,238,193,111,138,118,147,245,162,242,105,210,238,73,20,43,162,198,62,183,244,72,105,249,169,37,0,158,40,165,246,
+  252,97,9,92,36,254,196,81,143,215,136,155,157,31,87,166,111,43,248,110,119,25,28,86,62,178,124,68,249,168,242,234,
+  242,248,216,49,229,163,203,245,137,53,101,71,149,110,21,31,16,1,88,95,62,179,124,70,249,108,231,222,69,229,250,68,
+  170,177,185,116,73,121,126,238,91,177,193,51,57,69,57,75,107,74,194,109,30,88,194,14,211,249,34,56,79,220,32,130,
+  43,203,62,52,118,137,9,140,13,214,41,7,167,149,132,140,179,246,227,196,7,131,248,66,89,219,88,110,220,92,186,166,
+  156,192,124,93,122,118,113,53,88,79,123,122,199,148,110,43,70,184,122,54,46,233,12,205,201,73,240,104,141,101,215,226,
+  156,90,250,157,189,128,167,68,55,24,240,108,246,173,244,182,244,13,2,184,42,251,179,236,67,194,86,225,210,236,150,114,
+  176,180,207,1,0,94,200,112,200,249,214,50,0,183,151,173,219,119,150,193,93,101,207,247,191,183,12,192,253,246,237,135,
+  202,224,225,242,248,216,163,229,71,202,245,137,223,151,1,120,194,190,253,116,25,60,83,30,31,123,190,252,92,185,62,241,
+  98,249,133,114,227,221,210,75,229,88,158,107,192,17,247,131,51,88,208,5,236,16,1,189,39,69,240,106,185,157,146,38,
+  119,188,107,203,219,202,52,245,95,91,58,86,88,43,28,45,128,99,132,101,155,8,152,129,249,119,202,239,149,255,84,126,
+  191,12,182,136,55,88,97,145,10,56,162,114,84,101,117,229,152,202,209,149,53,149,99,43,107,43,199,85,172,236,207,186,
+  10,0,39,84,78,174,156,84,249,97,197,179,50,47,168,252,184,114,97,229,98,247,122,99,197,202,23,165,172,198,215,86,
+  222,20,45,215,59,213,184,181,188,169,146,44,83,243,213,117,233,219,114,199,186,201,173,118,229,200,161,101,0,110,168,248,
+  32,220,144,8,132,236,4,214,84,110,172,208,224,92,83,222,42,56,146,164,98,67,85,252,28,5,212,155,5,235,112,154,
+  107,4,79,116,220,93,185,171,146,186,183,114,79,37,117,95,101,107,229,129,202,253,149,135,42,15,86,126,91,121,184,242,
+  104,229,145,74,234,247,149,223,85,30,175,60,86,121,178,242,68,229,233,202,83,149,103,43,207,84,158,175,60,87,121,177,
+  242,66,229,229,10,0,175,86,94,171,108,171,188,81,121,221,110,254,86,229,77,251,201,219,46,216,143,248,27,31,236,41,
+  11,226,39,87,86,255,205,252,220,255,5,15,47,79,75,
 };
 static t3_gen_text_cache text_cache;
-static const t3_gen_text text = { text_z, 8832, 42643, &text_cache };
+static const t3_gen_text text = { text_z, 11695, 63388, &text_cache };
 
 static const t3_gen_program programs[] = {
   { "bg2d", T3_GEN_BG2D, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_bg2d, 2, p_bg2d, 6, a_bg2d, 1, k_bg2d, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 0, 1, 0 },
@@ -1378,43 +2121,63 @@ static const t3_gen_program programs[] = {
   { "bgpmrem", T3_GEN_BGPMREM, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_bgpmrem, 2, p_bgpmrem, 6, a_bgpmrem, 2, k_bgpmrem, 4, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 4, 5, 0 },
   { "depth", T3_GEN_DEPTH, 0ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth, 2, p_depth, 3, a_depth, 1, k_depth, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 6, 7, 0 },
   { "depth+amap+atest", T3_GEN_DEPTH, 17179885568ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_amap_atest, 2, p_depth_amap_atest, 6, a_depth_amap_atest, 2, k_depth_amap_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 8, 9, 0 },
-  { "depth+batch", T3_GEN_DEPTH, 4294967296ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch, 2, p_depth_batch, 3, a_depth_batch, 3, k_depth_batch, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 10, 11, 0 },
-  { "depth+batch+amap+atest", T3_GEN_DEPTH, 21474852864ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_amap_atest, 2, p_depth_batch_amap_atest, 6, a_depth_batch_amap_atest, 4, k_depth_batch_amap_atest, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 12, 13, 0 },
-  { "depth+batch+map+amap+atest", T3_GEN_DEPTH, 21474852865ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_map_amap_atest, 2, p_depth_batch_map_amap_atest, 8, a_depth_batch_map_amap_atest, 4, k_depth_batch_map_amap_atest, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 14, 15, 0 },
-  { "depth+batch+map+atest", T3_GEN_DEPTH, 21474836481ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_map_atest, 2, p_depth_batch_map_atest, 6, a_depth_batch_map_atest, 4, k_depth_batch_map_atest, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 16, 17, 0 },
-  { "depth+inst", T3_GEN_DEPTH, 8ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_inst, 2, p_depth_inst, 3, a_depth_inst, 6, k_depth_inst, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 18, 19, 0 },
-  { "depth+instbig", T3_GEN_DEPTH, 256ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig, 2, p_depth_instbig, 3, a_depth_instbig, 6, k_depth_instbig, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 18, 19, 0 },
-  { "depth+instbig+amap+atest", T3_GEN_DEPTH, 17179885824ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_amap_atest, 2, p_depth_instbig_amap_atest, 6, a_depth_instbig_amap_atest, 7, k_depth_instbig_amap_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 20, 21, 0 },
-  { "depth+instbig+map+amap+atest", T3_GEN_DEPTH, 17179885825ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_map_amap_atest, 2, p_depth_instbig_map_amap_atest, 8, a_depth_instbig_map_amap_atest, 7, k_depth_instbig_map_amap_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 22, 23, 0 },
-  { "depth+instbig+map+atest", T3_GEN_DEPTH, 17179869441ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_map_atest, 2, p_depth_instbig_map_atest, 6, a_depth_instbig_map_atest, 7, k_depth_instbig_map_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 24, 25, 0 },
-  { "depth+map+amap+atest", T3_GEN_DEPTH, 17179885569ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_map_amap_atest, 2, p_depth_map_amap_atest, 8, a_depth_map_amap_atest, 2, k_depth_map_amap_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 26, 27, 0 },
-  { "depth+map+atest", T3_GEN_DEPTH, 17179869185ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_map_atest, 2, p_depth_map_atest, 6, a_depth_map_atest, 2, k_depth_map_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 28, 29, 0 },
-  { "depth+morph", T3_GEN_DEPTH, 524288ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph, 2, p_depth_morph, 7, a_depth_morph, 1, k_depth_morph, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 30, 31, 0 },
-  { "depth+morph+amap+atest", T3_GEN_DEPTH, 17180409856ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_amap_atest, 2, p_depth_morph_amap_atest, 10, a_depth_morph_amap_atest, 2, k_depth_morph_amap_atest, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 32, 33, 0 },
-  { "depth+morph+map+amap+atest", T3_GEN_DEPTH, 17180409857ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_map_amap_atest, 2, p_depth_morph_map_amap_atest, 12, a_depth_morph_map_amap_atest, 2, k_depth_morph_map_amap_atest, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 34, 35, 0 },
-  { "depth+morph+map+atest", T3_GEN_DEPTH, 17180393473ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_map_atest, 2, p_depth_morph_map_atest, 10, a_depth_morph_map_atest, 2, k_depth_morph_map_atest, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 36, 37, 0 },
-  { "depth+skin", T3_GEN_DEPTH, 262144ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin, 2, p_depth_skin, 5, a_depth_skin, 4, k_depth_skin, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 38, 39, 0 },
-  { "depth+skin+amap+atest", T3_GEN_DEPTH, 17180147712ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_amap_atest, 2, p_depth_skin_amap_atest, 8, a_depth_skin_amap_atest, 5, k_depth_skin_amap_atest, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 40, 41, 0 },
-  { "depth+skin+map+amap+atest", T3_GEN_DEPTH, 17180147713ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_map_amap_atest, 2, p_depth_skin_map_amap_atest, 10, a_depth_skin_map_amap_atest, 5, k_depth_skin_map_amap_atest, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 42, 43, 0 },
-  { "depth+skin+map+atest", T3_GEN_DEPTH, 17180131329ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_map_atest, 2, p_depth_skin_map_atest, 8, a_depth_skin_map_atest, 5, k_depth_skin_map_atest, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 44, 45, 0 },
-  { "output", T3_GEN_OUTPUT, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output, 2, p_output, 2, a_output, 1, k_output, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 46, 47, 0 },
-  { "output+tmaces", T3_GEN_OUTPUT, 134217728ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmaces, 2, p_output_tmaces, 3, a_output_tmaces, 1, k_output_tmaces, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 48, 49, 0 },
-  { "output+tmaces+lin", T3_GEN_OUTPUT, 1207959552ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmaces_lin, 2, p_output_tmaces_lin, 3, a_output_tmaces_lin, 1, k_output_tmaces_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 50, 51, 0 },
-  { "output+tmagx", T3_GEN_OUTPUT, 268435456ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmagx, 2, p_output_tmagx, 3, a_output_tmagx, 1, k_output_tmagx, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 48, 52, 0 },
-  { "output+tmagx+lin", T3_GEN_OUTPUT, 1342177280ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmagx_lin, 2, p_output_tmagx_lin, 3, a_output_tmagx_lin, 1, k_output_tmagx_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 50, 53, 0 },
-  { "output+tmcineon", T3_GEN_OUTPUT, 67108864ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmcineon, 2, p_output_tmcineon, 3, a_output_tmcineon, 1, k_output_tmcineon, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 48, 54, 0 },
-  { "output+tmcineon+lin", T3_GEN_OUTPUT, 1140850688ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmcineon_lin, 2, p_output_tmcineon_lin, 3, a_output_tmcineon_lin, 1, k_output_tmcineon_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 50, 55, 0 },
-  { "output+tmlinear", T3_GEN_OUTPUT, 16777216ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmlinear, 2, p_output_tmlinear, 3, a_output_tmlinear, 1, k_output_tmlinear, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 48, 56, 0 },
-  { "output+tmlinear+lin", T3_GEN_OUTPUT, 1090519040ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmlinear_lin, 2, p_output_tmlinear_lin, 3, a_output_tmlinear_lin, 1, k_output_tmlinear_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 50, 57, 0 },
-  { "output+tmneutral", T3_GEN_OUTPUT, 536870912ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmneutral, 2, p_output_tmneutral, 3, a_output_tmneutral, 1, k_output_tmneutral, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 48, 58, 0 },
-  { "output+tmneutral+lin", T3_GEN_OUTPUT, 1610612736ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmneutral_lin, 2, p_output_tmneutral_lin, 3, a_output_tmneutral_lin, 1, k_output_tmneutral_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 50, 59, 0 },
-  { "output+tmreinhard", T3_GEN_OUTPUT, 33554432ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmreinhard, 2, p_output_tmreinhard, 3, a_output_tmreinhard, 1, k_output_tmreinhard, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 48, 60, 0 },
-  { "output+tmreinhard+lin", T3_GEN_OUTPUT, 1107296256ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmreinhard_lin, 2, p_output_tmreinhard_lin, 3, a_output_tmreinhard_lin, 1, k_output_tmreinhard_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 50, 61, 0 },
-  { "pmremblur", T3_GEN_PMREMBLUR, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremblur, 2, p_pmremblur, 4, a_pmremblur, 2, k_pmremblur, 2, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 62, 63, 0 },
-  { "pmremcube", T3_GEN_PMREMCUBE, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremcube, 2, p_pmremcube, 2, a_pmremcube, 1, k_pmremcube, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 64, 65, 0 },
-  { "pmremequi", T3_GEN_PMREMEQUI, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremequi, 2, p_pmremequi, 3, a_pmremequi, 1, k_pmremequi, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 66, 67, 0 },
-  { "pmremggx", T3_GEN_PMREMGGX, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremggx, 2, p_pmremggx, 4, a_pmremggx, 1, k_pmremggx, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 68, 69, 0 },
-  { "pmremintegration", T3_GEN_PMREMINTEGRATION, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremintegration, 2, p_pmremintegration, 5, a_pmremintegration, 2, k_pmremintegration, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 70, 71, 0 },
+  { "depth+amap+trans", T3_GEN_DEPTH, 16400ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_amap_trans, 2, p_depth_amap_trans, 9, a_depth_amap_trans, 2, k_depth_amap_trans, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 10, 11, 0 },
+  { "depth+batch", T3_GEN_DEPTH, 4294967296ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch, 2, p_depth_batch, 3, a_depth_batch, 3, k_depth_batch, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 12, 13, 0 },
+  { "depth+batch+amap+atest", T3_GEN_DEPTH, 21474852864ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_amap_atest, 2, p_depth_batch_amap_atest, 6, a_depth_batch_amap_atest, 4, k_depth_batch_amap_atest, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 14, 15, 0 },
+  { "depth+batch+amap+trans", T3_GEN_DEPTH, 4294983696ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_amap_trans, 2, p_depth_batch_amap_trans, 9, a_depth_batch_amap_trans, 4, k_depth_batch_amap_trans, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 16, 17, 0 },
+  { "depth+batch+map+amap+atest", T3_GEN_DEPTH, 21474852865ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_map_amap_atest, 2, p_depth_batch_map_amap_atest, 8, a_depth_batch_map_amap_atest, 4, k_depth_batch_map_amap_atest, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 18, 19, 0 },
+  { "depth+batch+map+amap+trans", T3_GEN_DEPTH, 4294983697ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_map_amap_trans, 2, p_depth_batch_map_amap_trans, 13, a_depth_batch_map_amap_trans, 4, k_depth_batch_map_amap_trans, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 20, 21, 0 },
+  { "depth+batch+map+atest", T3_GEN_DEPTH, 21474836481ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_map_atest, 2, p_depth_batch_map_atest, 6, a_depth_batch_map_atest, 4, k_depth_batch_map_atest, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 22, 23, 0 },
+  { "depth+batch+map+trans", T3_GEN_DEPTH, 4294967313ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_map_trans, 2, p_depth_batch_map_trans, 9, a_depth_batch_map_trans, 4, k_depth_batch_map_trans, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 24, 25, 0 },
+  { "depth+batch+trans", T3_GEN_DEPTH, 4294967312ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_batch_trans, 2, p_depth_batch_trans, 5, a_depth_batch_trans, 3, k_depth_batch_trans, 6, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 26, 27, 0 },
+  { "depth+inst", T3_GEN_DEPTH, 8ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_inst, 2, p_depth_inst, 3, a_depth_inst, 6, k_depth_inst, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 28, 29, 0 },
+  { "depth+instbig", T3_GEN_DEPTH, 256ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig, 2, p_depth_instbig, 3, a_depth_instbig, 6, k_depth_instbig, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 28, 29, 0 },
+  { "depth+instbig+amap+atest", T3_GEN_DEPTH, 17179885824ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_amap_atest, 2, p_depth_instbig_amap_atest, 6, a_depth_instbig_amap_atest, 7, k_depth_instbig_amap_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 30, 31, 0 },
+  { "depth+instbig+amap+trans", T3_GEN_DEPTH, 16656ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_amap_trans, 2, p_depth_instbig_amap_trans, 9, a_depth_instbig_amap_trans, 7, k_depth_instbig_amap_trans, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 32, 33, 0 },
+  { "depth+instbig+map+amap+atest", T3_GEN_DEPTH, 17179885825ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_map_amap_atest, 2, p_depth_instbig_map_amap_atest, 8, a_depth_instbig_map_amap_atest, 7, k_depth_instbig_map_amap_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 34, 35, 0 },
+  { "depth+instbig+map+amap+trans", T3_GEN_DEPTH, 16657ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_map_amap_trans, 2, p_depth_instbig_map_amap_trans, 13, a_depth_instbig_map_amap_trans, 7, k_depth_instbig_map_amap_trans, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 36, 37, 0 },
+  { "depth+instbig+map+atest", T3_GEN_DEPTH, 17179869441ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_map_atest, 2, p_depth_instbig_map_atest, 6, a_depth_instbig_map_atest, 7, k_depth_instbig_map_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 38, 39, 0 },
+  { "depth+instbig+map+trans", T3_GEN_DEPTH, 273ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_map_trans, 2, p_depth_instbig_map_trans, 9, a_depth_instbig_map_trans, 7, k_depth_instbig_map_trans, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 40, 41, 0 },
+  { "depth+instbig+trans", T3_GEN_DEPTH, 272ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_instbig_trans, 2, p_depth_instbig_trans, 5, a_depth_instbig_trans, 6, k_depth_instbig_trans, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 42, 43, 0 },
+  { "depth+map+amap+atest", T3_GEN_DEPTH, 17179885569ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_map_amap_atest, 2, p_depth_map_amap_atest, 8, a_depth_map_amap_atest, 2, k_depth_map_amap_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 44, 45, 0 },
+  { "depth+map+amap+trans", T3_GEN_DEPTH, 16401ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_map_amap_trans, 2, p_depth_map_amap_trans, 13, a_depth_map_amap_trans, 2, k_depth_map_amap_trans, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 46, 47, 0 },
+  { "depth+map+atest", T3_GEN_DEPTH, 17179869185ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_map_atest, 2, p_depth_map_atest, 6, a_depth_map_atest, 2, k_depth_map_atest, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 48, 49, 0 },
+  { "depth+map+trans", T3_GEN_DEPTH, 17ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_map_trans, 2, p_depth_map_trans, 9, a_depth_map_trans, 2, k_depth_map_trans, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 50, 51, 0 },
+  { "depth+morph", T3_GEN_DEPTH, 524288ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph, 2, p_depth_morph, 7, a_depth_morph, 1, k_depth_morph, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 52, 53, 0 },
+  { "depth+morph+amap+atest", T3_GEN_DEPTH, 17180409856ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_amap_atest, 2, p_depth_morph_amap_atest, 10, a_depth_morph_amap_atest, 2, k_depth_morph_amap_atest, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 54, 55, 0 },
+  { "depth+morph+amap+trans", T3_GEN_DEPTH, 540688ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_amap_trans, 2, p_depth_morph_amap_trans, 13, a_depth_morph_amap_trans, 2, k_depth_morph_amap_trans, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 56, 57, 0 },
+  { "depth+morph+map+amap+atest", T3_GEN_DEPTH, 17180409857ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_map_amap_atest, 2, p_depth_morph_map_amap_atest, 12, a_depth_morph_map_amap_atest, 2, k_depth_morph_map_amap_atest, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 58, 59, 0 },
+  { "depth+morph+map+amap+trans", T3_GEN_DEPTH, 540689ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_map_amap_trans, 2, p_depth_morph_map_amap_trans, 17, a_depth_morph_map_amap_trans, 2, k_depth_morph_map_amap_trans, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 60, 61, 0 },
+  { "depth+morph+map+atest", T3_GEN_DEPTH, 17180393473ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_map_atest, 2, p_depth_morph_map_atest, 10, a_depth_morph_map_atest, 2, k_depth_morph_map_atest, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 62, 63, 0 },
+  { "depth+morph+map+trans", T3_GEN_DEPTH, 524305ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_map_trans, 2, p_depth_morph_map_trans, 13, a_depth_morph_map_trans, 2, k_depth_morph_map_trans, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 64, 65, 0 },
+  { "depth+morph+trans", T3_GEN_DEPTH, 524304ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_morph_trans, 2, p_depth_morph_trans, 9, a_depth_morph_trans, 1, k_depth_morph_trans, 2, { 0, 3, 667 }, { 0, 0, 0 }, NULL, NULL, &text, 66, 67, 0 },
+  { "depth+skin", T3_GEN_DEPTH, 262144ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin, 2, p_depth_skin, 5, a_depth_skin, 4, k_depth_skin, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 68, 69, 0 },
+  { "depth+skin+amap+atest", T3_GEN_DEPTH, 17180147712ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_amap_atest, 2, p_depth_skin_amap_atest, 8, a_depth_skin_amap_atest, 5, k_depth_skin_amap_atest, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 70, 71, 0 },
+  { "depth+skin+amap+trans", T3_GEN_DEPTH, 278544ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_amap_trans, 2, p_depth_skin_amap_trans, 11, a_depth_skin_amap_trans, 5, k_depth_skin_amap_trans, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 72, 73, 0 },
+  { "depth+skin+map+amap+atest", T3_GEN_DEPTH, 17180147713ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_map_amap_atest, 2, p_depth_skin_map_amap_atest, 10, a_depth_skin_map_amap_atest, 5, k_depth_skin_map_amap_atest, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 74, 75, 0 },
+  { "depth+skin+map+amap+trans", T3_GEN_DEPTH, 278545ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_map_amap_trans, 2, p_depth_skin_map_amap_trans, 15, a_depth_skin_map_amap_trans, 5, k_depth_skin_map_amap_trans, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 76, 77, 0 },
+  { "depth+skin+map+atest", T3_GEN_DEPTH, 17180131329ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_map_atest, 2, p_depth_skin_map_atest, 8, a_depth_skin_map_atest, 5, k_depth_skin_map_atest, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 78, 79, 0 },
+  { "depth+skin+map+trans", T3_GEN_DEPTH, 262161ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_map_trans, 2, p_depth_skin_map_trans, 11, a_depth_skin_map_trans, 5, k_depth_skin_map_trans, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 80, 81, 0 },
+  { "depth+skin+trans", T3_GEN_DEPTH, 262160ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_skin_trans, 2, p_depth_skin_trans, 7, a_depth_skin_trans, 4, k_depth_skin_trans, 1, { 7, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 82, 83, 0 },
+  { "depth+trans", T3_GEN_DEPTH, 16ull, { 1, 0, 0, 0 }, NULL, T3_GEN_GL, groups_depth_trans, 2, p_depth_trans, 5, a_depth_trans, 1, k_depth_trans, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 84, 85, 0 },
+  { "output", T3_GEN_OUTPUT, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output, 2, p_output, 2, a_output, 1, k_output, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 86, 87, 0 },
+  { "output+tmaces", T3_GEN_OUTPUT, 134217728ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmaces, 2, p_output_tmaces, 3, a_output_tmaces, 1, k_output_tmaces, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 88, 89, 0 },
+  { "output+tmaces+lin", T3_GEN_OUTPUT, 1207959552ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmaces_lin, 2, p_output_tmaces_lin, 3, a_output_tmaces_lin, 1, k_output_tmaces_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 90, 91, 0 },
+  { "output+tmagx", T3_GEN_OUTPUT, 268435456ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmagx, 2, p_output_tmagx, 3, a_output_tmagx, 1, k_output_tmagx, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 88, 92, 0 },
+  { "output+tmagx+lin", T3_GEN_OUTPUT, 1342177280ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmagx_lin, 2, p_output_tmagx_lin, 3, a_output_tmagx_lin, 1, k_output_tmagx_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 90, 93, 0 },
+  { "output+tmcineon", T3_GEN_OUTPUT, 67108864ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmcineon, 2, p_output_tmcineon, 3, a_output_tmcineon, 1, k_output_tmcineon, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 88, 94, 0 },
+  { "output+tmcineon+lin", T3_GEN_OUTPUT, 1140850688ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmcineon_lin, 2, p_output_tmcineon_lin, 3, a_output_tmcineon_lin, 1, k_output_tmcineon_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 90, 95, 0 },
+  { "output+tmlinear", T3_GEN_OUTPUT, 16777216ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmlinear, 2, p_output_tmlinear, 3, a_output_tmlinear, 1, k_output_tmlinear, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 88, 96, 0 },
+  { "output+tmlinear+lin", T3_GEN_OUTPUT, 1090519040ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmlinear_lin, 2, p_output_tmlinear_lin, 3, a_output_tmlinear_lin, 1, k_output_tmlinear_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 90, 97, 0 },
+  { "output+tmneutral", T3_GEN_OUTPUT, 536870912ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmneutral, 2, p_output_tmneutral, 3, a_output_tmneutral, 1, k_output_tmneutral, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 88, 98, 0 },
+  { "output+tmneutral+lin", T3_GEN_OUTPUT, 1610612736ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmneutral_lin, 2, p_output_tmneutral_lin, 3, a_output_tmneutral_lin, 1, k_output_tmneutral_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 90, 99, 0 },
+  { "output+tmreinhard", T3_GEN_OUTPUT, 33554432ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmreinhard, 2, p_output_tmreinhard, 3, a_output_tmreinhard, 1, k_output_tmreinhard, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 88, 100, 0 },
+  { "output+tmreinhard+lin", T3_GEN_OUTPUT, 1107296256ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_output_tmreinhard_lin, 2, p_output_tmreinhard_lin, 3, a_output_tmreinhard_lin, 1, k_output_tmreinhard_lin, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 90, 101, 0 },
+  { "pmremblur", T3_GEN_PMREMBLUR, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremblur, 2, p_pmremblur, 4, a_pmremblur, 2, k_pmremblur, 2, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 102, 103, 0 },
+  { "pmremcube", T3_GEN_PMREMCUBE, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremcube, 2, p_pmremcube, 2, a_pmremcube, 1, k_pmremcube, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 104, 105, 0 },
+  { "pmremequi", T3_GEN_PMREMEQUI, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremequi, 2, p_pmremequi, 3, a_pmremequi, 1, k_pmremequi, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 106, 107, 0 },
+  { "pmremggx", T3_GEN_PMREMGGX, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremggx, 2, p_pmremggx, 4, a_pmremggx, 1, k_pmremggx, 1, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 108, 109, 0 },
+  { "pmremintegration", T3_GEN_PMREMINTEGRATION, 0ull, { 0, 0, 0, 0 }, NULL, T3_GEN_GL, groups_pmremintegration, 2, p_pmremintegration, 5, a_pmremintegration, 2, k_pmremintegration, 3, { 0, 0, 0 }, { 0, 0, 0 }, NULL, NULL, &text, 110, 111, 0 },
 };
-const t3_gen_table t3_gen_base_gl = { programs, 42 };
+const t3_gen_table t3_gen_base_gl = { programs, 62 };
 #endif

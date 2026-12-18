@@ -301,7 +301,7 @@ static uint64_t ro_material_sig(t3_material *m) {
   MS((uint64_t)m->transparent | (uint64_t)m->depth_test << 1 | (uint64_t)m->depth_write << 2 | (uint64_t)m->vertex_colors << 3 |
      (uint64_t)m->flat_shading << 4 | (uint64_t)m->wireframe << 5 | (uint64_t)m->fog << 6 | (uint64_t)m->alpha_to_coverage << 7 |
      (uint64_t)m->premultiplied_alpha << 8 | (uint64_t)m->color_write << 9 | (uint64_t)m->dithering << 10 | (uint64_t)m->size_attenuation << 11 |
-     (uint64_t)m->tone_mapped << 12 | (uint64_t)(uint32_t)m->depth_func << 16 | (uint64_t)(uint32_t)m->blending << 24);
+     (uint64_t)m->tone_mapped << 12 | (uint64_t)m->shadow_dither << 13 | (uint64_t)(uint32_t)m->depth_func << 16 | (uint64_t)(uint32_t)m->blending << 24);
   MS((uint64_t)(uint32_t)m->blend_src | (uint64_t)(uint32_t)m->blend_dst << 16 | (uint64_t)(uint32_t)m->blend_equation << 32);
   MS((uint64_t)(uint32_t)m->blend_src_alpha | (uint64_t)(uint32_t)m->blend_dst_alpha << 16 | (uint64_t)(uint32_t)m->blend_equation_alpha << 32);
   MF(m->alpha_test); MF(m->clearcoat); MF(m->sheen); MF(m->diffuse_roughness); MF(m->iridescence); MF(m->anisotropy); MF(m->transmission);
@@ -354,6 +354,7 @@ static uint64_t ro_signature(t3_renderer *r, const render_item *it, uint8_t pass
   RO_H(c, (uint64_t)(uint32_t)r->wg_pass_format << 32 | (uint32_t)r->wg_depth_format);
   RO_H(c, (uint64_t)r->wg_samples | (uint64_t)r->wg_flip << 8 | (uint64_t)r->rendering_shadows << 9 | (uint64_t)r->depth_prepass << 10 |
           (uint64_t)r->reversed_depth << 11 | (uint64_t)r->gen_direct << 12 | (uint64_t)r->wg_mrt_blended << 13 |
+          (uint64_t)(r->depth_render && !r->depth_shadow) << 14 |
           (uint64_t)r->wg_mrt_n << 16 | (uint64_t)pass << 24 | (uint64_t)t3_gen_tables_serial() << 32);
   for (int i = 0; i < r->wg_mrt_n; i++) RO_H(c, r->wg_mrt_fmt[i]);
   RO_H(c, (uintptr_t)r->wgpu);

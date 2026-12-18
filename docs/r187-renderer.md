@@ -116,7 +116,7 @@ For a leaf card or wire fence, set `mesh->base.cast_shadow = true` and
 and a grayscale `alpha_map`. With both present it multiplies the two
 samples before testing against the threshold. Each map follows its own UV
 transform. Use grayscale for a separate mask since the r187 shadow shader
-reads its red channel. With a zero threshold a transparent material still
+reads its red channel. By default, with a zero threshold a transparent material still
 casts a solid silhouette. This technique gives binary coverage and does
 not simulate light transmission through tinted glass.
 
@@ -129,6 +129,39 @@ additional combinations in [the project table](#a-projects-own-table).
 A missing variant is reported and falls back to the unmasked caster.
 Use UVs on any separate shadow geometry too. With manual shadow updates,
 call `t3_renderer_shadow_needs_update` after changing the mask.
+
+## Fractional shadow coverage
+
+For a gauze curtain or a fading object, enable `shadow_dither` on its
+material. Visible blending and shadow coverage are independent.
+
+```c
+mesh->base.cast_shadow = true;
+material->transparent = true;
+material->opacity = 0.4f;
+material->shadow_dither = true;
+```
+
+The caster multiplies opacity by the alpha of `map` and the red channel
+of `alpha_map`, treating absent textures as 1. Values at or below
+`alpha_test` cast no shadow. Above it, the product gives the fraction
+of shadow samples that should block light. A deterministic hash of
+world position chooses the samples. Camera depth targets are unaffected.
+For an external depth pass set `t3_external_target.shadow_map` to true.
+
+A filtered shadow map averages the coverage. A hard filter can show
+individual dots. Moving a caster or shifting the light can introduce
+shimmer. Use one face of a thin sheet to avoid counting it twice.
+The result attenuates all channels equally and ignores physical
+transmission and refraction. Request a refresh after changing opacity
+if you manage shadow updates manually.
+
+Both default tables include the `depth+trans` caster, with optional
+`+map` and `+amap` before `+trans`. The same geometry prefixes and UV
+suffixes as cutouts apply. For example, an instanced RGBA caster uses
+`depth+instbig+map+trans`. Generate additional UV and deformation
+variants in the project table. Rebuild consumers of `t3_material`
+when upgrading.
 
 ## Capturing the programs
 

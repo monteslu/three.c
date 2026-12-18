@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.85"
+#define T3_VERSION "0.187.86"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -583,6 +583,7 @@ typedef struct t3_material {
   int shadow_side;          /* -1 = null (the opposite of side) */
   uint32_t version;
   bool tone_mapped;         /* material.toneMapped (true) */
+  bool shadow_dither;       /* Shadow passes only. Stochastic coverage from opacity, map alpha and alpha_map red. */
   bool color_write, dithering; /* material.colorWrite (true), material.dithering */
   /* PointsMaterial.size, sizeAttenuation (Points and Sprite, true) and
    * SpriteMaterial.rotation */

@@ -581,6 +581,26 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
     const er = await ext.apply({ THREE, TSL: { ...TSL0, attribute }, state: stateName, kind, features, lights, backend, scene, mesh, mat, camera, props, sentinel });
     if (er && er.mrt && kind !== 'depth') mrtOut = er.mrt;
   }
+  // Only depth+trans opts into fractional shadow coverage. Keep the
+  // visible material and the camera depth pass independent of this mask.
+  const coverage = kind === 'depth' && features.includes('trans');
+  if (coverage) {
+    const { uniform, texture, positionWorld, uint, int, hash, floor } = await TSL_MODULE;
+    const opacity = sentinel(), cutoff = sentinel();
+    props['material.opacity'] = { kind: 'f32', value: [opacity] };
+    props['material.alphaTest'] = { kind: 'f32', value: [cutoff] };
+    let alpha = uniform(opacity);
+    if (mat.map) alpha = alpha.mul(texture(mat.map).a);
+    if (mat.alphaMap) alpha = alpha.mul(texture(mat.alphaMap).r);
+    // Anchor PCG noise to the surface, independent of atlas placement,
+    // viewport origin and frame. Overlapping layers use distinct seeds.
+    const cell = floor(positionWorld.mul(4096));
+    const seed = uint(int(cell.x)).mul(73856093).bitXor(uint(int(cell.y)).mul(19349663))
+      .bitXor(uint(int(cell.z)).mul(83492791));
+    const keep = alpha.greaterThan(uniform(cutoff)).and(alpha.greaterThanEqual(1).or(alpha.greaterThan(hash(seed))));
+    const prior = mat.maskShadowNode || mat.maskNode;
+    mat.maskShadowNode = prior ? prior.and(keep) : keep;
+  }
   for (const key of TEX_KEYS) if (mat[key]) { mat[key].updateMatrix(); props[`${key}.matrix`] = { kind: 'mat3', value: Array.from(mat[key].matrix.elements) }; }
 
   if (features.includes('env') || features.includes('senv')) {
@@ -606,7 +626,7 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
   }
   // the depth kind keeps only the caster program's inputs (an extension's among them: r187
   // draws a caster with the material's positionNode and colorNode alpha)
-  if (kind === 'depth') for (const k of Object.keys(props)) if (!/^(object\.|skin\.|morph\.|ext\.|map\.matrix$|alphaMap\.matrix$|material\.alphaTest$)/.test(k)) delete props[k];
+  if (kind === 'depth') for (const k of Object.keys(props)) if (!(coverage && k === 'material.opacity') && !/^(object\.|skin\.|morph\.|ext\.|map\.matrix$|alphaMap\.matrix$|material\.alphaTest$)/.test(k)) delete props[k];
   if (kind === 'output') {
     for (const k of Object.keys(props)) if (!/^renderer\./.test(k)) delete props[k];
     props['renderer.toneMappingExposure'] = { kind: 'f32', value: [exposure], optional: true };   // only tone-mapped passes read it

@@ -76,7 +76,7 @@ int main(void) {
   bm->visible = true;
   int area = different(solid, clear);
   CHECK(area > 1000, "control shadow covers only %d pixels", area);
-  const uint8_t texels[] = { 64,64,64,128, 224,224,224,255 };
+  const uint8_t texels[] = { 64,255,64,128, 224,0,224,255 };
   t3_texture *map = t3_texture_new(2, 1, texels);
   map->generate_mipmaps = false;
   map->min_filter = T3_LINEAR;
@@ -99,6 +99,43 @@ int main(void) {
     render(r, image);
     CHECK(!different(solid, image), "opaque caster did not return for mask %d", mask);
   }
+  /* The casters are outside the camera. Only the shadow changes here. */
+  t3_material_set_map(bm, NULL);
+  t3_material_set_texture(bm, T3_ALPHA_MAP, NULL);
+  bm->shadow_dither = true;
+  static uint8_t repeat[W*H*4];
+  double prev = -1;
+  for (int level = 0; level <= 4; level++) {
+    bm->opacity = level * 0.25f;
+    render(r, image);
+    render(r, repeat);
+    CHECK(!memcmp(image, repeat, sizeof repeat), "coverage changed across identical frames");
+    int loss = 0, total = 0;
+    for (int i = 0; i < W*H*4; i += 4) {
+      loss += clear[i] - image[i];
+      total += clear[i] - solid[i];
+    }
+    double ratio = (double)loss / total;
+    printf(BACKEND " opacity %.2f shadow loss %.3f\n", bm->opacity, ratio);
+    CHECK(ratio > prev + 0.08, "opacity failed to increase coverage");
+    if (level == 0 || level == 4) CHECK(!different(level ? solid : clear, image), "wrong endpoint");
+    prev = ratio;
+  }
+  map->offset.x = -1;
+  for (int mask = 1; mask <= 3; mask++) {
+    t3_material_set_map(bm, mask & 1 ? map : NULL);
+    t3_material_set_texture(bm, T3_ALPHA_MAP, mask & 2 ? map : NULL);
+    bm->alpha_test = 0.18f;
+    render(r, image);
+    CHECK(!different(clear, image) == (mask == 3), "wrong fractional map product %d", mask);
+    bm->alpha_test = 0;
+    render(r, image);
+    CHECK(different(clear, image) && different(solid, image), "missing fractional mask %d", mask);
+  }
+  bm->shadow_dither = false;
+  bm->opacity = 0;
+  render(r, image);
+  CHECK(!different(solid, image), "disabling coverage must restore the solid caster");
 #ifdef T3_WGPU
   CHECK(!wgpu_errors, "%d WebGPU errors", wgpu_errors);
 #endif

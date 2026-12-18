@@ -1291,8 +1291,10 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
    * name and the search of the renderer's programs ran for every caster of every shadow pass */
   /* r187 shadow override copies alphaTest and alphaMap, and uses the
    * original colour texture's alpha. The threshold itself is a uniform. */
-  unsigned cut = 0;
-  if (m->alpha_test > 0) {
+  /* The fifth bit selects the fractional caster. Camera depth targets
+   * still use only the opaque or alpha-tested silhouette. */
+  unsigned cut = m->shadow_dither && (!r->depth_render || r->depth_shadow) ? 16u : 0;
+  if (cut || m->alpha_test > 0) {
     if (m->map) cut |= m->map->channel ? 5u : 1u;
     if (m->alpha_map) cut |= m->alpha_map->channel ? 10u : 2u;
   }
@@ -1310,7 +1312,8 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
   r->gen_cur_obj = o, r->gen_cur_mat = m; /* who asked, for the missing hook */
   if (cut) {
     char mask[96], name[160];
-    snprintf(mask, sizeof mask, "%s%s%s+atest%s%s", base, cut & 1 ? "+map" : "", cut & 2 ? "+amap" : "",
+    snprintf(mask, sizeof mask, "%s%s%s%s%s%s", base, cut & 1 ? "+map" : "", cut & 2 ? "+amap" : "",
+             cut & 16 ? "+trans" : "+atest",
              cut & 4 ? "+c1map" : "", cut & 8 ? "+c1amap" : "");
     if (m->extension) snprintf(name, sizeof name, "%s+x%s", mask, t3__extension_name(m->extension));
     else snprintf(name, sizeof name, "%s", mask);

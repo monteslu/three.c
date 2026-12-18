@@ -6,7 +6,7 @@ three.js r187 (0.187.0) generates, on **WebGPU** (Dawn's `webgpu.h`
 natively, Emscripten's emdawnwebgpu in WebAssembly) and on **OpenGL ES 3.0 /
 WebGL2**.
 
-GLES and WebGPU support [cutout shadows](docs/r187-renderer.md#cutout-shadows) for alpha-tested meshes and [linear blending on opaque and transparent
+GLES and WebGPU support [fractional shadows](docs/r187-renderer.md#fractional-shadow-coverage) for translucent materials, [cutout shadows](docs/r187-renderer.md#cutout-shadows) for alpha-tested meshes and [linear blending on opaque and transparent
 draws](docs/r187-renderer.md#blending-and-draw-order).
 
 Embedders can [reuse compiled GLES programs](docs/r187-renderer.md#gles-program-cache) across renderer instances and launches.
