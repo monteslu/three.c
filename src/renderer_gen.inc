@@ -242,7 +242,13 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   if (m->light_map && m->light_map->channel) f |= T3_GEN_C1LMAP;
   if (kind == T3_GEN_PHYSICAL) {
     /* r187 useClearcoat / useSheen / useDiffuseRoughness / useIridescence / useAnisotropy / useTransmission */
-    if (m->clearcoat > 0) { f |= T3_GEN_CC; if (m->clearcoat_normal_map) f |= T3_GEN_CCN; }
+    if (m->clearcoat > 0) {
+      f |= T3_GEN_CC;
+      if (m->clearcoat_normal_map) {
+        f |= T3_GEN_CCN;
+        if (m->clearcoat_normal_map->channel) f |= T3_GEN_C1CCN;
+      }
+    }
     if (m->sheen > 0) f |= T3_GEN_SHEEN;
     if (m->diffuse_roughness > 0) f |= T3_GEN_EON;
     if (m->iridescence > 0) f |= T3_GEN_IRID;

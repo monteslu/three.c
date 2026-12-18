@@ -1057,3 +1057,22 @@ UV channel and transform share a texture object. A distinct view copies
 the pixels and sampler settings, so budget for an additional texture.
 The original texture stays unchanged when another slot selects a different
 atlas region. See `test/test_gltf_materials.c` for the shared-image test.
+
+## Clearcoat normals on UV1
+
+When the clearcoat and base material use different layouts, supply both
+`T3_ATTR_UV` and `T3_ATTR_UV1` on the geometry. Select the second set on
+the coat texture before binding it.
+
+```c
+material->clearcoat = 1.0f;
+coat_normal->channel = 1;
+t3_material_set_texture(material, T3_CLEARCOAT_NORMAL_MAP, coat_normal);
+```
+
+The generated renderer selects `physical+cc+ccn+c1ccn` for this case.
+For project tables, capture the appropriate light and mesh variants with
+`c1ccn` after `ccn`. UV0 uses the original `physical+cc+ccn` program.
+The [readback test](../test/test_clearcoat_uv.c) moves UV1 by half a
+texture and compares the highlight to a UV0 render with the same offset.
+It switches back to UV0 on the same material to check cache invalidation.

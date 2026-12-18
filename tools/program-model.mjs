@@ -22,7 +22,8 @@ export const KINDS = ['basic', 'lambert', 'phong', 'standard', 'physical', 'dept
 export const FEATURE_NAMES = ['map', 'vcol', 'fog', 'inst', 'trans', 'flat', 'rep', 'nearest', 'instbig', 'nmap', 'ao', 'emap', 'rmap', 'mmap',
   'amap', 'bump', 'spec', 'shadow', 'skin', 'morph', 'env', 'senv', 'lmap', 'noatten', 'tmlinear', 'tmreinhard', 'tmcineon', 'tmaces',
   'tmagx', 'tmneutral', 'lin', 'fog2', 'batch', 'clipi', 'atest', 'tan', 'morphn', 'dmap', 'cenv', 'refr', 'mix', 'add', 'ds', 'bs', 'cm', 'icol', 'cc', 'ccn', 'sheen', 'irid', 'aniso', 'transm', 'eon',
-  'c1map', 'c1nmap', 'c1ao', 'c1emap', 'c1rmap', 'c1mmap', 'c1amap', 'c1lmap', 'rdepth', 'gmap'];
+  'c1map', 'c1nmap', 'c1ao', 'c1emap', 'c1rmap', 'c1mmap', 'c1amap', 'c1lmap', 'rdepth', 'gmap', 'c1ccn'];
+if (FEATURE_NAMES.length > 64) throw new Error('Feature mask exceeds the 64-bit program table ABI');
 // backend.h's t3_bk_sample_type / t3_bk_tex_dim, by index
 export const SAMPLES = ['float', 'unfilterable-float', 'depth', 'sint', 'uint'];
 export const DIMS = ['2d', '2d-array', 'cube', '3d'];

@@ -90,6 +90,7 @@ const FEATURES = {
   ao: (m) => { needs(m, 'aoMap'); m.aoMap = dataTexture(); },
   // texture.channel = 1 (the second UV set) on a map a feature above has set
   rdepth: () => {},   // the renderer's reversedDepthBuffer (WebGPU; a program differs only where it reads depth: shadows)
+  c1ccn: (m) => { m.clearcoatNormalMap.channel = 1; },
   c1map: (m) => { m.map.channel = 1; }, c1nmap: (m) => { m.normalMap.channel = 1; }, c1ao: (m) => { m.aoMap.channel = 1; }, c1emap: (m) => { m.emissiveMap.channel = 1; },
   c1rmap: (m) => { m.roughnessMap.channel = 1; }, c1mmap: (m) => { m.metalnessMap.channel = 1; }, c1amap: (m) => { m.alphaMap.channel = 1; }, c1lmap: (m) => { m.lightMap.channel = 1; },
   emap: (m) => { needs(m, 'emissiveMap'); m.emissiveMap = dataTexture(); },
@@ -183,7 +184,7 @@ function allStates() {
   for (const kind of ['basic', 'lambert', 'phong', 'standard', 'physical']) out.push(`${kind}+instbig+icol`);
   out.push('standard+instbig+icol+shadow');
   // MeshPhysicalMaterial's lobes, alone and together
-  out.push('physical+cc', 'physical+cc+ccn', 'physical+sheen', 'physical+irid', 'physical+aniso', 'physical+cc+sheen+irid', 'physical+eon', 'physical+map+eon');
+  out.push('physical+cc', 'physical+cc+ccn', 'physical+cc+ccn+c1ccn', 'physical+sheen', 'physical+irid', 'physical+aniso', 'physical+cc+sheen+irid', 'physical+eon', 'physical+map+eon');
   // the second UV set
   out.push('standard+map+c1map', 'standard+ao+c1ao', 'standard+map+ao+c1ao', 'standard+lmap+c1lmap', 'standard+map+lmap+c1lmap', 'standard+map+ao+lmap+c1ao+c1lmap',
     'standard+map+nmap+ao+rmap+mmap+c1ao', 'lambert+lmap+c1lmap', 'phong+lmap+c1lmap', 'basic+lmap+c1lmap', 'basic+map+c1map');

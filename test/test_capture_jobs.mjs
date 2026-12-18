@@ -17,7 +17,7 @@ function generate(name, jobs, expected = 0, extra = []) {
   return (r.stdout + r.stderr).replaceAll(out, '<out>');
 }
 try {
-  writeFileSync(states, 'basic\ndepth+instbig\nstandard+map+l1000+xtint\n');
+  writeFileSync(states, 'basic\ndepth+instbig\nphysical+cc+ccn+c1ccn\nstandard+map+l1000+xtint\n');
   const serial = generate('serial', 1);
   const parallel = generate('parallel', 4);
   assert.equal(parallel, serial);

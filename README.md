@@ -78,7 +78,8 @@ instance), InstancedMesh (with instance colours), BatchedMesh
 Bone / Skeleton, morph targets (positions and normals), render targets
 (depth textures, mipmaps, half float and float, multisample, depth-only, cube
 targets drawn by face and mip level), a reversed depth buffer (WebGPU, and GLES
-with EXT_clip_control), a second UV set on any built-in map (`texture.channel`),
+with EXT_clip_control), a second UV set on built-in maps (`texture.channel`),
+including [clearcoat normals](docs/r187-renderer.md#clearcoat-normals-on-uv1),
 rough diffuse on Physical (`diffuse_roughness`, EON), every r187
 tone mapping (Linear, Reinhard, Cineon, ACESFilmic, AgX, Neutral),
 environment maps (PMREM cube targets for Standard / Physical, cube reflection and

@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.88 (2026-12-18)
+
+- [Clearcoat normal maps on UV1](docs/r187-renderer.md#clearcoat-normals-on-uv1)
+  now sample the selected channel on GLES and WebGPU. Regenerate project
+  shader tables for materials using this combination.
+
 ## v0.187.87 (2026-12-18)
 
 - [glTF texture transforms](docs/r187-renderer.md#gltf-texture-transforms)
