@@ -115,6 +115,8 @@ background without blurriness, and TSL written at run time (an extension's
 TSL is captured offline). A draw the program tables do not cover is skipped and named by
 `t3_renderer_generated_missing`.
 
+[Batch rectangular copies](docs/r187-renderer.md#copy-render-target-regions) between render targets on GLES and WebGPU. A scrolling light cache can keep overlapping texels on the GPU.
+
 ## How it draws
 
 three.js r187 does not ship shaders: its node renderer builds each program

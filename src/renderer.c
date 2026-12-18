@@ -1947,6 +1947,38 @@ static void rt_finish(t3_renderer *r, t3_render_target *rt) {
   }
 }
 
+bool t3_renderer_copy_rects(t3_renderer *r, t3_render_target *src, t3_render_target *dst, const t3_copy_rect *rects, int count) {
+  if (!r || !src || !dst || !rects || count <= 0 || src->is_cube || dst->is_cube ||
+      src->depth_only || dst->depth_only || src->samples || dst->samples ||
+      !src->texture || !dst->texture || src->texture == dst->texture ||
+      src->texture->type != dst->texture->type || src->texture->format != dst->texture->format ||
+      src->texture->color_space != dst->texture->color_space) return false;
+  for (int i = 0; i < count; i++) {
+    const t3_copy_rect *q = rects + i;
+    if (q->sx < 0 || q->sy < 0 || q->dx < 0 || q->dy < 0 || q->width <= 0 || q->height <= 0 ||
+        q->width > src->width - q->sx || q->width > dst->width - q->dx ||
+        q->height > src->height - q->sy || q->height > dst->height - q->dy) return false;
+  }
+#ifdef T3_WGPU
+  if (r->wgpu) return t3_wgpu_copy_rects(r->wgpu, src, dst, rects, count);
+#endif
+  GLuint from = rt_setup(r, src)->fbo;
+  GLuint to = rt_setup(r, dst)->fbo;
+  if (r->cur_scissor) { glDisable(GL_SCISSOR_TEST); r->cur_scissor = 0; }
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, from);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
+  for (int i = 0; i < count; i++) {
+    const t3_copy_rect *q = rects + i;
+    int sy = src->height - q->sy, dy = dst->height - q->dy;
+    glBlitFramebuffer(q->sx, sy - q->height, q->sx + q->width, sy,
+                      q->dx, dy - q->height, q->dx + q->width, dy, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+  }
+  glBindFramebuffer(GL_FRAMEBUFFER, to);
+  r->fb_known = true;
+  r->cur_fbo = to;
+  return true;
+}
+
 static GLuint target_fbo(t3_renderer *r) {
   t3_render_target *rt = r->target;
   if (!rt && !r->gen_direct && (r->output_color_space == T3_SRGB_COLOR_SPACE || r->tone_mapping)) return gen_out_target(r);

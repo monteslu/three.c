@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.84"
+#define T3_VERSION "0.187.85"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1467,6 +1467,12 @@ void t3_renderer_forget(t3_renderer *r, unsigned what);
 bool t3_renderer_clears_target(const t3_renderer *r);
 /* renderer.setRenderTarget: render (and clear) into rt until set back
  * to NULL (the screen). The renderer does not retain rt. */
+/* Exact colour copies between distinct single-sample 2D targets of the same
+ * format, level 0. Coordinates from the top left. Regions run in order.
+ * Invalid batches return false before copying. No mip regeneration. */
+typedef struct t3_copy_rect { int sx, sy, dx, dy, width, height; } t3_copy_rect;
+bool t3_renderer_copy_rects(t3_renderer *r, t3_render_target *src, t3_render_target *dst,
+                            const t3_copy_rect *rects, int count);
 void t3_renderer_set_render_target(t3_renderer *r, t3_render_target *rt);
 /* setRenderTarget(rt, activeCubeFace, activeMipmapLevel): which face and mip
  * level of a cube target to draw into; its viewport and scissor become that

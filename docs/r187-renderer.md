@@ -6,6 +6,25 @@ those same programs by capturing them from three.js itself and turning them
 into C tables. This document covers how the tables are made, how the
 renderer uses them, and what is specific to WebGPU.
 
+## Copy render target regions
+
+Use `t3_renderer_copy_rects` between draws to move several rectangles
+between two distinct 2D colour targets. For example, scrolling an atlas
+one column left keeps the other columns intact.
+
+```c
+t3_copy_rect overlap = { 1, 0, 0, 0, width - 1, height };
+bool copied = t3_renderer_copy_rects(renderer, previous, next, &overlap, 1);
+```
+
+The fields are source x and y, destination x and y, width and height in
+texels from the top left. Clear the destination first if unused texels
+should be black. Copies run in order and ignore the current scissor.
+Both targets must be single-sample with matching colour format, type
+and colour space. Only level zero changes. The selected render target
+stays selected. Empty batches, aliases, incompatible targets and invalid
+rectangles return false before any copy.
+
 ## Block-compressed textures
 
 Use `t3_compressed_texture_new` for a regular 2D material map. Supply

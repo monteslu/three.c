@@ -2685,6 +2685,24 @@ void t3_wgpu_render_target(t3_wgpu *w, t3_render_target *rt, t3_wgpu_rt *out) {
   out->resolve = samples > 1 ? tx->v0 : NULL;
   out->depth = !rt->depth_buffer ? NULL : x->depth_v ? x->depth_v : ((struct tex *)rt->depth_texture->_wgpu)->v0;
 }
+bool t3_wgpu_copy_rects(t3_wgpu *w, t3_render_target *src, t3_render_target *dst, const t3_copy_rect *rects, int count) {
+  t3_wgpu_begin_frame(w, 0);
+  t3_wgpu_rt made;
+  t3_wgpu_render_target(w, src, &made);
+  t3_wgpu_render_target(w, dst, &made);
+  struct tex *a = src->texture->_wgpu, *b = dst->texture->_wgpu;
+  bool ok = a && b && a->t && b->t && w->enc && !w->pass;
+  if (ok) for (int i = 0; i < count; i++) {
+    const t3_copy_rect *q = rects + i;
+    WGPUTexelCopyTextureInfo from = { .texture = a->t, .origin = { (uint32_t)q->sx, (uint32_t)q->sy, 0 }, .aspect = WGPUTextureAspect_All };
+    WGPUTexelCopyTextureInfo to = { .texture = b->t, .origin = { (uint32_t)q->dx, (uint32_t)q->dy, 0 }, .aspect = WGPUTextureAspect_All };
+    WGPUExtent3D extent = { (uint32_t)q->width, (uint32_t)q->height, 1 };
+    wgpuCommandEncoderCopyTextureToTexture(w->enc, &from, &to, &extent);
+  }
+  t3_wgpu_end_frame(w);
+  return ok;
+}
+
 /* a size x size square of one render target's colour texture (array layer, level, origin from the top left) into
  * another's, on the open frame's encoder outside any pass (the PMREM's atlas into its cube) */
 void t3_wgpu_copy_target(t3_wgpu *w, t3_render_target *src, int sx, int sy, int slayer, int smip, t3_render_target *dst, int dlayer, int dmip, int size) {

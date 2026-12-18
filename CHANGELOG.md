@@ -5,6 +5,13 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.85 (2026-12-17)
+
+- [Copy render target regions](docs/r187-renderer.md#copy-render-target-regions)
+  with `t3_renderer_copy_rects` on GLES and WebGPU. Batched, same-format
+  colour copies keep atlas data on the GPU and validate all rectangles
+  before the first write.
+
 ## v0.187.84 (2026-12-17)
 
 - Added [2D compressed textures](docs/r187-renderer.md#block-compressed-textures)

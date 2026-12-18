@@ -113,6 +113,8 @@ run test_depth_views_control sh -c "! T3_TEST_DEPTH_VIEWS_STALE=1 EGL_PLATFORM=s
 # (ggx_samples, integration_size, T3_PMREM_FILTER_MIRROR) keep level 0 and stay within their bounds of r187's; the
 # controls (a step leaves a unit undone; every capture filtered as r187's) must fail
 "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_pmrem_filter.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_pmrem_filter
+"$CC" -std=c99 -O2 -I include test/test_copy_rects.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/test/test_copy_rects
+run test_copy_rects env EGL_PLATFORM=surfaceless ./build/test/test_copy_rects
 run test_pmrem_filter env EGL_PLATFORM=surfaceless ./build/test/test_pmrem_filter
 run test_pmrem_filter_control sh -c "! T3_TEST_CONTROL=1 EGL_PLATFORM=surfaceless ./build/test/test_pmrem_filter >/dev/null 2>&1"
 run test_pmrem_filter_control2 sh -c "! T3_TEST_CONTROL=2 EGL_PLATFORM=surfaceless ./build/test/test_pmrem_filter >/dev/null 2>&1"
