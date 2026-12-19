@@ -20,7 +20,14 @@ starts with the mesh's default morph weights and applies its own overrides.
 Moving one node or changing its weights leaves the other instances alone.
 Changing a shared material affects all of them.
 
-The [loader test](../test/test_gltf_materials.c) parses two placements of
+During import the loader indexes sanitized names and remembers the next
+suffix to try for each base name. If an authored node already owns
+`Part_1`, successive placements of `Part` are named `Part`, `Part_2`,
+`Part_3` and so on. Animation bindings see the same names after import.
+The temporary index is freed before the loader returns.
+
+The [loader test](../test/test_gltf_materials.c) checks 1,500 repeated
+placements with reserved suffixes. It also parses two placements of
 a 70-primitive mesh. One has a child, a translation and a weight override.
 It checks both hierarchies and the shared geometry without a GPU.
 

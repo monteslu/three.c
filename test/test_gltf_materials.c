@@ -73,6 +73,37 @@ static void shared_mesh(const char *enc, int count) {
   if (g) t3_release(g);
 }
 
+/* Repeated placements must skip names taken by authored nodes, including
+ * a suffixed name whose own copies need a second suffix. */
+static void repeated_names(const char *enc) {
+  enum { copies = 1500 };
+  char *json = malloc(2048 + copies * 40);
+  int n = sprintf(json,
+    "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0,1,2");
+  for (int i = 0; i < copies; i++) n += sprintf(json+n, ",%d", i+3);
+  n += sprintf(json+n, "] }],\"nodes\":[{\"name\":\"Part_1\"},{\"name\":\"Part_1\"},{\"name\":\"Part_19\"}");
+  for (int i = 0; i < copies; i++) n += sprintf(json+n, ",{\"mesh\":0}");
+  n += sprintf(json+n,
+    "],\"meshes\":[{\"name\":\"Part\",\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+    "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,%s\",\"byteLength\":108}],"
+    "\"bufferViews\":[{\"buffer\":0,\"byteLength\":36}],"
+    "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}]}", enc);
+  t3_gltf *g = t3_gltf_parse(json, (size_t)n, NULL, NULL);
+  CHECK(g && g->scene->child_count == copies + 3);
+  if (g && g->scene->child_count == copies + 3) {
+    t3_object **nodes = g->scene->children;
+    CHECK(!strcmp(nodes[1]->name, "Part_1_1"));
+    CHECK(!strcmp(nodes[3]->name, "Part"));
+    for (int i = 1; i < copies; i++) {
+      char expected[32];
+      snprintf(expected, sizeof expected, "Part_%d", i + (i >= 18 ? 2 : 1));
+      CHECK(!strcmp(nodes[3+i]->name, expected));
+    }
+  }
+  if (g) t3_release(g);
+  free(json);
+}
+
 int main(void) {
   bool control = getenv("T3_TEST_CONTROL") && *getenv("T3_TEST_CONTROL") == '1';
   /* positions (3 x vec3), morph target 0 and 1 (3 x vec3 each) */
@@ -81,6 +112,7 @@ int main(void) {
                      0, 0, 0, 0, 0, 0, 0.25f, 0, 0 };
   char enc[200];
   base64((const unsigned char *)data, sizeof data, enc);
+  repeated_names(enc);
   shared_mesh(enc, 1);
   shared_mesh(enc, 70);
   const char *K = control ? "XKHR" : "KHR";

@@ -34,6 +34,11 @@ char *t3__inflate(const void *z, int zlen, int raw, int *outlen) {
   return stbi_zlib_decode_malloc_guesssize_headerflag((const char *)z, zlen, raw, outlen, 1);
 }
 
+typedef struct {
+  const char *name;
+  unsigned next;
+} name_entry;
+
 typedef struct texture_view {
   t3_texture *texture;
   struct texture_view *next;
@@ -53,6 +58,8 @@ typedef struct {
   t3_object **mesh_objects;  /* first instance of each mesh */
   /* every name handed out, owned by the t3_gltf */
   char **names; int name_n, name_cap;
+  name_entry *name_index;
+  size_t index_cap;
   /* other allocations the t3_gltf owns (material names, morph target name lists) */
   void **owned; int owned_n, owned_cap;
   /* per glTF mesh: its extras.targetNames, NULL when it has none */
@@ -93,24 +100,39 @@ static const char *keep_string(loader *L, const char *s) {
   memcpy(c, s, n);
   return keep_owned(L, c);
 }
-static bool name_used(loader *L, const char *s) {
-  for (int i = 0; i < L->name_n; i++)
-    if (!strcmp(L->names[i], s)) return true;
-  return false;
-}
-static const char *next_name(loader *L, const char *original, int *suffix) {
-  char base[200], cand[220];
-  t3_property_binding_sanitize(original ? original : "", base, sizeof base);
-  do {
-    int i = (*suffix)++;
-    if (i) snprintf(cand, sizeof cand, "%s_%d", base, i);
-    else snprintf(cand, sizeof cand, "%s", base);
-  } while (name_used(L, cand));
-  return keep_name(L, cand);
+/* Keep the exact sanitized names and order used by animation bindings.
+ * A name may be both a generated suffix and the base of a later node. */
+static name_entry *name_slot(loader *L, const char *s) {
+  uint32_t hash = 2166136261u;
+  for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+    hash = (hash ^ *p) * 16777619u;
+  size_t i = hash & (L->index_cap - 1);
+  while (L->name_index[i].name && strcmp(L->name_index[i].name, s))
+    i = (i + 1) & (L->index_cap - 1);
+  return &L->name_index[i];
 }
 static const char *unique_name(loader *L, const char *original) {
-  int suffix = 0;
-  return next_name(L, original, &suffix);
+  if ((size_t)L->name_n >= L->index_cap / 2) {
+    name_entry *old = L->name_index;
+    size_t cap = L->index_cap;
+    L->index_cap = cap ? cap * 2 : 128;
+    L->name_index = calloc(L->index_cap, sizeof *L->name_index);
+    T3_CHECK_ALLOC(L->name_index);
+    for (size_t i = 0; i < cap; i++)
+      if (old[i].name) *name_slot(L, old[i].name) = old[i];
+    free(old);
+  }
+  char base[200], candidate[220];
+  t3_property_binding_sanitize(original ? original : "", base, sizeof base);
+  name_entry *root = name_slot(L, base), *slot = root;
+  const char *name = base;
+  while (slot->name) {
+    snprintf(candidate, sizeof candidate, "%s_%u", base, ++root->next);
+    name = candidate;
+    slot = name_slot(L, name);
+  }
+  slot->name = keep_name(L, name);
+  return slot->name;
 }
 
 /* ── accessors ───────────────────────────────────────────────────── */
@@ -523,7 +545,6 @@ static const char *const *mesh_target_names(loader *L, const cgltf_mesh *md, int
  * mesh); several primitives make a Group */
 static t3_object *load_mesh(loader *L, const cgltf_mesh *md, int mesh_index) {
   t3_object *first = NULL, *group = NULL;
-  int suffix = 0;  /* all primitives share a base name, skip suffixes already taken */
   for (cgltf_size i = 0; i < md->primitives_count; i++) {
     const cgltf_primitive *pr = &md->primitives[i];
     if (pr->type != cgltf_primitive_type_triangles && pr->type != cgltf_primitive_type_triangle_strip &&
@@ -550,7 +571,7 @@ static t3_object *load_mesh(loader *L, const cgltf_mesh *md, int mesh_index) {
     }
     char def[32];
     snprintf(def, sizeof def, "mesh_%d", mesh_index);
-    mesh->base.name = next_name(L, md->name ? md->name : def, &suffix);
+    mesh->base.name = unique_name(L, md->name ? md->name : def);
     t3_material *fm = final_material(L, mesh, mat);
     if (fm != mat) {
       t3_retain(fm);
@@ -839,6 +860,7 @@ t3_gltf *t3_gltf_parse(const void *data, size_t len, t3_gltf_read_fn read, void 
   t3_release(L.default_material);
   /* placed nodes are held by their parents (bones also by skeletons) */
   for (cgltf_size i = 0; i < d->nodes_count; i++) t3_release(L.nodes[i]);
+  free(L.name_index);
   g->names = L.names;
   g->name_count = L.name_n;
   g->_owned = L.owned;

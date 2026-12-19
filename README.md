@@ -93,7 +93,8 @@ KHR_materials_sheen / clearcoat / specular / ior / transmission / volume /
 emissive_strength / iridescence / anisotropy,
 [per-slot UV transforms](docs/r187-renderer.md#gltf-texture-transforms), skins, morph targets with
 their names (morphTargetDictionary), animations and
-[shared meshes with independent nodes](docs/r187-renderer.md#shared-gltf-meshes))
+[shared meshes with independent nodes](docs/r187-renderer.md#shared-gltf-meshes),
+indexed name lookup during import)
 and BufferGeometryLoader. Header-only bridges to Box2D v3 (`three_box2d.h`)
 and Box3D (`three_box3d.h`).
 

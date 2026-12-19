@@ -5,6 +5,12 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.90 (2026-12-19)
+
+- [Import repeated mesh placements](docs/r187-renderer.md#shared-gltf-meshes)
+  faster by indexing names during glTF loading. Duplicate names retain
+  their original suffix order, including collisions with authored names.
+
 ## v0.187.89 (2026-12-19)
 
 - [Shared glTF meshes](docs/r187-renderer.md#shared-gltf-meshes) now load
