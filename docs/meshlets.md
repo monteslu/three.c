@@ -63,8 +63,14 @@ grid of farthest view distances in metres. Mark sky and holes with 1e30.
 Refresh the grid when the view changes and clear it when occluders move.
 
 The compute pass projects each cluster sphere through the grid's original
-view and the object's current transform. It widens the rectangle for eye
-motion and tests up to four cells of a maximum-depth pyramid. A cluster
+view and the object's current transform. With a stationary eye it tests up to
+four cells of a maximum-depth pyramid. From v0.187.91, when eye travel
+requires extra padding, the shader finds the nearest depth in cells covering
+the projected rectangle. It uses that depth to widen the rectangle for
+motion, then checks the farthest depth across the widened area. Each lookup
+covers at most 4 by 4 cells. This keeps nearby objects elsewhere on screen
+from forcing a large margin across the whole scene. Moving views pack both
+minimum and maximum depths into the same table. A cluster
 survives if any cell could see it. A sphere crossing the eye, outside the old
 view or covering more than a quarter of it also survives the depth test.
 

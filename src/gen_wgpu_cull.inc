@@ -45,7 +45,7 @@ static const char cull_common_wgsl[] =
  * output index); c: (u as f32 bits, base vertex, -, -). flags: 1 cull back, 2 cull front, 4 16-bit indices, 8 not
  * indexed, 256 test Hi-Z (c.w points to the old transform in vec4s). G.a: (first job, jobs, first tile, tiles); G.b: (index window start in elements, vertex window start in
  * floats, the render's tiles, Hi-Z dilation); G.c: the viewport (x, y, w, h);
- * G.d: samples, first depth word << 5 | mip, grid width, grid height */
+ * G.d: samples, first depth word << 5 | moving << 4 | mip, grid width, grid height */
 static const char cull_tri_wgsl[] =
   "@group(0) @binding(2) var<storage, read> idx: array<u32>;\n"
   "fn find_job(tile: u32) -> u32 {\n"
@@ -126,23 +126,42 @@ static const char cull_pass_wgsl[] =
   "  let radius = (extent.xy + abs(ndc)*extent.z) / nearZ;\n"
   "  let dims = G.d.zw;\n"
   "  let xy = (ndc * vec2f(0.5,-0.5) + 0.5) * vec2f(dims);\n"
-  "  let pad = radius * 0.5 * vec2f(dims) + bitcast<f32>(G.b.w) + 0.001;\n"
-  "  if (any(xy-pad < vec2f(0.0)) || any(xy+pad >= vec2f(dims))) { return false; }\n"
-  "  let low = vec2u(xy-pad); let high = vec2u(xy+pad);\n"
-  "  if ((high.x-low.x+1u)*(high.y-low.y+1u) > dims.x*dims.y/4u) { return false; }\n"
-  "  let k = G.d.y & 31u;\n"
-  "  var first = G.d.y >> 5u;\n"
-  "  var dim = ((dims-1u) >> vec2u(k)) + 1u;\n"
-  "  var lo = low >> vec2u(k); var hi = high >> vec2u(k);\n"
-  "  loop {\n"
-  "    if (all(hi-lo <= vec2u(1u))) { break; }\n"
-  "    first += dim.x*dim.y;\n"
-  "    dim = (dim+1u)/2u;\n"
-  "    lo = lo >> vec2u(1u); hi = hi >> vec2u(1u);\n"
+  "  let radius_px = radius * 0.5 * vec2f(dims) + 0.001;\n"
+  "  var dilation = bitcast<f32>(G.b.w);\n"
+  "  let moving = (G.d.y & 16u) != 0u;\n"
+  "  let k = G.d.y & 15u;\n"
+  "  let start = G.d.y >> 5u;\n"
+  "  var sweep = 0.0;\n"
+  "  if (moving) { sweep = depth_at(start-1u, vec2u(1u), vec2u(0u)); }\n"
+  "  for (var attempt = 0u; attempt < 2u; attempt++) {\n"
+  "    let pad = radius_px + dilation;\n"
+  "    if (any(xy-pad < vec2f(0.0)) || any(xy+pad >= vec2f(dims))) { return false; }\n"
+  "    let low = vec2u(xy-pad); let high = vec2u(xy+pad);\n"
+  "    if ((high.x-low.x+1u)*(high.y-low.y+1u) > dims.x*dims.y/4u) { return false; }\n"
+  "    var first = start;\n"
+  "    var dim = ((dims-1u) >> vec2u(k)) + 1u;\n"
+  "    var lo = low >> vec2u(k); var hi = high >> vec2u(k);\n"
+  "    loop {\n"
+  "      if (all(hi-lo <= vec2u(select(1u,3u,moving)))) { break; }\n"
+  "      first += dim.x*dim.y*select(1u,2u,moving);\n"
+  "      dim = (dim+1u)/2u;\n"
+  "      lo = lo >> vec2u(1u); hi = hi >> vec2u(1u);\n"
+  "    }\n"
+  "    var mn = 1e30;\n"
+  "    let base = first + dim.x*dim.y;\n"
+  "    for (var y = lo.y; y <= hi.y; y++) {\n"
+  "      for (var x = lo.x; x <= hi.x; x++) {\n"
+  "        let p = vec2u(x,y);\n"
+  "        if (!(depth_at(first,dim,p) * expand.w < nearZ)) { return false; }\n"
+  "        if (moving && attempt == 0u) { mn = min(mn,depth_at(base,dim,p)); }\n"
+  "      }\n"
+  "    }\n"
+  "    if (!moving || attempt == 1u) { return true; }\n"
+  "    let required = ceil(sweep / max(0.5,mn));\n"
+  "    if (required <= dilation) { return true; }\n"
+  "    dilation = required;\n"
   "  }\n"
-  "  let mx = max(max(depth_at(first,dim,lo),depth_at(first,dim,hi)),\n"
-  "               max(depth_at(first,dim,vec2u(lo.x,hi.y)),depth_at(first,dim,vec2u(hi.x,lo.y))));\n"
-  "  return mx * expand.w < nearZ;\n"
+  "  return false;\n"
   "}\n"
   "fn sphere_out(j: Job, s: vec4f) -> bool {\n"
   "  if ((j.b.y & 256u) != 0u && hidden(j,s)) { return true; }\n"
@@ -632,11 +651,16 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
     uint32_t *data = (uint32_t *)jb, matrices = 0;
     for (int i = 0; i < n; i++) if (c->slot[c->jobs[i].in.id_] >= 0 && c->jobs[i].in.hiz[19] > 0) matrices++;
     size_t room = sizeof storage / 4;
-    uint32_t head = used + matrices * 20;
+    /* For a moving camera each maximum level is followed by minima.
+     * As with object culling, find the nearest depth over a superset
+     * of the projected box, then test the farthest in the swept box. */
+    bool moving = hz->sweep > 0;
+    uint32_t head = used + matrices * 20 + (moving ? 1 : 0);
     int first = hz->levels + 1;
     size_t pixels = 0;
     for (int l = hz->levels; matrices && l >= 1; l--) {
       size_t add = (size_t)(((hz->w-1) >> l)+1) * (((hz->h-1) >> l)+1);
+      if (moving) add *= 2;
       if (head + pixels + add + 3 > room) break;
       pixels += add;
       first = l;
@@ -650,11 +674,16 @@ bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int sa
         memcpy(data + used, c->jobs[i].in.hiz, 80);
         used += 20;
       }
-      pyramid = (used << 5) | (uint32_t)first;
+      if (moving) { memcpy(data + used, &hz->sweep, 4); used++; }
+      pyramid = (used << 5) | (moving ? 16u : 0u) | (uint32_t)first;
       for (int l = first; l <= hz->levels; l++) {
         uint32_t count = (uint32_t)(((hz->w-1) >> l)+1) * (((hz->h-1) >> l)+1);
         memcpy(data + used, hz->max_depth[l], count * 4);
         used += count;
+        if (moving) {
+          memcpy(data + used, hz->min_depth[l], count * 4);
+          used += count;
+        }
       }
       while (used % 4) data[used++] = 0;
     }

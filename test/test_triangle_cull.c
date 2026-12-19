@@ -225,6 +225,16 @@ static void partial_wall(t3_renderer *r, uint8_t *ref, uint8_t *got) {
   uint64_t partial = kept;
   printf("partial wall: %llu of %llu triangles kept\n", (unsigned long long)partial, (unsigned long long)all);
   check(t3_renderer_info(r)->meshlets_hiz > 0 && partial < all*9/10 && partial >= all/2 && !memcmp(ref,got,W*H*4), "Hi-Z skips hidden meshlets and preserves every pixel");
+  /* A very near outlier far outside the covered meshlets must not
+   * expand every projected test to the width of the screen. */
+  z[X-1] = 0.1f;
+  oc.sweep = 18;
+  t3_renderer_set_occlusion(r, &oc);
+  draw(r, 1, got);
+  printf("local sweep: %llu of %llu triangles kept\n", (unsigned long long)kept, (unsigned long long)all);
+  check(kept < all && kept >= all/2 && !memcmp(ref,got,W*H*4), "unrelated foreground depth preserves local rejection");
+  z[X-1] = 1e30f;
+  oc.sweep = 0;
   for (int y = 20; y < 70; y++) for (int x = 25; x < 57; x++) z[y*X+x] = 1e30f;
   t3_renderer_set_occlusion(r, &oc);
   draw(r, 1, got);

@@ -793,11 +793,15 @@ static void tc_prepare(t3_renderer *r, const t3_camera *cam, int vx, int vy, int
       oc->w <= 32768 && oc->h <= 32768 && oc->grow >= 0 && oc->margin >= 0 &&
       oc->sweep >= 0 && oc->dilate >= 0 && occl_pyramid(oc)) {
     hz.w = oc->w; hz.h = oc->h; hz.levels = occl_pyr.levels;
-    for (int l = 1; l <= hz.levels; l++) hz.max_depth[l] = occl_pyr.mx[l];
-    /* Sweep at the nearest depth anywhere in the frame is an upper bound
-     * for every rectangle, even when a moving eye crosses an occluder edge. */
-    float nearest = occl_pyr.mn[hz.levels][0];
-    hz.dilation = fmaxf((float)oc->dilate, ceilf(oc->sweep / fmaxf(0.5f, nearest)));
+    hz.dilation = (float)oc->dilate;
+    /* The static margin already covers small moves. Otherwise supply the
+     * local nearest depth so one foreground object cannot widen every test. */
+    float nearest = fmaxf(0.5f, occl_pyr.mn[hz.levels][0]);
+    if (oc->sweep > hz.dilation * nearest) hz.sweep = oc->sweep;
+    for (int l = 1; l <= hz.levels; l++) {
+      hz.max_depth[l] = occl_pyr.mx[l];
+      hz.min_depth[l] = occl_pyr.mn[l];
+    }
   }
   /* again when a buffer moved while the jobs were made (an arena grown for a later job: an earlier one holds the old
    * buffer); the second time every buffer is made and none moves */

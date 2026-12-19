@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.91 (2026-12-19)
+
+- [Cull hidden meshlets during camera travel](docs/meshlets.md#reject-hidden-parts-of-a-mesh)
+  using the nearest depth around each projected cluster. A foreground object
+  elsewhere on screen can now leave distant occlusion tests effective.
+  The WebGPU test checks pixel equality and indirect triangle counts with
+  a nearby depth sample outside the mesh.
+
 ## v0.187.90 (2026-12-19)
 
 - [Import repeated mesh placements](docs/r187-renderer.md#shared-gltf-meshes)

@@ -192,7 +192,9 @@ Chromium it matches r187's WebGPURenderer on the same adapter
 frustum queries. WebGPU can also use them in the indirect triangle culling
 pass with `t3_renderer_set_meshlet_culling(renderer, true)`. When a camera
 has conservative depth, [hierarchical occlusion](docs/meshlets.md#reject-hidden-parts-of-a-mesh)
-can also skip hidden sections of partly visible meshes.
+can also skip hidden sections of partly visible meshes. During camera travel,
+[meshlet occlusion](docs/meshlets.md#reject-hidden-parts-of-a-mesh) uses
+local depth so a nearby object in one corner need not expand every test.
 [Pixel-budget LOD](docs/meshlets.md#pick-a-level-by-projected-error)
 selects detail independently for each viewport using local simplification errors.
 [Geometry pages](docs/meshlets.md#independent-geometry-pages) let a streaming

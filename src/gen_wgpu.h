@@ -254,7 +254,8 @@ typedef struct {
   int levels, w, h;
   const float *max_depth[16]; /* level 1 starts at ceil(w/2) x ceil(h/2) */
   unsigned submitted;
-  float dilation;
+  float dilation, sweep;
+  const float *min_depth[16];
 } t3_wgpu_hiz;
 bool t3_wgpu_cull_run(t3_wgpu *w, float vx, float vy, float vw, float vh, int samples, t3_wgpu_hiz *hz);
 bool t3_wgpu_cull_draw(t3_wgpu *w, int id);
