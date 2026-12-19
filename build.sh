@@ -50,7 +50,8 @@ if [ "${T3_BUILDER:-0}" = 1 ]; then
   mkdir -p "$OUT/obj"
   BLD_FLAGS="-DT3_BUILDER -I $QJS"
   JSC="$OUT/obj/builder_js.c"
-  node "$ROOT/tools/embed-builder.mjs" "$TPKG" "$JSC" >/dev/null
+  # T3_EXTEND: generator extension modules the builder may build x-states with
+  node "$ROOT/tools/embed-builder.mjs" "$TPKG" "$JSC" ${T3_EXTEND:-} >/dev/null
 fi
 objs=()
 if [ -n "$BLD_FLAGS" ]; then

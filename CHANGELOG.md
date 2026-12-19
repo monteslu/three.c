@@ -12,6 +12,10 @@ tag's commit message.
   reads them, as r187's WebGPURenderer draws its framebuffer target with
   `samples`. Before, the WebGPU backend drew one sample whatever the setting.
   A renderer's screen targets are released on destroy.
+- The runtime builder builds extension states: a state with `x<name>` loads
+  the generator extension from `ext-<name>.mjs` among the builder's files, which
+  `build.sh` embeds from `T3_EXTEND` (and an embedder's own `t3_builder_files`
+  can carry). Before, every x-state was offline only.
 
 ## v0.187.94 (2026-12-20)
 

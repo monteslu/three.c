@@ -380,8 +380,13 @@ turned into a program by the same code the emitter uses
   core-table cart grows from 0.9 MB to 5.6 MB of wasm, more than the 1.25 MB
   of a full-table cart). The thread that renders needs a little over 1 MB of stack for a
   build (QuickJS's own bound); `wasm/build.sh` gives a builder cart 4 MB.
-- Generator extensions are offline only: an x-state no table has is listed
-  as missing, not built.
+- A state with an extension (`x<name>`) is built with the extension module
+  among the builder's files as `ext-<name>.mjs`: `T3_EXTEND="ext/glow.mjs
+  ..." T3_BUILDER=1 ./build.sh` embeds each (`tools/embed-builder.mjs` takes
+  them after its output), and an embedder with its own `t3_builder_files`
+  adds them there. An x-state whose module isn't embedded fails to build and
+  is listed as missing. The extension's hook is still the application's
+  (`t3_renderer_set_extension`).
 
 ## Extension programs
 
