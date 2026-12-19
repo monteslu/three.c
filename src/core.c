@@ -1940,7 +1940,38 @@ static void geometry_free(t3_geometry *g) {
   for (int i = 0; i < g->named_count; i++) t3_release(g->named[i].attribute);
   free(g->named);
   free(g->groups);
+  t3_release(g->_wireframe);
   free(g);
+}
+
+t3_attribute *t3__wireframe_index(t3_geometry *g) {
+  const t3_attribute *pos = g->attributes[T3_ATTR_POSITION], *src = g->index ? g->index : pos;
+  if (!src || !pos) return NULL;
+  if (g->_wireframe && g->_wireframe_src == src->id && g->_wireframe_ver == src->version) return g->_wireframe;
+  /* r187: the index's length, else the positions' array length / 3 - 1; Uint32 from 65535 positions; an index read
+   * past its end reads 0 (undefined stored in a typed array) */
+  int count = g->index ? g->index->count : pos->count * pos->item_size / 3 - 1;
+  int n = count > 0 ? (count + 2) / 3 * 6 : 0;
+  bool u32 = pos->count >= 65535;
+  t3_attribute *w = t3_attribute_new(u32 ? T3_UINT32 : T3_UINT16, NULL, n, 1);
+  uint32_t abc[3];
+  for (int i = 0, j = 0; i < count; i += 3) {
+    for (int k = 0; k < 3; k++) {
+      if (!g->index) abc[k] = (uint32_t)(i + k);
+      else if (i + k >= g->index->count) abc[k] = 0;
+      else abc[k] = g->index->type == T3_UINT16 ? ((const uint16_t *)g->index->array)[i + k] : ((const uint32_t *)g->index->array)[i + k];
+    }
+    const uint32_t e[6] = { abc[0], abc[1], abc[1], abc[2], abc[2], abc[0] };
+    for (int k = 0; k < 6; k++, j++) {
+      if (u32) ((uint32_t *)w->array)[j] = e[k];
+      else ((uint16_t *)w->array)[j] = (uint16_t)e[k];
+    }
+  }
+  t3_release(g->_wireframe);
+  g->_wireframe = w;
+  g->_wireframe_src = src->id;
+  g->_wireframe_ver = src->version;
+  return w;
 }
 
 /* ── BatchedMesh ─────────────────────────────────────────────────── */

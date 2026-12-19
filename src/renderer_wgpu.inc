@@ -472,6 +472,12 @@ static struct wgpu_ro *ro_of(t3_renderer *r, const render_item *it, uint8_t pass
   return e;
 }
 
+/* material.wireframe on a mesh: its triangles' edges drawn as a line list over the geometry's wireframe index, the draw
+ * range and group counted twice (r187's getIndex and rangeFactor); a shadow caster draws solid (r187's override
+ * material has no wireframe) */
+static bool wgpu_wire(const t3_material *m, const t3_object *o) {
+  return m->wireframe && (o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH);
+}
 /* the draw's plan: its pipeline, vertex buffers and index; false when the draw cannot be made (skipped) */
 static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl, const t3_material *state, const uint32_t *ufloat,
                            struct wgpu_plan *P, WGPUBuffer *vbs, uint64_t *voffs) {
@@ -482,7 +488,7 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
   /* the pipeline state */
   t3_wgpu_state st;
   memset(&st, 0, sizeof st);
-  st.topology = o->type == T3_LINE_SEGMENTS ? 1 : o->type == T3_LINE ? 2 : o->type == T3_POINTS ? 3 : 0;
+  st.topology = o->type == T3_LINE_SEGMENTS || wgpu_wire(state, o) ? 1 : o->type == T3_LINE ? 2 : o->type == T3_POINTS ? 3 : 0;
   st.cull = state->side == T3_DOUBLE_SIDE ? 0 : state->side == T3_BACK_SIDE ? 2 : 1;
   st.reversed = r->reversed_depth;
   st.depth_test = state->depth_test; st.depth_write = state->depth_write; st.depth_func = (uint8_t)state->depth_func;
@@ -647,7 +653,8 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
   P->first_instance = first_instance;
   P->topology = st.topology;
   P->ib = NULL; P->ifmt = P->ifirst = 0;
-  if (g->index) P->ib = t3_wgpu_index(w, g->index, &P->ifmt, &P->ifirst);
+  t3_attribute *ix = wgpu_wire(state, o) ? t3__wireframe_index(g) : g->index;
+  if (ix) P->ib = t3_wgpu_index(w, ix, &P->ifmt, &P->ifirst);
   return true;
 }
 
@@ -666,6 +673,7 @@ static void caster_of(t3_material *state, const t3_material *src) {
   state->blending = T3_NO_BLENDING;
   state->depth_test = state->depth_write = true;
   state->color_write = true;
+  state->wireframe = false;
 }
 /* ── triangle culling (t3_renderer_set_triangle_culling; gen_wgpu_cull.inc) ── */
 #ifndef T3_TRIANGLE_CULL_DEFAULT
@@ -967,19 +975,22 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   t3_wgpu_set_pipeline(w, P->pipe);
   for (int k = 0; k < P->nvb; k++) t3_wgpu_set_vertex_buffer(w, k, vbs[k], voffs[k]);
   uint32_t base_vertex = P->base_vertex, first_instance = P->first_instance;
-  /* draw range x group range, as issue_draw */
-  int total = g->index ? g->index->count : g->attributes[T3_ATTR_POSITION]->count;
-  int start = g->draw_start, end = g->draw_count < 0 ? total : g->draw_start + g->draw_count;
+  /* draw range x group range, as issue_draw (a wireframe's twice over its own index, as r187's rangeFactor) */
+  bool wire = !caster && wgpu_wire(state, o);
+  const t3_attribute *index = wire ? t3__wireframe_index(g) : g->index;
+  int f = wire ? 2 : 1;
+  int total = index ? index->count : g->attributes[T3_ATTR_POSITION]->count;
+  int start = g->draw_start * f, end = g->draw_count < 0 ? total : (g->draw_start + g->draw_count) * f;
   if (it->group) {
-    if (it->group->start > start) start = it->group->start;
-    if (it->group->start + it->group->count < end) end = it->group->start + it->group->count;
+    if (it->group->start * f > start) start = it->group->start * f;
+    if ((it->group->start + it->group->count) * f < end) end = (it->group->start + it->group->count) * f;
   }
   if (start < 0) start = 0;
   if (end > total) end = total;
   int count = end - start;
   if (count <= 0) return;
   int instances = batched ? it->batch_count : o->type == T3_INSTANCED_MESH ? ((t3_instanced_mesh *)o)->count : 1;
-  if (o->type == T3_BATCHED_MESH && g->index) {
+  if (o->type == T3_BATCHED_MESH && index) {
     /* the runs of visible instances (t3__batched_runs), each one draw */
     t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
     const int *runs;
@@ -1003,11 +1014,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
                                occl ? t3__occl_block_hidden : NULL, r, r->rendering_shadows ? 0 : iruns_key(r),
                                P->topology == 0 ? count / 3 : count, &runs);
     if (nr >= 0) {
-      if (g->index) t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
+      if (index) t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
       int drawn = 0;
       for (int k = 0; k < nr; k++) {
         drawn += runs[k * 2 + 1];
-        if (g->index)
+        if (index)
           wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)runs[k * 2 + 1], P->ifirst + (uint32_t)start, (int32_t)base_vertex,
                                            first_instance + (uint32_t)runs[k * 2]);
         else
@@ -1020,7 +1031,7 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
     }
   }
   if (tc_draw(r, it, gl, state, P, instances, first_instance, count)) return;
-  if (g->index) {
+  if (index) {
     t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
     wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, P->ifirst + (uint32_t)start, (int32_t)base_vertex, first_instance);
   } else {

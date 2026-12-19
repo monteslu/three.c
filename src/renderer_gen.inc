@@ -295,7 +295,13 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   if (m->alpha_test > 0) f |= T3_GEN_ATEST;
   if ((kind == T3_GEN_SPRITE) && !m->size_attenuation) f |= T3_GEN_NOATTEN;
   if (m->flat_shading && (kind == T3_GEN_NORMAL || gen_lit(kind))) f |= T3_GEN_FLAT;
-  if (m->wireframe || m->premultiplied_alpha || m->dithering) { *why = "wireframe / premultiplied / dithering"; return false; }
+  if (m->premultiplied_alpha || m->dithering) { *why = "premultiplied / dithering"; return false; }
+  /* material.wireframe draws a mesh's triangles' edges as lines with the same program (r187: a wireframe index and the
+   * line-list topology), on WebGPU; points and lines ignore it */
+  if (m->wireframe && (o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH || o->type == T3_BATCHED_MESH)) {
+    if (!r->wgpu) { *why = "wireframe (GLES)"; return false; }
+    if (o->type == T3_BATCHED_MESH) { *why = "wireframe on a BatchedMesh"; return false; }
+  }
   /* shadows: r187 keys the program on receiveShadow when a light casts; the
    * table's +shadow states have every light of the vector casting */
   bool shadow = false;

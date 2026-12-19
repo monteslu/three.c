@@ -448,6 +448,9 @@ typedef struct t3_geometry {
   /* attributes by name beyond the fixed slots, for ShaderMaterials
    * (geometry.setAttribute( 'size', ... )) */
   struct { char name[48]; t3_attribute *attribute; } *named; int named_count;
+  /* internal: a wireframe material's index (r187's getWireframeIndex), kept for the index or positions it was made
+   * from (their id and version) */
+  t3_attribute *_wireframe; uint32_t _wireframe_src, _wireframe_ver;
 } t3_geometry;
 
 t3_geometry *t3_geometry_new(void);
