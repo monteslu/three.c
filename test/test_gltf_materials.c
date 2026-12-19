@@ -32,6 +32,47 @@ static t3_material *find_material(t3_object *o, const char *mesh_name) {
   return m && (m->type == T3_MESH || m->type == T3_SKINNED_MESH) ? ((t3_mesh *)m)->materials[0] : NULL;
 }
 
+/* Two nodes share a mesh. Only the first node has a transform, a weight
+ * override and an attached child. Check both direct and grouped meshes. */
+static void shared_mesh(const char *enc, int count) {
+  char primitives[8192] = "", json[10000];
+  for (int i = 0; i < count; i++) {
+    if (i) strcat(primitives, ",");
+    strcat(primitives, "{\"attributes\":{\"POSITION\":0},\"targets\":[{\"POSITION\":1}]}");
+  }
+  snprintf(json, sizeof json,
+    "{\"asset\":{\"version\":\"2.0\"},\"scenes\":[{\"nodes\":[0,1]}],"
+    "\"nodes\":[{\"mesh\":0,\"children\":[2],\"translation\":[4,0,0],\"weights\":[0.75]},{\"mesh\":0},{\"mesh\":1}],"
+    "\"meshes\":[{\"weights\":[0.25],\"primitives\":[%s]},"
+    "{\"primitives\":[{\"attributes\":{\"POSITION\":0}}]}],"
+    "\"buffers\":[{\"uri\":\"data:application/octet-stream;base64,%s\",\"byteLength\":108}],"
+    "\"bufferViews\":[{\"buffer\":0,\"byteLength\":72}],"
+    "\"accessors\":[{\"bufferView\":0,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"},"
+    "{\"bufferView\":0,\"byteOffset\":36,\"componentType\":5126,\"count\":3,\"type\":\"VEC3\"}]}",
+    primitives, enc);
+  t3_gltf *g = t3_gltf_parse(json, strlen(json), NULL, NULL);
+  CHECK(g && g->scene->child_count == 2);
+  if (g && g->scene->child_count == 2) {
+    t3_object *a = g->scene->children[0], *b = g->scene->children[1];
+    int parts = count == 1 ? 0 : count;
+    CHECK(a->child_count == parts + 1);
+    if (count == 70) CHECK(t3_object_get_by_name(a, "mesh_0_69") != NULL);
+    CHECK(b->child_count == parts);
+    CHECK(NEAR(a->position.x, 4) && NEAR(b->position.x, 0));
+    if (a->child_count > parts && b->child_count >= parts) {
+      for (int i = 0; i < count; i++) {
+        t3_mesh *first = (t3_mesh *)(parts ? a->children[i] : a);
+        t3_mesh *second = (t3_mesh *)(parts ? b->children[i] : b);
+        CHECK(first != second && first->geometry == second->geometry);
+        CHECK(first->materials[0] == second->materials[0]);
+        CHECK(NEAR(first->morph_influences[0], 0.75f));
+        CHECK(NEAR(second->morph_influences[0], 0.25f));
+      }
+    }
+  }
+  if (g) t3_release(g);
+}
+
 int main(void) {
   bool control = getenv("T3_TEST_CONTROL") && *getenv("T3_TEST_CONTROL") == '1';
   /* positions (3 x vec3), morph target 0 and 1 (3 x vec3 each) */
@@ -40,6 +81,8 @@ int main(void) {
                      0, 0, 0, 0, 0, 0, 0.25f, 0, 0 };
   char enc[200];
   base64((const unsigned char *)data, sizeof data, enc);
+  shared_mesh(enc, 1);
+  shared_mesh(enc, 70);
   const char *K = control ? "XKHR" : "KHR";
   char json[8192];
   snprintf(json, sizeof json,

@@ -49,7 +49,7 @@ typedef struct {
   t3_material **materials;
   t3_object **nodes;
   bool *is_bone, *mesh_skinned;
-  int *mesh_uses;
+  int *mesh_parts;          /* primitive children before attaching glTF nodes */
   t3_object **mesh_objects;  /* first instance of each mesh */
   /* every name handed out, owned by the t3_gltf */
   char **names; int name_n, name_cap;
@@ -98,12 +98,19 @@ static bool name_used(loader *L, const char *s) {
     if (!strcmp(L->names[i], s)) return true;
   return false;
 }
-static const char *unique_name(loader *L, const char *original) {
+static const char *next_name(loader *L, const char *original, int *suffix) {
   char base[200], cand[220];
   t3_property_binding_sanitize(original ? original : "", base, sizeof base);
-  snprintf(cand, sizeof cand, "%s", base);
-  for (int i = 1; name_used(L, cand); i++) snprintf(cand, sizeof cand, "%s_%d", base, i);
+  do {
+    int i = (*suffix)++;
+    if (i) snprintf(cand, sizeof cand, "%s_%d", base, i);
+    else snprintf(cand, sizeof cand, "%s", base);
+  } while (name_used(L, cand));
   return keep_name(L, cand);
+}
+static const char *unique_name(loader *L, const char *original) {
+  int suffix = 0;
+  return next_name(L, original, &suffix);
 }
 
 /* ── accessors ───────────────────────────────────────────────────── */
@@ -515,9 +522,9 @@ static const char *const *mesh_target_names(loader *L, const cgltf_mesh *md, int
 /* loadMesh: one Mesh per primitive (SkinnedMesh when a skinned node uses the
  * mesh); several primitives make a Group */
 static t3_object *load_mesh(loader *L, const cgltf_mesh *md, int mesh_index) {
-  t3_object *meshes[64];
-  int n = 0;
-  for (cgltf_size i = 0; i < md->primitives_count && n < 64; i++) {
+  t3_object *first = NULL, *group = NULL;
+  int suffix = 0;  /* all primitives share a base name, skip suffixes already taken */
+  for (cgltf_size i = 0; i < md->primitives_count; i++) {
     const cgltf_primitive *pr = &md->primitives[i];
     if (pr->type != cgltf_primitive_type_triangles && pr->type != cgltf_primitive_type_triangle_strip &&
         pr->type != cgltf_primitive_type_triangle_fan) continue; /* points / lines: not yet */
@@ -543,27 +550,32 @@ static t3_object *load_mesh(loader *L, const cgltf_mesh *md, int mesh_index) {
     }
     char def[32];
     snprintf(def, sizeof def, "mesh_%d", mesh_index);
-    mesh->base.name = unique_name(L, md->name ? md->name : def);
+    mesh->base.name = next_name(L, md->name ? md->name : def, &suffix);
     t3_material *fm = final_material(L, mesh, mat);
     if (fm != mat) {
       t3_retain(fm);
       t3_release(mesh->materials[0]);
       mesh->materials[0] = fm;
     }
-    meshes[n++] = &mesh->base;
+    if (!first) {
+      first = &mesh->base;
+      continue;
+    }
+    if (!group) {
+      group = t3_group_new();
+      t3_object_add(group, first);
+      t3_release(first);
+    }
+    t3_object_add(group, mesh);
+    t3_release(mesh);
   }
-  if (n == 1) return meshes[0];
-  t3_object *grp = t3_group_new();
-  for (int i = 0; i < n; i++) {
-    t3_object_add(grp, meshes[i]);
-    t3_release(meshes[i]);
-  }
-  return grp;
+  if (group) return group;
+  return first ? first : t3_group_new();
 }
 
-/* Object3D.clone for a mesh object (and its child meshes): same geometry
- * and materials (_getNodeRef for a mesh used by several nodes) */
-static t3_object *clone_mesh_object(loader *L, t3_object *src) {
+/* Share geometry and materials, but start from the mesh definition.
+ * The first node may already have its own TRS, weights and children. */
+static t3_object *clone_mesh_object(loader *L, t3_object *src, const cgltf_mesh *md, int parts) {
   t3_object *o;
   if (src->type == T3_MESH || src->type == T3_SKINNED_MESH) {
     t3_mesh *sm = (t3_mesh *)src;
@@ -572,7 +584,8 @@ static t3_object *clone_mesh_object(loader *L, t3_object *src) {
     else m = t3_mesh_new(sm->geometry, sm->materials[0]);
     if (sm->morph_influence_count) {
       t3_mesh_update_morph_targets(m);
-      memcpy(m->morph_influences, sm->morph_influences, (size_t)sm->morph_influence_count * sizeof(float));
+      for (cgltf_size w = 0; w < md->weights_count && (int)w < m->morph_influence_count; w++)
+        m->morph_influences[w] = md->weights[w];
       m->morph_target_names = sm->morph_target_names;
     }
     o = &m->base;
@@ -582,9 +595,8 @@ static t3_object *clone_mesh_object(loader *L, t3_object *src) {
   char nm[220];
   snprintf(nm, sizeof nm, "%s", src->name ? src->name : "");
   o->name = unique_name(L, nm);
-  o->position = src->position; o->quaternion = src->quaternion; o->rotation = src->rotation; o->scale = src->scale;
-  for (int i = 0; i < src->child_count; i++) {
-    t3_object *c = clone_mesh_object(L, src->children[i]);
+  for (int i = 0; i < parts; i++) {
+    t3_object *c = clone_mesh_object(L, src->children[i], md, 0);
     t3_object_add(o, c);
     t3_release(c);
   }
@@ -599,11 +611,12 @@ static t3_object *load_node(loader *L, const cgltf_node *nd) {
   t3_object *mesh_obj = NULL;
   if (nd->mesh) {
     cgltf_size mi = cgltf_mesh_index(L->d, nd->mesh);
-    if (L->mesh_uses[mi]++ == 0) {
+    if (!L->mesh_objects[mi]) {
       mesh_obj = load_mesh(L, nd->mesh, (int)mi);
       L->mesh_objects[mi] = mesh_obj;
+      L->mesh_parts[mi] = mesh_obj->child_count;
     } else {
-      mesh_obj = clone_mesh_object(L, L->mesh_objects[mi]);
+      mesh_obj = clone_mesh_object(L, L->mesh_objects[mi], nd->mesh, L->mesh_parts[mi]);
     }
     if (nd->weights_count)
       for (int c = -1; c < mesh_obj->child_count; c++) {
@@ -785,7 +798,7 @@ t3_gltf *t3_gltf_parse(const void *data, size_t len, t3_gltf_read_fn read, void 
   L.nodes = calloc(d->nodes_count + 1, sizeof *L.nodes);
   L.is_bone = calloc(d->nodes_count + 1, sizeof *L.is_bone);
   L.mesh_skinned = calloc(d->meshes_count + 1, sizeof *L.mesh_skinned);
-  L.mesh_uses = calloc(d->meshes_count + 1, sizeof *L.mesh_uses);
+  L.mesh_parts = calloc(d->meshes_count + 1, sizeof *L.mesh_parts);
   L.mesh_objects = calloc(d->meshes_count + 1, sizeof *L.mesh_objects);
   L.target_names = calloc(d->meshes_count + 1, sizeof *L.target_names);
   /* createDefaultMaterial */
@@ -831,7 +844,7 @@ t3_gltf *t3_gltf_parse(const void *data, size_t len, t3_gltf_read_fn read, void 
   g->_owned = L.owned;
   g->_owned_count = L.owned_n;
   free(L.views); free(L.texture_tried); free(L.materials); free(L.nodes); free(L.is_bone);
-  free(L.mesh_skinned); free(L.mesh_uses); free(L.mesh_objects); free(L.clones); free(L.target_names);
+  free(L.mesh_skinned); free(L.mesh_parts); free(L.mesh_objects); free(L.clones); free(L.target_names);
   cgltf_free(d);
   return g;
 }

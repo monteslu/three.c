@@ -5,6 +5,13 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.89 (2026-12-19)
+
+- [Shared glTF meshes](docs/r187-renderer.md#shared-gltf-meshes) now load
+  every triangle primitive, including those past the former limit of 64.
+  Later placements no longer inherit the first node's transform, children
+  or morph weight overrides.
+
 ## v0.187.88 (2026-12-18)
 
 - [Clearcoat normal maps on UV1](docs/r187-renderer.md#clearcoat-normals-on-uv1)

@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.88"
+#define T3_VERSION "0.187.89"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1209,7 +1209,10 @@ void t3_geometry_translate(t3_geometry *g, float x, float y, float z);
 t3_geometry *t3_buffer_geometry_loader_parse(const char *json, size_t len);
 
 /* GLTFLoader (glTF 2.0, .gltf or .glb). gltf->scene is three.js's gltf.scene
- * (a Group); gltf->animations its clips. The objects use names the t3_gltf
+ * (a Group). A mesh with several triangle primitives becomes a group.
+ * Repeated mesh nodes share geometry and materials. Each node owns its
+ * transform, children and morph weights. gltf->animations holds the clips.
+ * The objects use names the t3_gltf
  * owns: keep it alive (retained) while they are in use. read fetches an
  * external file (buffer or image) by its uri, returning malloc'd bytes, or
  * NULL; it may be NULL for a self-contained .glb. */

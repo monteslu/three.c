@@ -6,6 +6,24 @@ those same programs by capturing them from three.js itself and turning them
 into C tables. This document covers how the tables are made, how the
 renderer uses them, and what is specific to WebGPU.
 
+## Shared glTF meshes
+
+`t3_gltf_parse` uses the default scene or the first scene when the file
+omits the default. A mesh with one triangle primitive becomes a mesh object.
+Several triangle primitives become a group with one child mesh per primitive,
+in source order. The loader converts triangle strips and fans to triangles
+and skips point and line primitives. It also attaches the node's own children
+after the primitive meshes.
+
+Nodes that reference the same mesh share geometry and materials. Each node
+starts with the mesh's default morph weights and applies its own overrides.
+Moving one node or changing its weights leaves the other instances alone.
+Changing a shared material affects all of them.
+
+The [loader test](../test/test_gltf_materials.c) parses two placements of
+a 70-primitive mesh. One has a child, a translation and a weight override.
+It checks both hierarchies and the shared geometry without a GPU.
+
 ## Copy render target regions
 
 Use `t3_renderer_copy_rects` between draws to move several rectangles
