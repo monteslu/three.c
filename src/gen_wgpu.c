@@ -59,7 +59,7 @@ struct gen_wgpu_prog {
   struct ulayout ulayouts[MAX_UVAR]; int n_ulayouts;
 };
 
-struct target { WGPUTexture tex; WGPUTextureView view; int w, h; WGPUTextureFormat fmt; };
+struct target { WGPUTexture tex; WGPUTextureView view; int w, h; WGPUTextureFormat fmt; int samples; };
 struct vbstore;
 struct vbuse {
   struct vbstore *buffer;
@@ -2884,16 +2884,32 @@ WGPUTextureView t3_wgpu_viewport_copy(t3_wgpu *w, void **slot, WGPUTextureView s
   return x->v;
 }
 WGPUTextureView t3_wgpu_target(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, bool sampled) {
+  return t3_wgpu_target_ms(w, slot, width, height, fmt, sampled, 1);
+}
+WGPUTextureView t3_wgpu_target_ms(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, bool sampled, int samples) {
   struct target *x = *slot;
-  if (x && x->w == width && x->h == height && x->fmt == fmt) return x->view;
+  if (samples < 1) samples = 1;
+  if (x && x->w == width && x->h == height && x->fmt == fmt && x->samples == samples) return x->view;
   if (!x) { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); *slot = x; }
   else { wgpuTextureViewRelease(x->view); wgpuTextureRelease(x->tex); view_epoch++; }
-  WGPUTextureDescriptor d = { .usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc | (sampled ? WGPUTextureUsage_TextureBinding : 0),
-    .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)width, (uint32_t)height, 1 }, .format = fmt, .mipLevelCount = 1, .sampleCount = 1 };
+  /* a multisampled texture is only drawn into and resolved: no copies, no sampling */
+  WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment;
+  if (samples == 1) usage |= WGPUTextureUsage_CopySrc | (sampled ? WGPUTextureUsage_TextureBinding : 0);
+  WGPUTextureDescriptor d = { .usage = usage, .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)width, (uint32_t)height, 1 },
+    .format = fmt, .mipLevelCount = 1, .sampleCount = (uint32_t)samples };
   x->tex = wgpuDeviceCreateTexture(w->dev, &d);
   x->view = wgpuTextureCreateView(x->tex, NULL);
-  x->w = width; x->h = height; x->fmt = fmt;
+  x->w = width; x->h = height; x->fmt = fmt; x->samples = samples;
   return x->view;
+}
+void t3_wgpu_target_free(void **slot) {
+  struct target *x = *slot;
+  if (!x) return;
+  wgpuTextureViewRelease(x->view);
+  wgpuTextureRelease(x->tex);
+  view_epoch++;
+  free(x);
+  *slot = NULL;
 }
 
 static void map_done(WGPUMapAsyncStatus status, WGPUStringView msg, void *u1, void *u2) {

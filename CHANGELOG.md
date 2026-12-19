@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## Unreleased
+
+- `t3_renderer_set_antialias` on WebGPU: the renderer's own targets are
+  multisampled (4x, WebGPU's one count) and resolved before the output pass
+  reads them, as r187's WebGPURenderer draws its framebuffer target with
+  `samples`. Before, the WebGPU backend drew one sample whatever the setting.
+  A renderer's screen targets are released on destroy.
+
 ## v0.187.94 (2026-12-20)
 
 - [Collect every completed GPU timer query](docs/perf.md#collect-every-completed-query)

@@ -1425,7 +1425,9 @@ void t3_renderer_set_scissor_test(t3_renderer *r, bool on);
 /* renderer.autoClear (default true) and renderer.clear(color, depth, stencil) */
 void t3_renderer_set_auto_clear(t3_renderer *r, bool on);
 /* new WebGPURenderer({ antialias: true }): render multisampled (samples, e.g.
- * 4; 0 = off) and resolve into the default framebuffer after each render. */
+ * 4; 0 = off) and resolve into the default framebuffer after each render. A
+ * WebGPU device in compatibility mode can do so only for linear output with no
+ * tone mapping (it multisamples no RGBA16Float). */
 void t3_renderer_set_antialias(t3_renderer *r, int samples);
 /* The framebuffer the renderer draws to as "the screen" (default 0): an
  * embedder's own target, such as a 2D engine's canvas FBO. */

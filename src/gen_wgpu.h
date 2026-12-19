@@ -169,6 +169,10 @@ void t3_wgpu_adopt(t3_texture *t, WGPUTexture tex, WGPUTextureView view, int lev
 void t3_wgpu_release(uint32_t kind, void *thing);
 /* a render target texture of a format, recreated when the size changes */
 WGPUTextureView t3_wgpu_target(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, bool sampled);
+/* the same, with samples per pixel (1, or 4 for MSAA: only drawn into and resolved) */
+WGPUTextureView t3_wgpu_target_ms(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, bool sampled, int samples);
+/* a target made by t3_wgpu_target(_ms) let go (the slot left empty) */
+void t3_wgpu_target_free(void **slot);
 
 /* a render target's attachments (made, or remade after a resize): colour
  * (the multisampled one when samples > 1, with `resolve` the target's own

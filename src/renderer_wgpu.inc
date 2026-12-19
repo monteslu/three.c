@@ -1258,14 +1258,24 @@ static void wgpu_destination(t3_renderer *r, wgpu_dest *d) {
     return;
   }
   d->out = r->wg_ext_out ? (WGPUTextureView)r->wg_ext_out : t3_wgpu_target(w, &r->wg_out, r->width, r->height, r->wg_out_format, true);
-  d->depth = t3_wgpu_target(w, &r->wg_depth, r->width, r->height, t3_wgpu_depth_format(w), false);
   /* r187 draws straight into the canvas when the output needs no conversion
    * (no tone mapping, linear output colour space): no target, no output pass */
   d->direct = r->output_color_space != T3_SRGB_COLOR_SPACE && !r->tone_mapping;
-  d->color = d->direct ? d->out : t3_wgpu_target(w, &r->wg_color, r->width, r->height, WGPUTextureFormat_RGBA16Float, true);
+  WGPUTextureView single = d->direct ? d->out : t3_wgpu_target(w, &r->wg_color, r->width, r->height, WGPUTextureFormat_RGBA16Float, true);
   r->wg_pass_format = d->direct ? (r->wg_ext_out ? r->wg_ext_out_format : r->wg_out_format) : WGPUTextureFormat_RGBA16Float;
   r->wg_depth_format = t3_wgpu_depth_format(w);
-  r->wg_samples = 1;
+  /* new WebGPURenderer({ antialias: true }): r187 draws the scene multisampled (WebGPU's 4) and resolves it into what
+   * a pass of one sample draws into, before the output pass reads it. A compatibility mode device multisamples no half
+   * floats: there only what goes straight to the output is */
+  r->wg_samples = r->msaa_samples > 1 && (d->direct || !t3_wgpu_compat(w)) ? 4 : 1;
+  if (r->wg_samples > 1) {
+    d->color = t3_wgpu_target_ms(w, &r->wg_color_ms, r->width, r->height, (WGPUTextureFormat)r->wg_pass_format, false, 4);
+    d->resolve = single;
+    d->depth = t3_wgpu_target_ms(w, &r->wg_depth_ms, r->width, r->height, (WGPUTextureFormat)r->wg_depth_format, false, 4);
+  } else {
+    d->color = single;
+    d->depth = t3_wgpu_target(w, &r->wg_depth, r->width, r->height, (WGPUTextureFormat)r->wg_depth_format, false);
+  }
 }
 
 static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
@@ -1357,7 +1367,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   backpass_side(r, T3_DOUBLE_SIDE);
   t3_wgpu_end_pass(w);
   if (r->tc_live) { r->tc_live = false; t3_wgpu_cull_end(w); }
-  if (!D.direct && !r->depth_prepass) wgpu_output_pass(r, D.color, D.out);
+  if (!D.direct && !r->depth_prepass) wgpu_output_pass(r, D.resolve ? D.resolve : D.color, D.out);
   if (!rt && !r->depth_prepass) count_output_pass(r);
   if (timer >= 0) t3_wgpu_timer_end(w, timer);
   t3_wgpu_end_frame(w);

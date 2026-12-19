@@ -323,6 +323,9 @@ struct t3_renderer {
   void *wg_cast_inst;
   void **wg_inst_slot;   /* the instance stream batched draws read: &wg_inst, or &wg_cast_inst while casters draw */
   void *wg_dfg, *wg_inst, *wg_quad, *wg_color, *wg_depth, *wg_out;
+  /* antialias (t3_renderer_set_antialias): the multisampled colour and depth the screen's pass draws into, its colour
+   * resolved into wg_color (or the output itself when the output needs no conversion) */
+  void *wg_color_ms, *wg_depth_ms;
   /* WebGPU render objects (renderer_wgpu.inc): an open-addressed table of what each (object, material, group, pass)
    * drew with, ro_frame the renders drawn, ro_ctx the renderer's program inputs (taken at ro_ctx_stamp) */
   struct wgpu_ro *ro; uint32_t ro_n, ro_ecap;   /* (the render objects, dense) */
@@ -581,6 +584,11 @@ void t3_renderer_destroy(t3_renderer *r) {
   free(r->ro);
   free(r->tc_job); free(r->tc_cull);
   free(r->ro_slots);
+  t3_wgpu_target_free(&r->wg_color);
+  t3_wgpu_target_free(&r->wg_depth);
+  t3_wgpu_target_free(&r->wg_out);
+  t3_wgpu_target_free(&r->wg_color_ms);
+  t3_wgpu_target_free(&r->wg_depth_ms);
   t3_wgpu_destroy(r->wgpu);
 #else
   for (int i = 0; i < r->gen_n; i++) t3_gen_gl_free(r->gen[i].gl);
