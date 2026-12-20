@@ -201,6 +201,7 @@ selects detail independently for each viewport using local simplification errors
 loader create and release individual static triangle ranges.
 [Density fields](docs/density.md) generate bounded batches of oriented surface
 elements for overhangs and other volumetric terrain.
+[Wind Arch](docs/density.md#explore-wind-arch-in-webgl-2) draws a procedural sandstone arch in WebGL 2.
 
 First-use (compile) stalls, frame hitches and per-draw CPU cost on both
 backends have their own suite with a baseline and a regression check:

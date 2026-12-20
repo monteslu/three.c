@@ -66,3 +66,28 @@ The test covers all 256 sign masks, invalid samples, two faces of a slab,
 analytic sphere error and matching results when a volume is split into
 eight blocks. The full test suite includes the draw example on both backends
 when built with WebGPU.
+
+## Explore Wind Arch in WebGL 2
+
+With Emscripten 4.0.18 and Node 24 in PATH, run these commands from the
+repository root.
+
+```sh
+sh examples/density/build.sh
+node test/density-web.mjs
+```
+
+Open `build/density-web/arch.html` directly in a browser. Drag to rotate,
+scroll to zoom and select Reset to return to the front. Look through the
+opening and check that the shadow stays on the floor as the view moves.
+The offline test checks the ceiling, floor and roof and compares two
+complete generations before any browser processing.
+
+[arch.c](../examples/density/arch.c) samples the scalar field in blocks
+of 32 cells, estimates smoother normals with the same field and bakes
+sun visibility at load time. [The viewer](../examples/density/arch.html)
+uses raw WebGL 2 to submit the 32-byte records as a single instanced
+draw. Each quad is trimmed to a disc in the fragment shader. The canvas
+is limited to 1280 × 720 and redraws on demand. Discs can be visible
+along sharp edges at close range. This finite model has fixed detail
+and lighting. It needs neither WebGPU nor a server.

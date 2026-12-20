@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wind Arch · three.c</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:linear-gradient(#225585,#78bbda 38%,#f9d6aa 72%,#9e6349);color:#fff6de;font:15px system-ui}
+canvas{display:block;width:100vw;height:100dvh;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+footer{position:fixed;bottom:0;width:100%;padding:48px 4vw 24px;pointer-events:none;background:linear-gradient(transparent,#100e14cc);text-shadow:0 1px 3px #20100b}
+b{letter-spacing:.15em}small{display:block;margin-top:6px}
+button{position:absolute;right:4vw;bottom:24px;pointer-events:auto;border:1px solid #fffc;border-radius:2em;padding:.65em 1em;color:inherit;background:#10142b88}
+@media(max-width:600px){footer{padding-right:25vw}}
+</style>
+<canvas aria-label="A sandstone arch. Drag to orbit and scroll to zoom."></canvas>
+<footer><b>WIND ARCH</b><small>Generating terrain…</small><button>Reset</button></footer>
+<script type="module">
+const canvas=document.querySelector('canvas'),status=document.querySelector('small');
+try {
+ const gl=canvas.getContext('webgl2',{antialias:false,alpha:true});
+ if(!gl)throw Error('WebGL 2 unavailable');
+ const {instance:{exports:m}}=await WebAssembly.instantiate(Uint8Array.from(atob('WASM_BASE64'),c=>c.charCodeAt(0)));
+ m._initialize();
+ const count=m.generate();
+ if(count<=0)throw Error('Invalid terrain');
+ const program=gl.createProgram();
+ function shader(type,source){
+   const s=gl.createShader(type);
+   gl.shaderSource(s,'#version 300 es\nprecision highp float;\n'+source);
+   gl.compileShader(s);
+   if(!gl.getShaderParameter(s,gl.COMPILE_STATUS))throw Error(gl.getShaderInfoLog(s));
+   gl.attachShader(program,s);
+ }
+ shader(gl.VERTEX_SHADER,`
+ layout(location=0) in vec4 sphere;
+ layout(location=1) in vec4 face;
+ uniform vec4 orbit;
+ out vec2 uv;
+ out vec3 world;
+ flat out vec3 normal;
+ flat out float visibility;
+ void main(){
+   float a=orbit.x,h=orbit.y;
+   vec3 back=vec3(sin(a)*cos(h),sin(h),cos(a)*cos(h)),right=vec3(cos(a),0.,-sin(a));
+   vec3 up=cross(back,right);
+   normal=face.xyz;visibility=face.w;
+   vec3 u=normalize(cross(abs(normal.y)<.9?vec3(0,1,0):vec3(1,0,0),normal));
+   uv=vec2((gl_VertexID&1)*2-1,(gl_VertexID&2)-1);
+   world=sphere.xyz+sphere.w*(uv.x*u+uv.y*cross(normal,u));
+   vec3 delta=world-vec3(0,2.8,0);
+   float z=orbit.z-dot(back,delta);
+   gl_Position=vec4(dot(right,delta)*1.97/orbit.w,dot(up,delta)*1.97,z*1.005-.401,z);
+ }`);
+ shader(gl.FRAGMENT_SHADER,`
+ in vec2 uv;
+ in vec3 world;
+ flat in vec3 normal;
+ flat in float visibility;
+ out vec4 color;
+ float hash(vec3 p){
+   p=fract(p*.1031);p+=dot(p,p.yzx+33.33);return fract((p.x+p.y)*p.z);
+ }
+ float stone(vec3 p){
+   vec3 q=floor(p),f=fract(p);f=f*f*(3.-2.*f);
+   return mix(mix(mix(hash(q),hash(q+vec3(1,0,0)),f.x),mix(hash(q+vec3(0,1,0)),hash(q+vec3(1,1,0)),f.x),f.y),
+     mix(mix(hash(q+vec3(0,0,1)),hash(q+vec3(1,0,1)),f.x),mix(hash(q+vec3(0,1,1)),hash(q+1.),f.x),f.y),f.z);
+ }
+ void main(){
+   if(dot(uv,uv)>1.)discard;
+   float strata=stone(world*vec3(.4,4.7,.5)+stone(world*.37));
+   float grit=stone(world*13.);
+   vec3 albedo=mix(vec3(.32,.054,.024),vec3(.94,.44,.155),.54*strata+.27*grit+.19*stone(world*2.3));
+   albedo=mix(albedo,vec3(.93,.62,.36),smoothstep(.65,.97,normal.y)*.65);
+   float light=max(dot(normal,vec3(-.74,.55,.39)),0.)*visibility;
+   vec3 rgb=albedo*mix(.38,1.,smoothstep(-4.,.2,world.y))*(vec3(.21,.22,.34)+.105*normal.y+vec3(1.25,1.08,.82)*light);
+   color=vec4(pow(rgb,vec3(.52)),1.);
+ }`);
+ gl.linkProgram(program);
+ if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(program));
+ gl.useProgram(program);
+ gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer());
+ gl.bufferData(gl.ARRAY_BUFFER,new Uint8Array(m.memory.buffer,m.records(),count*32),gl.STATIC_DRAW);
+ for(let i=0;i<2;i++){
+   gl.enableVertexAttribArray(i);
+   gl.vertexAttribPointer(i,4,gl.FLOAT,false,32,16*i);
+   gl.vertexAttribDivisor(i,1);
+ }
+ const orbit=gl.getUniformLocation(program,'orbit');
+ gl.enable(gl.DEPTH_TEST);
+ gl.enable(gl.CULL_FACE);
+ gl.clearColor(0,0,0,0);
+ let a,h,z,pending=false;
+ function draw(){
+   pending=false;
+   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+   gl.uniform4f(orbit,a,h,z,canvas.width/canvas.height);
+   gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,count);
+ }
+ function update(){if(!pending){pending=true;requestAnimationFrame(draw)}}
+ function reset(){a=-.26;h=.13;z=29;update()}
+ function fit(){
+   const scale=Math.min(devicePixelRatio,1280/innerWidth,720/innerHeight);
+   canvas.width=Math.round(innerWidth*scale);canvas.height=Math.round(innerHeight*scale);
+   gl.viewport(0,0,canvas.width,canvas.height);update();
+ }
+ addEventListener('resize',fit);
+ document.querySelector('button').onclick=reset;
+ canvas.onpointerdown=e=>canvas.setPointerCapture(e.pointerId);
+ canvas.onpointermove=e=>{
+   if(!canvas.hasPointerCapture(e.pointerId))return;
+   a-=.006*e.movementX;h=Math.min(1.35,Math.max(-.09,h+.005*e.movementY));update();
+ };
+ canvas.onwheel=e=>{e.preventDefault();z=Math.max(9,Math.min(48,z*Math.exp(e.deltaY*.001)));update()};
+ reset();fit();
+ status.textContent='three.c  /  WebGL 2  /  '+count.toLocaleString()+' surfels  ·  Drag to orbit, scroll to zoom';
+} catch(e){status.textContent=e.message;throw e}
+</script></html>

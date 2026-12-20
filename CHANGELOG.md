@@ -5,6 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## Unreleased
+
+- [Wind Arch](docs/density.md#explore-wind-arch-in-webgl-2) builds a single
+  offline HTML file with WebAssembly terrain generation and WebGL 2 drawing.
+
 ## v0.187.92 (2026-12-19)
 
 - [Extract oriented surface elements from signed fields](https://github.com/monteslu/three.c/blob/v0.187.92/docs/density.md)
