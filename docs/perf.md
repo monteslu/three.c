@@ -99,7 +99,32 @@ WebGPU timestamps bracket the render's commands, including shadow and
 output passes on its encoder. Separate queue writes, CPU recording and
 presentation are outside that interval. Four asynchronous readback slots
 allow the renderer to keep drawing without waiting. If all four are busy,
-a render goes untimed. Only the most recent completed sample is reported.
+a render goes untimed.
 When supplying your own encoder, submit it to the queue before calling
 `t3_renderer_wgpu_submit` to begin readback. Detaching an encoder alone
 does not submit it. Turning timing off retains the last reported result.
+
+### Collect every completed query
+
+From v0.187.94, read the batch immediately after each render. This avoids
+losing measurements when several asynchronous queries resolve together.
+
+```c
+const t3_render_info *info = t3_renderer_info(renderer);
+for (unsigned i = 0; i < info->gpu_sample_count; ++i) {
+  t3_gpu_sample sample = info->gpu_samples[i];
+  printf("render %u took %.6f ms\n", sample.frame, sample.ms);
+}
+```
+
+Use the source frame to join times to draw counts. WebGPU can return
+older results after a newer result. The batch holds up to
+`T3_GPU_SAMPLE_CAP` results, one per readback slot. Its count resets at the
+next render, including when timing is disabled. The existing `gpu_frame`
+and `gpu_ms` fields still identify the newest measured render. Count
+missing frames separately when summarizing a trace. Neither unavailable
+queries nor GPU clock disjoints imply zero rendering time.
+
+The WebGPU test in `test/test_wgpu_external.c` checks the frame IDs and
+times with normal submission, deferred submission and an external encoder.
+Run with `T3_TEST_NO_TIMESTAMPS=1` to exercise an unsupported device.

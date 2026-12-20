@@ -99,7 +99,7 @@ and BufferGeometryLoader. Header-only bridges to Box2D v3 (`three_box2d.h`)
 and Box3D (`three_box3d.h`).
 
 For embedders: `t3_set_allocator`, world matrices the embedder owns
-(`t3_object_set_matrix_world`), [per-render GPU timing on GLES and WebGPU](docs/perf.md#per-render-gpu-timing), the shadow caster pass
+(`t3_object_set_matrix_world`), [GPU timing with batches of completed queries on GLES and WebGPU](docs/perf.md#collect-every-completed-query), the shadow caster pass
 into any target (`t3_renderer_render_depth`, GLES), the opaque queue alone
 (`t3_renderer_render_opaque`, alpha-tested cutouts included) and a depth
 prepass of it that writes no colour and skips the background and output pass

@@ -1056,6 +1056,8 @@ static void gpu_timer_begin(t3_renderer *r) {
     if (!disjoint) {
       r->info.gpu_ms = ns / 1e6;
       r->info.gpu_frame = r->gq_frame[r->gq_head];
+      _Static_assert(T3_GPU_SAMPLE_CAP >= 4, "timer results must fit the GL query ring");
+      r->info.gpu_samples[r->info.gpu_sample_count++] = (t3_gpu_sample){ r->info.gpu_frame, r->info.gpu_ms };
     }
     r->gq_head = (r->gq_head + 1) & 3;
     r->gq_count--;
@@ -4283,6 +4285,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->hook_casts = 0;
   r->stamp++;
   r->info.frame++;
+  r->info.gpu_sample_count = 0;
   r->info.calls = r->info.triangles = r->info.skipped = r->info.prepass_depth = r->info.prepass_loaded = r->info.instances_culled = r->info.triangle_cull_draws = r->info.triangle_cull_tested = r->info.meshlets_tested = r->info.meshlets_hiz = 0;
   r->info.background_tested = 0;
   r->info.prepass_alpha = 0;

@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: ["**"]  # Release tags reuse the tested commit on main.
   pull_request:
 
 jobs:

@@ -5,6 +5,13 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.94 (2026-12-20)
+
+- [Collect every completed GPU timer query](docs/perf.md#collect-every-completed-query)
+  from `t3_render_info.gpu_samples` after each render. GL and WebGPU keep
+  results that arrive together and preserve the existing latest-frame fields.
+  Recompile consumers that copy `t3_render_info` by value.
+
 ## v0.187.93 (2026-12-20)
 
 - [Extract surface elements in depth ranges](docs/density.md#spread-a-block-across-frames)

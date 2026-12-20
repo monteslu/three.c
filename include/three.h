@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.93"
+#define T3_VERSION "0.187.94"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -1354,6 +1354,10 @@ typedef enum {
   T3_AGX_TONE_MAPPING = 6, T3_NEUTRAL_TONE_MAPPING = 7 /* r187 (the generated renderer) */
 } t3_tone_mapping;
 
+/* A completed asynchronous timer query, identified by the render it measured. */
+typedef struct t3_gpu_sample { unsigned frame; double ms; } t3_gpu_sample;
+#define T3_GPU_SAMPLE_CAP 4
+
 typedef struct t3_render_info {
   unsigned frame, calls, triangles, programs, geometries, textures;
   unsigned skipped;   /* draws of the last render that could not be made: a material state the program table lacks, an extension program with no hook */
@@ -1385,6 +1389,11 @@ typedef struct t3_render_info {
   unsigned prepass_equal;
   unsigned meshlets_hiz;    /* meshlets submitted with a matching Hi-Z pyramid */
   unsigned meshlets_tested; /* variable-sized clusters submitted to WebGPU triangle culling */
+  /* All valid timer results received during this render, in completion
+   * polling order. Read indices [0,gpu_sample_count) before rendering again.
+   * Results can arrive out of frame order. gpu_frame remains the newest. */
+  unsigned gpu_sample_count;
+  t3_gpu_sample gpu_samples[T3_GPU_SAMPLE_CAP];
 } t3_render_info;
 
 typedef struct t3_renderer t3_renderer;

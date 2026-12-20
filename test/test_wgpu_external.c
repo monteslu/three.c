@@ -232,6 +232,8 @@ int main(void) {
    * device control. The bounding passes must not change a single texel. */
   const t3_render_info *info = t3_renderer_info(r);
   check(info->gpu_timer_supported == -1 && info->gpu_ms < 0, "no timer allocation by default");
+  unsigned received[3 * 8 * 6], nreceived = 0;
+  bool valid_samples = true;
   t3_renderer_set_gpu_timing(r, true);
   for (int mode = 0; mode < 3; mode++) {
     unsigned start = info->frame;
@@ -240,7 +242,23 @@ int main(void) {
       WGPUCommandEncoder ext = mode == 2 ? wgpuDeviceCreateCommandEncoder(dev, NULL) : NULL;
       if (ext) t3_renderer_set_external_encoder(r, (uintptr_t)ext);
       /* More draws than readback slots on one encoder. */
-      for (int k = 0; k < (mode ? 6 : 1); k++) t3_renderer_render(r, scene, cam);
+      for (int k = 0; k < (mode ? 6 : 1); k++) {
+        unsigned latest = info->gpu_frame;
+        t3_renderer_render(r, scene, cam);
+        if (info->gpu_sample_count > T3_GPU_SAMPLE_CAP) return 1;
+        for (unsigned m = 0; m < info->gpu_sample_count; m++) {
+          t3_gpu_sample sample = info->gpu_samples[m];
+          valid_samples &= sample.frame > 0 && sample.frame < info->frame && isfinite(sample.ms) && sample.ms >= 0;
+          for (unsigned n = 0; n < nreceived; n++) valid_samples &= received[n] != sample.frame;
+          if (nreceived >= sizeof received / sizeof *received) return 1;
+          received[nreceived++] = sample.frame;
+          if (sample.frame > latest) {
+            latest = sample.frame;
+            if (latest == info->gpu_frame) valid_samples &= info->gpu_ms == sample.ms;
+          }
+        }
+        valid_samples &= latest == info->gpu_frame;
+      }
       if (ext) {
         t3_renderer_set_external_encoder(r, 0);
         WGPUCommandBuffer cmds = wgpuCommandEncoderFinish(ext, NULL);
@@ -260,10 +278,11 @@ int main(void) {
             isfinite(info->gpu_ms) && info->gpu_ms >= 0, "timestamp belongs to an earlier submitted render");
     } else check(info->gpu_timer_supported == 0 && info->gpu_ms < 0, "timestamp feature unavailable");
   }
+  check(valid_samples && (timer ? nreceived > 0 : nreceived == 0), "all completed timers unique and consistent with latest");
   t3_renderer_set_gpu_timing(r, false);
   unsigned last_timed = info->gpu_frame;
   t3_renderer_render(r, scene, cam);
-  check(info->gpu_frame == last_timed, "disabled timing leaves last sample alone");
+  check(!info->gpu_sample_count && info->gpu_frame == last_timed, "disabled timing leaves last sample alone");
 
   /* B: flip_y: the same picture, rows stored bottom-up */
   et.flip_y = true;

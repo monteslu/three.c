@@ -440,10 +440,15 @@ int t3_wgpu_timer_begin(t3_wgpu *w, t3_render_info *info) {
       if (!status) continue;
       if (status > 0) {
         const uint64_t *ns = wgpuBufferGetConstMappedRange(s->buffer, 0, 16);
-        if (ns && ns[1] >= ns[0] && s->serial > t->received) {
-          info->gpu_ms = (double)(ns[1] - ns[0]) / 1e6;
-          info->gpu_frame = s->frame;
-          t->received = s->serial;
+        if (ns && ns[1] >= ns[0]) {
+          _Static_assert(T3_GPU_SAMPLE_CAP >= TIMER_SLOTS, "timer results must fit the readback ring");
+          double ms = (double)(ns[1] - ns[0]) / 1e6;
+          info->gpu_samples[info->gpu_sample_count++] = (t3_gpu_sample){ s->frame, ms };
+          if (s->serial > t->received) {
+            info->gpu_ms = ms;
+            info->gpu_frame = s->frame;
+            t->received = s->serial;
+          }
         }
         wgpuBufferUnmap(s->buffer);
       }
