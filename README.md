@@ -199,6 +199,8 @@ local depth so a nearby object in one corner need not expand every test.
 selects detail independently for each viewport using local simplification errors.
 [Geometry pages](docs/meshlets.md#independent-geometry-pages) let a streaming
 loader create and release individual static triangle ranges.
+[Density fields](docs/density.md) generate bounded batches of oriented surface
+elements for overhangs and other volumetric terrain.
 
 First-use (compile) stalls, frame hitches and per-draw CPU cost on both
 backends have their own suite with a baseline and a regression check:

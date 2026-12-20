@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.91"
+#define T3_VERSION "0.187.92"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -455,6 +455,19 @@ t3_geometry *t3_geometry_new(void);
  * (NULL destination: measure) or zero on failure. Decode owns its copy. */
 size_t t3_geometry_page_encode(const t3_geometry *g, void *data, size_t capacity);
 t3_geometry *t3_geometry_page_decode(const void *data, size_t size);
+
+/* Surface elements from a signed scalar field (docs/density.md).
+ * Samples are x-fastest on a (cells + 1)^3 lattice, negative inside.
+ * Returns the total number of crossing cells, writing the first capacity
+ * elements, or -1 for invalid input. NULL output counts only. */
+typedef struct {
+  t3_vec3 center; /* brick-local, in cell units */
+  float radius;   /* support extent in the tangent plane */
+  t3_vec3 normal; /* toward increasing field values */
+  uint32_t cell;  /* x + cells * (y + cells * z) */
+} t3_surfel;
+int t3_density_surfels(const float *samples, size_t count, int cells, t3_surfel *out, size_t capacity);
+
 void t3_geometry_set_attribute(t3_geometry *g, t3_attr_slot slot, t3_attribute *a);
 void t3_geometry_set_index(t3_geometry *g, t3_attribute *index);
 /* geometry.setAttribute(name, a) for a name outside the fixed slots (a

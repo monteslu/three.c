@@ -1,0 +1,68 @@
+# Surface elements from a density field
+
+Available from v0.187.92. Use a volume for terrain with multiple surfaces
+above a point, such as a rock shelf. Sample your signed field once on the
+CPU and cache a list of oriented surface elements (surfels) for each block.
+The extractor has no renderer dependency and makes no allocations.
+
+## Extract a block
+
+```c
+#include <math.h>
+#include "three.h"
+
+static float samples[17*17*17];
+static t3_surfel elements[16*16*16];
+
+int rock_shelf(void) {
+  for (int z=0; z<=16; z++) for (int y=0; y<=16; y++) for (int x=0; x<=16; x++) {
+    float u=(x-8)/7.f, v=(y-9)/2.f, w=(z-8)/5.f;
+    float shelf=u*u+v*v+w*w-1;
+    float pillar=(x-4)*(x-4)+(z-8)*(z-8)-4.f;
+    samples[x+17*(y+17*z)]=fminf(shelf,fmaxf(pillar,y-9.f));
+  }
+  return t3_density_surfels(samples,17*17*17,16,elements,16*16*16);
+}
+```
+
+Pass 1 to 128 cells per side and exactly `(cells+1)^3` finite floats.
+Use negative values inside and zero or positive values outside. Adjacent
+blocks share a lattice face. Compute shared samples from identical global
+integer coordinates to avoid discrepancies. Keep the block origin separate.
+Subtract the camera origin in high precision before converting to float.
+
+The return value is the total number of sign-changing cells. A null output
+counts them. A short buffer gets the first `capacity` results in x-fastest
+order. Compare the return value with capacity before drawing. Invalid inputs
+return -1 without modifying output. Use separate input and output buffers.
+
+## Interpret the surface
+
+Each record carries the cell index, the mean of its interpolated edge
+crossings, a unit normal toward increasing density and a radius covering
+the cell projected onto the tangent plane. Multiply center and radius by
+the same cell size. At a stationary point the steepest crossing edge
+supplies a fallback direction. The mean need not lie on the exact surface.
+Multiple sheets in a single cell may merge. A feature with no sign change
+at the corners is invisible. Refine the grid for thin details.
+
+The [draw example](../test/test_density_views.c) orients instanced opaque
+discs using these normals. It compares six 256 × 256 silhouettes with an
+analytic sphere on GLES and WebGPU. The test allows a two-pixel boundary
+band and up to 630 differing pixels per view. The discs are triangle fans.
+This provides a coverage reference for future GPU implementations.
+Gaussian blending, GPU generation and streaming are outside this API.
+
+## Verify a change
+
+After `./build.sh`, run the CPU checks with the following commands on Linux.
+
+```sh
+cc -std=c99 -O2 -I include test/test_density.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm -o build/density
+./build/density
+```
+
+The test covers all 256 sign masks, invalid samples, two faces of a slab,
+analytic sphere error and matching results when a volume is split into
+eight blocks. The full test suite includes the draw example on both backends
+when built with WebGPU.

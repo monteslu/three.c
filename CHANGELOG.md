@@ -5,6 +5,13 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.92 (2026-12-19)
+
+- [Extract oriented surface elements from signed fields](https://github.com/monteslu/three.c/blob/v0.187.92/docs/density.md)
+  with `t3_density_surfels`. Query capacity or fill a caller-owned buffer
+  in cell order. The CPU test checks block boundaries and an analytic
+  sphere. GLES and WebGPU draw instanced discs from six directions.
+
 ## v0.187.91 (2026-12-19)
 
 - [Cull hidden meshlets during camera travel](docs/meshlets.md#reject-hidden-parts-of-a-mesh)
