@@ -52,16 +52,23 @@ static t3_surfel density_surfel(const float d[8], int x, int y, int z, int n) {
 }
 
 int t3_density_surfels(const float *samples, size_t count, int cells, t3_surfel *out, size_t capacity) {
+  return t3_density_surfels_range(samples,count,cells,0,cells,out,capacity);
+}
+
+int t3_density_surfels_range(const float *samples, size_t count, int cells, int first_z, int end_z,
+                             t3_surfel *out, size_t capacity) {
   if (!samples || cells<1 || cells>128) return -1;
   int row=cells+1, plane=row*row;
   if (count!=(size_t)row*plane) return -1;
-  for (size_t i=0; i<count; ++i) {
+  if (first_z<0 || end_z<first_z || end_z>cells) return -1;
+  if (first_z==end_z) return 0;
+  for (int i=first_z*plane; i<(end_z+1)*plane; ++i) {
     uint32_t bits;
     memcpy(&bits,samples+i,sizeof bits);
     if ((bits&0x7f800000u)==0x7f800000u) return -1;
   }
   int total=0;
-  for (int z=0; z<cells; ++z) for (int y=0; y<cells; ++y) for (int x=0; x<cells; ++x) {
+  for (int z=first_z; z<end_z; ++z) for (int y=0; y<cells; ++y) for (int x=0; x<cells; ++x) {
     const float *a=samples+x+row*y+plane*z, *b=a+plane;
     const float d[8]={a[0],a[1],a[row],a[row+1],b[0],b[1],b[row],b[row+1]};
     int i=1;

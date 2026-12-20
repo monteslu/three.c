@@ -36,6 +36,36 @@ counts them. A short buffer gets the first `capacity` results in x-fastest
 order. Compare the return value with capacity before drawing. Invalid inputs
 return -1 without modifying output. Use separate input and output buffers.
 
+## Spread a block across frames
+
+From v0.187.93, `t3_density_surfels_range` can process a slab as soon as
+its last sample plane arrives. Keep the full lattice allocated. For cell
+layers `[first_z, end_z)`, fill the sample planes from `first_z` through
+`end_z` inclusive. The last plane is also the first plane of the next
+slab. Other planes may still be uninitialized. Each output retains the
+full block's cell index and position.
+
+For the 16-cell example above, keep `written` and `first_z` between ticks.
+Reset both to zero when changing blocks. Once two more cell layers have
+been sampled, call this function.
+
+```c
+static int append_layers(int first_z, int written) {
+  int room=16*16*16-written;
+  int n=t3_density_surfels_range(samples,17*17*17,16,first_z,first_z+2,
+                                 elements+written,room);
+  return n<0 || n>room ? -1 : written+n;
+}
+```
+
+Check the return value before advancing. A nonnegative result is the new
+total written by this example. Process only the newly added elements for
+lighting, then advance `first_z` by two. After eight calls in increasing
+order, the result matches one full extraction. The API itself reports
+the crossing count for just that call, including elements beyond capacity.
+Equal bounds return zero. Reversed or out-of-block bounds, a wrong lattice
+size or a nonfinite sample in a required plane return -1 without writing.
+
 ## Interpret the surface
 
 Each record carries the cell index, the mean of its interpolated edge

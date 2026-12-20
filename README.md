@@ -200,7 +200,8 @@ selects detail independently for each viewport using local simplification errors
 [Geometry pages](docs/meshlets.md#independent-geometry-pages) let a streaming
 loader create and release individual static triangle ranges.
 [Density fields](docs/density.md) generate bounded batches of oriented surface
-elements for overhangs and other volumetric terrain.
+elements for overhangs and other volumetric terrain. [Extract layers across
+frames](docs/density.md#spread-a-block-across-frames) as samples become ready.
 [Wind Arch](docs/density.md#explore-wind-arch-in-webgl-2) draws a procedural sandstone arch in WebGL 2.
 
 First-use (compile) stalls, frame hitches and per-draw CPU cost on both

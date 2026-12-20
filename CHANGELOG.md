@@ -5,7 +5,11 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
-## Unreleased
+## v0.187.93 (2026-12-20)
+
+- [Extract surface elements in depth ranges](docs/density.md#spread-a-block-across-frames)
+  with `t3_density_surfels_range`. Adjacent ranges share one sample plane
+  and preserve the full block's positions, normals, radii and cell indices.
 
 - [Wind Arch](docs/density.md#explore-wind-arch-in-webgl-2) builds a single
   offline HTML file with WebAssembly terrain generation and WebGL 2 drawing.

@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.92"
+#define T3_VERSION "0.187.93"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -467,6 +467,11 @@ typedef struct {
   uint32_t cell;  /* x + cells * (y + cells * z) */
 } t3_surfel;
 int t3_density_surfels(const float *samples, size_t count, int cells, t3_surfel *out, size_t capacity);
+/* Extract cell layers [first_z, end_z) in the same brick coordinates.
+ * Supply the full lattice allocation. For a nonempty range only sample
+ * planes first_z through end_z inclusive are read and validated. */
+int t3_density_surfels_range(const float *samples, size_t count, int cells, int first_z, int end_z,
+                             t3_surfel *out, size_t capacity);
 
 void t3_geometry_set_attribute(t3_geometry *g, t3_attr_slot slot, t3_attribute *a);
 void t3_geometry_set_index(t3_geometry *g, t3_attribute *index);

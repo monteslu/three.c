@@ -88,7 +88,41 @@ static void sphere(void) {
   assert(seen==n);
 }
 
+static void ranges(void) {
+  enum { N=7, P=(N+1)*(N+1), L=P*(N+1), CAP=N*N*N };
+  float d[L];
+  t3_surfel full[CAP], parts[CAP];
+  for (int i=0;i<L;i++) d[i]=(float)((i*47+i/11)%103)-51;
+  int total=t3_density_surfels(d,L,N,full,CAP);
+  assert(total>0);
+  for (int step=1;step<=N;step++) {
+    int n=0;
+    for (int z=0;z<N;z+=step) {
+      int end=z+step<N?z+step:N;
+      int got=t3_density_surfels_range(d,L,N,z,end,parts+n,CAP-n);
+      assert(got>0 && got==t3_density_surfels_range(d,L,N,z,end,NULL,0));
+      n+=got;
+    }
+    assert(n==total && !memcmp(parts,full,n*sizeof *full));
+  }
+  parts[1].radius=42;
+  d[0]=NAN;
+  d[5*P]=INFINITY;
+  int n=t3_density_surfels_range(d,L,N,1,4,parts,1);
+  assert(n>1 && parts[0].cell>=N*N && parts[1].radius==42);
+  parts[0].radius=42;
+  assert(t3_density_surfels_range(d,L,N,0,1,parts,CAP)==-1);
+  assert(t3_density_surfels_range(d,L,N,1,5,parts,CAP)==-1);
+  assert(t3_density_surfels_range(d,L,N,N,N,parts,CAP)==0);
+  assert(t3_density_surfels_range(d,L,N,-1,0,parts,CAP)==-1);
+  assert(t3_density_surfels_range(d,L,N,4,3,parts,CAP)==-1);
+  assert(t3_density_surfels_range(d,L,N,0,N+1,parts,CAP)==-1);
+  assert(t3_density_surfels_range(d,L-1,N,1,2,parts,CAP)==-1);
+  assert(parts[0].radius==42);
+}
+
 int main(void) {
+  ranges();
   masks();
   slabs();
   sphere();
