@@ -668,6 +668,17 @@ t3_mesh *t3_mesh_new_multi(t3_geometry *g, t3_material **ms, int count) {
 
 t3_mesh *t3_mesh_new(t3_geometry *g, t3_material *mat) { return t3_mesh_new_multi(g, &mat, 1); }
 
+void t3_mesh_set_materials(t3_mesh *m, t3_material *const *ms, int count) {
+  if (!m || count < 0) return;
+  t3_material **now = calloc(count ? count : 1, sizeof *now);
+  T3_CHECK_ALLOC(now);
+  for (int i = 0; i < count; i++) now[i] = t3_retain(ms[i]);   /* (before the old ones go: they may be the same) */
+  for (int i = 0; i < m->material_count; i++) t3_release(m->materials[i]);
+  free(m->materials);
+  m->materials = now;
+  m->material_count = count;
+}
+
 void t3_mesh_set_shadow_geometry(t3_mesh *m, t3_geometry *g) {
   if (!m || m->shadow_geometry == g) return;
   t3_retain(g);

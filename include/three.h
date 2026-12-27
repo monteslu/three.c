@@ -1033,6 +1033,9 @@ t3_mesh *t3_grid_helper_new(float size, int divisions, uint32_t color1, uint32_t
 t3_mesh *t3_skeleton_helper_new(t3_object *object);
 t3_mesh *t3_mesh_new(t3_geometry *g, t3_material *m);
 t3_mesh *t3_mesh_new_multi(t3_geometry *g, t3_material **ms, int count);
+/* mesh.material = [ ... ] on a mesh already made, of any kind (a SkinnedMesh too, whose constructor takes one): each
+ * geometry group draws with the material its material_index names. Retained; replaces the ones before. */
+void t3_mesh_set_materials(t3_mesh *m, t3_material *const *ms, int count);
 /* The geometry the mesh casts its shadow with (NULL: its own geometry, as three.js): three.c's shadow maps and the
  * depth renders whose target says shadow_map (t3_external_target) draw it in place of mesh->geometry, with the same
  * material, groups, matrices and culling (by its own bounding sphere); colour renders, depth prepasses and other

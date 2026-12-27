@@ -16,6 +16,8 @@ tag's commit message.
   the generator extension from `ext-<name>.mjs` among the builder's files, which
   `build.sh` embeds from `T3_EXTEND` (and an embedder's own `t3_builder_files`
   can carry). Before, every x-state was offline only.
+- `t3_mesh_set_materials`: a mesh of any kind given several materials after it
+  is made, one a geometry group. A SkinnedMesh could only have one.
 
 ## v0.187.94 (2026-12-20)
 

@@ -22,6 +22,9 @@ int main(void) {
     for (int i = 0; i < 4; i++) {
       t3_skinned_mesh *sm = t3_skinned_mesh_new(g, m);
       t3_skinned_mesh_bind(sm, sk, NULL);
+      /* (material = [m, m, m], then one again: each hold given up once) */
+      t3_mesh_set_materials(&sm->mesh, (t3_material *const[]){ m, m, m }, 3);
+      t3_mesh_set_materials(&sm->mesh, &m, 1);
       t3_object_add(&s->base, sm);
       t3_release(sm);
       t3_instanced_mesh *im = t3_instanced_mesh_new(g, m, 8);
