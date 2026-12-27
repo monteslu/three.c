@@ -1246,6 +1246,27 @@ static void gen_bind_shadow(t3_renderer *r, uint8_t kind, int idx, int unit) {
 /* the caster program for an object (r187 draws the shadow pass with an
  * override NodeMaterial: kind depth, plus the object's deformations) */
 static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const t3_geometry *g, const t3_material *m, bool batched);
+/* the program of a caster state, built now where a builder is linked in (once: a state that failed stays on the
+ * missing list), as gen_state_find builds a material's */
+static const t3_gen_program *gen_caster_by_name(t3_renderer *r, const char *name) {
+  const t3_gen_program *src = gen_by_name(r, name);
+#ifdef T3_BUILDER
+  if (!src && !gen_missing_has(r, name)) {
+    char err[1024], msg[1400];
+    t3_gen_backend be = T3_GEN_GL;
+#ifdef T3_WGPU
+    if (r->wgpu) be = T3_GEN_WGPU;
+#endif
+    src = t3_builder_build(name, be, err, sizeof err);
+    if (!src) {   /* (listed now: a covering program may be drawn with, and nothing else would list it) */
+      snprintf(msg, sizeof msg, "%s: the runtime builder failed: %s", name, err);
+      gen_note(r, msg);
+      gen_record_missing_name(r, name);
+    }
+  }
+#endif
+  return src;
+}
 /* (batched: an auto-instanced group of meshes, drawn with the InstancedMesh caster) */
 /* a caster state with an extension no table has (t3_renderer_set_cover): the depth program of the same deformations
  * whose extension cover_ext accepts at the lowest cost (none: the plain caster, if it accepts that), remembered by name */
@@ -1292,7 +1313,7 @@ static bool cast_memo_off(void) {
   return off;
 }
 static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const t3_geometry *g, const t3_material *m, bool batched) {
-  if (g->morph_count && (g->morph_normal || o->type != T3_MESH)) return NULL;
+  if (g->morph_count && (!g->morph_position || (o->type != T3_MESH && o->type != T3_SKINNED_MESH))) return NULL;
   uint64_t f = 0;
   if (g->morph_count) f |= T3_GEN_MORPH;
   if (o->type == T3_INSTANCED_MESH || batched) f |= T3_GEN_INSTBIG;
@@ -1320,6 +1341,16 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
     if (memo->key == mkey) return memo->gl;
   }
   const char *base = f & T3_GEN_BATCH ? "depth+batch" : f & T3_GEN_INSTBIG ? "depth+instbig" : f & T3_GEN_SKIN ? "depth+skin" : f & T3_GEN_MORPH ? "depth+morph" : "depth";
+  /* Morph targets on a skinned mesh, or with normals (two texels a vertex in the morph texture, which the program
+   * strides over): states the tables don't have, asked for by name for a builder to make. Without one, the mesh casts
+   * the shadow of its shape without its morph targets. */
+  const char *plain = NULL;
+  char morphed[32];
+  if ((f & T3_GEN_MORPH) && ((f & T3_GEN_SKIN) || g->morph_normal)) {
+    plain = f & T3_GEN_SKIN ? "depth+skin" : "depth";
+    snprintf(morphed, sizeof morphed, "%s+morph%s", plain, g->morph_normal ? "+morphn" : "");
+    base = morphed;
+  }
   const t3_gen_program *src = NULL;
   r->gen_cur_obj = o, r->gen_cur_mat = m; /* who asked, for the missing hook */
   if (cut) {
@@ -1329,7 +1360,7 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
              cut & 4 ? "+c1map" : "", cut & 8 ? "+c1amap" : "");
     if (m->extension) snprintf(name, sizeof name, "%s+x%s", mask, t3__extension_name(m->extension));
     else snprintf(name, sizeof name, "%s", mask);
-    src = gen_by_name(r, name);
+    src = gen_caster_by_name(r, name);
     if (!src && m->extension && r->cover_on) src = gen_cover_caster(r, name, mask, m->extension);
     if (!src) gen_record_missing_name(r, name);
   }
@@ -1339,11 +1370,15 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
      * A table without it is listed as missing, and the plain caster draws. */
     char name[96];
     snprintf(name, sizeof name, "%s+x%s", base, t3__extension_name(m->extension));
-    src = gen_by_name(r, name);
+    src = gen_caster_by_name(r, name);
     if (!src && r->cover_on) src = gen_cover_caster(r, name, base, m->extension);
     if (!src) gen_record_missing_name(r, name);
   }
-  if (!src) src = gen_by_name(r, base);
+  if (!src) src = gen_caster_by_name(r, base);
+  if (!src && plain) {
+    gen_record_missing_name(r, base);
+    src = gen_by_name(r, plain);
+  }
   if (!src) gen_record_missing(r, T3_GEN_DEPTH, f, (const uint8_t[4]){ 0, 0, 0, 0 }, NULL);
   r->gen_cur_obj = NULL, r->gen_cur_mat = NULL;
   if (!src) return NULL;
