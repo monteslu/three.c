@@ -18,6 +18,8 @@ tag's commit message.
   can carry). Before, every x-state was offline only.
 - `t3_mesh_set_materials`: a mesh of any kind given several materials after it
   is made, one a geometry group. A SkinnedMesh could only have one.
+- A `map` that wraps mirrored, or differently on each axis, draws: the sampler
+  does the wrapping. Before, its mesh was skipped ("map wrapping").
 
 ## v0.187.94 (2026-12-20)
 

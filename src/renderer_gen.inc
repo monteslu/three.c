@@ -264,8 +264,10 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   if (g->morph_count) { f |= T3_GEN_MORPH; if (g->morph_normal) f |= T3_GEN_MORPHN; }
   if (m->map) {
     f |= T3_GEN_MAP;
-    if (m->map->wrap_s == T3_REPEAT && m->map->wrap_t == T3_REPEAT) f |= T3_GEN_REP;
-    else if (m->map->wrap_s != T3_CLAMP_TO_EDGE || m->map->wrap_t != T3_CLAMP_TO_EDGE) { *why = "map wrapping"; return false; }
+    /* (wrapping is the sampler's; only r187's nearest programs, which read texels, have it in them) */
+    bool rep = m->map->wrap_s == T3_REPEAT && m->map->wrap_t == T3_REPEAT;
+    bool sampler_wraps = !rep && (m->map->wrap_s != T3_CLAMP_TO_EDGE || m->map->wrap_t != T3_CLAMP_TO_EDGE);
+    if (rep) f |= T3_GEN_REP;
     /* (a depth map is nearest by default, which its state already implies) */
     if (m->map->format == T3_DEPTH_FORMAT || m->map->format == T3_DEPTH_STENCIL_FORMAT) {
       f |= T3_GEN_DMAP;
@@ -273,7 +275,8 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
       if (r->wgpu && t3_wgpu_compat(r->wgpu)) f |= T3_GEN_CM;   /* r187 reads it as texture_2d<f32> there */
 #endif
     }
-    else if (tex_nearest(m->map)) f |= T3_GEN_NEAREST;
+    /* mirrored, or each axis its own way: the filtering program, whose sampler is nearest and wraps so */
+    else if (tex_nearest(m->map) && !sampler_wraps) f |= T3_GEN_NEAREST;
   }
   if (m->vertex_colors) {
     /* rgb or rgba (glTF exporters write COLOR_0 as vec4 by default): the program reads the first three
