@@ -32,11 +32,33 @@ static char *bnormalize(JSContext *ctx, const char *base, const char *name, void
   const char *s = strrchr(name, '/');
   return js_strdup(ctx, s ? s + 1 : name);
 }
+/* A module's bytecode, compiled the first time it is asked for and kept for
+ * the process: every capture wants a fresh runtime, and parsing three.js is
+ * most of what one costs. */
+typedef struct { uint8_t *data; size_t len; } bmodule;
+static bmodule *bmodules;
+
+static JSValue bcompile(JSContext *ctx, const t3_builder_file *f) {
+  if (!bmodules) { bmodules = calloc(t3_builder_n_files, sizeof *bmodules); T3_CHECK_ALLOC(bmodules); }
+  bmodule *m = &bmodules[f - t3_builder_files];
+  if (m->data) return JS_ReadObject(ctx, m->data, m->len, JS_READ_OBJ_BYTECODE);
+  JSValue fn = JS_Eval(ctx, (const char *)f->data, f->len, f->name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+  if (JS_IsException(fn)) return fn;
+  size_t n;
+  uint8_t *code = JS_WriteObject(ctx, &n, fn, JS_WRITE_OBJ_BYTECODE);
+  if (!code) { JS_FreeValue(ctx, JS_GetException(ctx)); return fn; }   /* (parsed again next time) */
+  m->data = malloc(n);   /* (the runtime's own memory goes with it) */
+  T3_CHECK_ALLOC(m->data);
+  memcpy(m->data, code, n);
+  m->len = n;
+  js_free(ctx, code);
+  return fn;
+}
 static JSModuleDef *bload(JSContext *ctx, const char *name, void *op) {
   (void)op;
   const t3_builder_file *f = bfile(name);
   if (!f) { JS_ThrowReferenceError(ctx, "the builder has no module %s", name); return NULL; }
-  JSValue fn = JS_Eval(ctx, (const char *)f->data, f->len, name, JS_EVAL_TYPE_MODULE | JS_EVAL_FLAG_COMPILE_ONLY);
+  JSValue fn = bcompile(ctx, f);
   if (JS_IsException(fn)) return NULL;
   JSModuleDef *m = JS_VALUE_GET_PTR(fn);
   JS_FreeValue(ctx, fn);
@@ -108,7 +130,9 @@ static bool bopen(bsession *s, char *err, size_t cap) {
   JSValue gl = JS_GetGlobalObject(s->ctx);
   JS_SetPropertyStr(s->ctx, gl, "__t3_answers", JS_NewStringLen(s->ctx, (const char *)ans->data, ans->len));
   JS_FreeValue(s->ctx, gl);
-  JSValue v = bawait(s, JS_Eval(s->ctx, (const char *)entry->data, entry->len, "builder-entry.mjs", JS_EVAL_TYPE_MODULE));
+  JSValue main = bcompile(s->ctx, entry);
+  if (!JS_IsException(main) && JS_ResolveModule(s->ctx, main) < 0) { JS_FreeValue(s->ctx, main); main = JS_EXCEPTION; }
+  JSValue v = JS_IsException(main) ? main : bawait(s, JS_EvalFunction(s->ctx, main));
   if (JS_IsException(v)) { berr(s->ctx, err, cap, "loading the builder"); bclose(s); return false; }
   JS_FreeValue(s->ctx, v);
   return true;
