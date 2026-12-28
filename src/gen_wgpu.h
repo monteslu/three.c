@@ -23,7 +23,8 @@ void t3_wgpu_timer_end(t3_wgpu *w, int slot);
 
 /* a program's WebGPU half: modules, bind group layouts, pipeline layout and
  * the pipelines made for it so far; NULL with err set on failure */
-t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_params params, char *err, size_t errcap);
+/* encode: what the program does to its colour last (t3_gen_encoding), 0 for r187's linear output */
+t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, uint8_t encode, t3_gen_params params, char *err, size_t errcap);
 void t3_gen_wgpu_free(t3_gen_gl *g);
 
 /* the render state a pipeline is made for */

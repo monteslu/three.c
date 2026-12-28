@@ -603,7 +603,7 @@ static WGPUPipelineLayout pipeline_layout_for(t3_wgpu *w, t3_gen_gl *g, const ui
   return l;
 }
 
-t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_params params, char *err, size_t errcap) {
+t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, uint8_t encode, t3_gen_params params, char *err, size_t errcap) {
   if (src->n_groups > T3_GEN_MAX_GROUPS) { snprintf(err, errcap, "%s: %d groups", src->state, src->n_groups); return NULL; }
   /* every binding is visible to both stages: the program's textures and
    * samplers count against each stage's limit (never dropped: a program over
@@ -659,11 +659,13 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
     ft = t3_gen_drop_discards(ft, &nd);
     if (!ft) { snprintf(err, errcap, "%s: out of memory", src->state); free(vt); return NULL; }
   }
+  if (encode && !(ft = t3_gen_wgsl_encode(ft, vt, encode, src->state, err, errcap))) { free(vt); return NULL; }
   t3_gen_gl *g = calloc(1, sizeof *g);
   struct gen_wgpu_prog *wg = calloc(1, sizeof *wg);
   T3_CHECK_ALLOC(g); T3_CHECK_ALLOC(wg);
   g->discards = discards;
   g->src = src;
+  g->encode = encode;
   g->params = params;
   g->wg = wg;
   g->n_groups = src->n_groups;
@@ -684,8 +686,8 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
   for (int i = 0; i < src->n_groups; i++) {
     const t3_bk_group_layout *L = src->groups[i];
     if (wg->present[i] && L->uniform_bytes) {
-      g->bytes[i] = L->uniform_bytes;
-      g->mirror[i] = calloc(1, L->uniform_bytes);
+      g->bytes[i] = L->uniform_bytes + (t3_gen_encoding_tone(encode) && !strcmp(L->name, "render") ? T3_GEN_EXPOSURE_BYTES : 0);
+      g->mirror[i] = calloc(1, g->bytes[i]);
       T3_CHECK_ALLOC(g->mirror[i]);
     }
     for (uint32_t t = 0; t < L->n_textures; t++) wg->tex[i][wg->n_tex[i]++] = &L->textures[t];   /* (counted against the limits above) */

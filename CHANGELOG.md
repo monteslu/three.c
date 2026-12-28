@@ -7,6 +7,12 @@ tag's commit message.
 
 ## Unreleased
 
+- `t3_renderer_set_encoded_blending` on WebGPU: colours are mixed as
+  WebGLRenderer mixes them. Each program tone maps and encodes its own colour
+  and draws into the output texture, so translucent surfaces and multisampled
+  edges blend sRGB values, the clear colour isn't tone mapped, and there is no
+  output pass; what transmissive materials let through is drawn first, as
+  linear light. Off by default (r187's node renderer).
 - `t3_renderer_set_antialias` on WebGPU: the renderer's own targets are
   multisampled (4x, WebGPU's one count) and resolved before the output pass
   reads them, as r187's WebGPURenderer draws its framebuffer target with

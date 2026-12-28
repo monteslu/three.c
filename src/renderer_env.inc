@@ -590,7 +590,9 @@ static void gen_background(t3_renderer *r, t3_scene *scene, const t3_camera *cam
   else name = "bg2d";
   if (!use) return;
   const t3_gen_program *src = gen_by_name(r, name);
-  t3_gen_gl *gl = src ? gen_program_p(r, src, false, (t3_gen_params){ 0, 0, 0 }) : NULL;
+  /* (WebGLBackground: an sRGB picture is shown as it is, not tone mapped; a light probe is) */
+  uint8_t enc = r->wgpu ? gen_encoding(r, bg->color_space != T3_SRGB_COLOR_SPACE) : 0;
+  t3_gen_gl *gl = src ? gen_program_p(r, src, enc, (t3_gen_params){ 0, 0, 0 }) : NULL;
   if (!gl || !gl->complete) { gen_note(r, "background: no program"); return; }
   if (!r->bg_sphere) {
     t3_geometry *g = t3_sphere_geometry_new(1, 32, 32);

@@ -1688,6 +1688,13 @@ float t3_linear_to_srgb(float c);
  * the driver's rounding of a different program changes a sparkle (specular
  * aliasing at grazing angles). exact: always r187's target and pass. */
 void t3_renderer_set_exact_output(t3_renderer *r, bool on);
+/* WebGPU: blend as WebGLRenderer does. Each program tone maps (where material.toneMapped) and encodes its own colour, and
+ * draws into the output texture: translucent surfaces and multisampled edges mix the sRGB values, as on a WebGL canvas,
+ * and the clear colour is not tone mapped. What transmissive materials let through is drawn first, as linear light, as
+ * WebGLRenderer.renderTransmissionPass does. r187's node renderer (false, the default) mixes linear light in an RGBA16F
+ * target and converts it in a last pass. A render into a target, in fog, by an ArrayCamera or in two halves
+ * (t3_renderer_render_opaque) is drawn r187's way whatever this says. */
+void t3_renderer_set_encoded_blending(t3_renderer *r, bool on);
 /* A project's own table of r187 programs (tools/gen-project-table.mjs writes
  * <name>_gl.c and <name>_wgpu.c, each defining `const struct t3_gen_table
  * <name>_gl` / `_wgpu`): searched before three.c's own for every renderer.

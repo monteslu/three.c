@@ -18,6 +18,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
 static void wgpu_cast_one(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_material *src, const t3_group *grp,
                           const t3_camera *sc, int count, int offset);
 #endif
+/* what this render's programs do to their colour last (t3_gen_encoding): nothing when an output pass follows */
+static uint8_t gen_encoding(const t3_renderer *r, bool tone_mapped) {
+  if (!r->wgpu) return r->gen_direct;
+  return r->wg_encoded ? t3_gen_encoding(tone_mapped ? (int)r->tone_mapping : 0) : 0;
+}
 static bool gen_note(t3_renderer *r, const char *what) {
   if (!r->has_error) {
     snprintf(r->error, sizeof r->error, "generated path: %.2000s", what);
@@ -345,7 +350,7 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   if (shadow) memcpy(key->cast, cast, 3);
   memcpy(key->want, want, 4);
   key->ies = ies;
-  key->enc = r->gen_direct;
+  key->enc = gen_encoding(r, m->tone_mapped);
   key->ext = m->extension;
   if (o->type == T3_SKINNED_MESH) key->bones = gen_bone_capacity(r, o);
   key->morphs = (uint16_t)g->morph_count;
@@ -478,7 +483,7 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
   return best;
 }
 
-static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, bool enc, t3_gen_params prm);
+static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, uint8_t enc, t3_gen_params prm);
 /* Morph.js indexes the target texture with integer texel coordinates.
  * Only a second row needs a wrap, and every multi-row texture has the
  * same pitch. For a shorter single row, all valid indices are below
@@ -532,12 +537,12 @@ static GLuint gen_morph_texture(t3_renderer *r, t3_geometry *g) {
   return gg->morph_tex;
 }
 static t3_gen_gl *gen_program_enc(t3_renderer *r, const t3_gen_program *src, bool enc) { return gen_program_p(r, src, enc, (t3_gen_params){ 0, 0, 0 }); }
-static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, bool enc, t3_gen_params prm) {
+static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, uint8_t enc, t3_gen_params prm) {
   for (int i = 0; i < r->gen_n; i++)
     if (r->gen[i].src == src && r->gen[i].encode == enc && !memcmp(&r->gen[i].params, &prm, sizeof prm)) return r->gen[i].gl;
   char err[2048];
 #ifdef T3_WGPU
-  t3_gen_gl *gl = r->wgpu ? t3_gen_wgpu_build(r->wgpu, src, prm, err, sizeof err) : t3_gen_gl_build(src, enc, prm, &r->gl_cache, err, sizeof err);
+  t3_gen_gl *gl = r->wgpu ? t3_gen_wgpu_build(r->wgpu, src, enc, prm, err, sizeof err) : t3_gen_gl_build(src, enc, prm, &r->gl_cache, err, sizeof err);
 #else
   t3_gen_gl *gl = t3_gen_gl_build(src, enc, prm, &r->gl_cache, err, sizeof err);
 #endif
@@ -607,7 +612,7 @@ static t3_gen_gl *gen_pick(t3_renderer *r, const t3_material *m, const t3_object
     t3_gen_params prm = { 0, 0, 0, inert };
     if (src->tpl[0]) prm.bones = key.bones;
     gen_morph_params(src, g, &prm);
-    gl = gen_program_p(r, src, r->gen_direct, prm);
+    gl = gen_program_p(r, src, key.enc, prm);
     /* (a runtime build changes the tables: the next pick starts a fresh lookup table) */
     if (r->gen_slot_serial == t3_gen_tables_serial()) {
       if ((r->gen_slot_n + 1) * 2 > r->gen_slot_cap) {

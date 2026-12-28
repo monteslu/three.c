@@ -144,7 +144,7 @@ typedef struct t3_gen_gl {
   int n_frame_ops, n_ops;
   char unsupported[128];         /* the first property path with no op (or binding nothing fills), or "" */
   bool complete;
-  bool encode;
+  uint8_t encode;   /* what the program does to its colour last (t3_gen_encoding), 0: writes linear light */
   /* the fragment program discards (and writes no depth of its own); nd_twin: the same program built with no_discard
    * (kept once asked for, NULL until then) */
   bool discards;
@@ -228,6 +228,16 @@ void t3_gen_common(t3_gen_gl *g);
 /* the program text with the object's template values (gen_program.c) */
 /* every "discard;" of a program text dropped (the text is taken; NULL when out of memory); *n counts them */
 char *t3_gen_drop_discards(char *text, int *n);
+/* What a program does to its colour before writing it: 0 nothing (linear light, for r187's output pass), else encode it
+ * as sRGB, after the renderer's tone mapping (t3_tone_mapping, 0 none) for a material that takes it */
+static inline uint8_t t3_gen_encoding(int tone_mapping) { return (uint8_t)(1 | tone_mapping << 1); }
+static inline int t3_gen_encoding_tone(uint8_t encode) { return encode >> 1; }
+/* A WGSL fragment program (the text is taken) writing its colour as `encode` says, as WebGLRenderer's materials end
+ * (tonemapping_fragment, colorspace_fragment). Tone mapping reads its exposure from the render group's struct,
+ * T3_GEN_EXPOSURE_BYTES longer in such a program; a fragment stage without that struct gets the vertex stage's.
+ * NULL with err set when the text does not end in one write of its colour */
+char *t3_gen_wgsl_encode(char *frag, const char *vert, uint8_t encode, const char *state, char *err, size_t errcap);
+#define T3_GEN_EXPOSURE_BYTES 16
 /* a fragment program text that discards and writes no depth of its own */
 bool t3_gen_frag_discards(const char *ft);
 char *t3_gen_apply_templates(const char *text, const t3_gen_program *src, t3_gen_params p, char *err, size_t errcap);

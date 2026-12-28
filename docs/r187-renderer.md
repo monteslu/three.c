@@ -708,6 +708,16 @@ On GLES the GLSL is compiled with fixed attribute locations. In the default
 fast path the program also gets an epilogue that encodes sRGB, so it can
 draw straight to the screen. `t3_renderer_set_exact_output` turns that off.
 
+On WebGPU `t3_renderer_set_encoded_blending` does the same with translucent
+surfaces and tone mapping too, for a picture that blends as WebGLRenderer's
+does: r187's WGSL gets a function that tone maps (the exposure is a value past
+the render group's own) and encodes its colour before it returns
+(`t3_gen_wgsl_encode`; `test/test_wgsl_encode.c` runs it over the base table).
+What transmissive materials let through can't be read back from such a picture,
+so it is drawn on its own first, as WebGLRenderer.renderTransmissionPass does.
+Renders into a target, in fog, by an ArrayCamera or in two halves keep the
+linear target and the output pass.
+
 On GLES an InstancedMesh's instance matrices and colours are uploaded when
 their version changes or more instances are drawn than were sent: the drawn
 instances (the first `count`) go into new storage for the buffer

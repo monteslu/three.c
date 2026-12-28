@@ -310,10 +310,13 @@ struct t3_renderer {
   t3_mat4 last_proj;     /* the projection matrix of the last render */
   /* the programs r187's node renderer generates (gen_program.h), built on
    * first use per table entry */
-  struct gen_entry { const t3_gen_program *src; t3_gen_gl *gl; bool encode; t3_gen_params params; } *gen;
+  struct gen_entry { const t3_gen_program *src; t3_gen_gl *gl; uint8_t encode; t3_gen_params params; } *gen;
   /* this frame draws straight to the screen, its programs encoding sRGB
    * themselves (no transparency to blend in linear, no tone mapping) */
   bool gen_direct;
+  /* t3_renderer_set_encoded_blending, and whether the WebGPU render under way does it: its programs tone map and encode
+   * their own colour (gen_encoding) into the output texture, with no linear target and no output pass */
+  bool encoded_blending, wg_encoded;
   /* WebGPU (T3_WGPU): the backend context and the frame's targets */
 #ifdef T3_WGPU
   t3_wgpu *wgpu;
@@ -326,6 +329,7 @@ struct t3_renderer {
   /* antialias (t3_renderer_set_antialias): the multisampled colour and depth the screen's pass draws into, its colour
    * resolved into wg_color (or the output itself when the output needs no conversion) */
   void *wg_color_ms, *wg_depth_ms;
+  void *wg_light_ms;   /* wgpu_transmission_pass's multisampled colour, resolved into wg_color */
   /* WebGPU render objects (renderer_wgpu.inc): an open-addressed table of what each (object, material, group, pass)
    * drew with, ro_frame the renders drawn, ro_ctx the renderer's program inputs (taken at ro_ctx_stamp) */
   struct wgpu_ro *ro; uint32_t ro_n, ro_ecap;   /* (the render objects, dense) */
@@ -588,6 +592,7 @@ void t3_renderer_destroy(t3_renderer *r) {
   t3_wgpu_target_free(&r->wg_depth);
   t3_wgpu_target_free(&r->wg_out);
   t3_wgpu_target_free(&r->wg_color_ms);
+  t3_wgpu_target_free(&r->wg_light_ms);
   t3_wgpu_target_free(&r->wg_depth_ms);
   t3_wgpu_destroy(r->wgpu);
 #else
@@ -683,6 +688,7 @@ const char *t3_renderer_generated_missing(const t3_renderer *r) { return r->gen_
 t3_clip_z t3_renderer_clip_z(const t3_renderer *r) { return r->bk->clip_z(r->bk); }
 const float *t3_renderer_last_projection(const t3_renderer *r) { return r->last_proj.e; }
 void t3_renderer_set_exact_output(t3_renderer *r, bool on) { r->exact_output = on; }
+void t3_renderer_set_encoded_blending(t3_renderer *r, bool on) { r->encoded_blending = on; }
 void t3_renderer_set_external_encoder(t3_renderer *r, uintptr_t enc) {
 #ifdef T3_WGPU
   if (r->wgpu) { t3_wgpu_set_encoder(r->wgpu, (WGPUCommandEncoder)enc); return; }
