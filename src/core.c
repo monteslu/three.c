@@ -1248,6 +1248,9 @@ t3_light *t3_spot_light_new(uint32_t color, float intensity, float distance, flo
 static void batched_free(t3_batched_mesh *b);
 static void object_free(t3_object *o) {
   if (o->on_destroy) o->on_destroy(o);
+  /* its children leave it, as t3_object_remove's do: what was kept of its graph (the renderer's flattened scene, a
+   * raycaster's list) is known by its address, which the next object made may get */
+  if (o->child_count) { t3__ahead_settle(); t3__graph_epoch++; }
   for (int i = 0; i < o->child_count; i++) {
     o->children[i]->parent = NULL;
     t3_release(o->children[i]);

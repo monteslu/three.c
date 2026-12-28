@@ -7,6 +7,10 @@ tag's commit message.
 
 ## Unreleased
 
+- A scene made at a freed scene's address no longer draws the freed one's
+  objects: freeing an object with children counts as a change of the graph
+  (`t3_graph_version`), as removing them does. An empty scene, which changes
+  nothing itself, read freed memory before.
 - An InstancedMesh with morph targets draws, every copy with the mesh's
   influences, and casts its shadow. three.js numbers the instance matrix's
   attributes after the morph nodes' there, which the program model refused,

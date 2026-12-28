@@ -38,7 +38,11 @@ int main(void) {
     t3_release(sk);
     t3_release(bones[0]);
     t3_release(bones[1]);
+    /* a scene freed with what's in it counts as a change of the graph: the next scene may get its address, and what
+     * the renderer kept of this one (known by address and version) must not be taken for it */
+    uint32_t version = t3_graph_version();
     t3_release(s);
+    if (t3_graph_version() == version) { puts("test_free: a freed scene's graph reads as unchanged"); return 1; }
     t3_release(g);
     t3_release(m);
   }
