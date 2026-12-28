@@ -1357,7 +1357,7 @@ static bool cast_memo_off(void) {
   return off;
 }
 static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const t3_geometry *g, const t3_material *m, bool batched) {
-  if (g->morph_count && (!g->morph_position || (o->type != T3_MESH && o->type != T3_SKINNED_MESH))) return NULL;
+  if (g->morph_count && (!g->morph_position || (o->type != T3_MESH && o->type != T3_SKINNED_MESH && o->type != T3_INSTANCED_MESH))) return NULL;
   uint64_t f = 0;
   if (g->morph_count) f |= T3_GEN_MORPH;
   if (o->type == T3_INSTANCED_MESH || batched) f |= T3_GEN_INSTBIG;
@@ -1385,13 +1385,13 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
     if (memo->key == mkey) return memo->gl;
   }
   const char *base = f & T3_GEN_BATCH ? "depth+batch" : f & T3_GEN_INSTBIG ? "depth+instbig" : f & T3_GEN_SKIN ? "depth+skin" : f & T3_GEN_MORPH ? "depth+morph" : "depth";
-  /* Morph targets on a skinned mesh, or with normals (two texels a vertex in the morph texture, which the program
+  /* Morph targets on a skinned or an instanced mesh, or with normals (two texels a vertex in the morph texture, which the program
    * strides over): states the tables don't have, asked for by name for a builder to make. Without one, the mesh casts
    * the shadow of its shape without its morph targets. */
   const char *plain = NULL;
   char morphed[32];
-  if ((f & T3_GEN_MORPH) && ((f & T3_GEN_SKIN) || g->morph_normal)) {
-    plain = f & T3_GEN_SKIN ? "depth+skin" : "depth";
+  if ((f & T3_GEN_MORPH) && ((f & (T3_GEN_SKIN | T3_GEN_INSTBIG)) || g->morph_normal)) {
+    plain = f & T3_GEN_SKIN ? "depth+skin" : f & T3_GEN_INSTBIG ? "depth+instbig" : "depth";
     snprintf(morphed, sizeof morphed, "%s+morph%s", plain, g->morph_normal ? "+morphn" : "");
     base = morphed;
   }

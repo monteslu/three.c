@@ -7,6 +7,11 @@ tag's commit message.
 
 ## Unreleased
 
+- An InstancedMesh with morph targets draws, every copy with the mesh's
+  influences, and casts its shadow. three.js numbers the instance matrix's
+  attributes after the morph nodes' there, which the program model refused,
+  and there was no caster program (`depth+instbig+morph`, from the runtime
+  builder).
 - A host can say where runtime-built programs come from
   (`t3_renderer_set_program_source`): kept from an earlier run, or made on
   another thread while frames go on without what needs them

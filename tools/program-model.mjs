@@ -5,8 +5,9 @@
 //
 // The edits to three.js's text: r187 names instanced attributes by node
 // id (nodeAttribute<n>), so the instance colour's number depends on the
-// state; it is renamed instanceColor. The instance matrix columns stay
-// nodeAttribute0..3, which is checked.
+// state; it is renamed instanceColor. So does the instance matrix's first
+// column's: a mesh with morph targets has nodes before it, and its columns are
+// nodeAttribute3..6. They are renamed nodeAttribute0..3, which the C side reads.
 // A BatchedMesh program (feature batch) takes the id of the instance a vertex
 // belongs to from one place, which r187 feeds per draw: a uniform on WebGL2
 // without WEBGL_multi_draw (nodeUniformDrawId), the instance index on WebGPU
@@ -92,16 +93,22 @@ export function programModel(state, be, j, vert, frag) {
   if (j.stages.includes('compute')) throw new Error(`${state}.${be}: compute stage not supported yet`);
   const attributes = j.attributes.map((a) => ({ ...a }));
   const cols = attributes.filter((a) => /^nodeAttribute\d+$/.test(a.name) && a.type === 'vec4');
-  if (cols.length && (cols.length !== 4 || cols.some((a, k) => a.name !== `nodeAttribute${k}`)))
+  const first = cols.length ? +cols[0].name.slice('nodeAttribute'.length) : 0;
+  if (cols.length && (cols.length !== 4 || cols.some((a, k) => a.name !== `nodeAttribute${first + k}`)))
     throw new Error(`${state}.${be}: instance matrix columns are ${cols.map((a) => a.name)}`);
+  const rename = (a, name) => {
+    const re = new RegExp(`\\b${a.name}\\b`, 'g');
+    vert = vert.replace(re, name);
+    frag = frag.replace(re, name);
+    a.name = name;
+  };
   for (const a of attributes) {
     if (!/^nodeAttribute\d+$/.test(a.name) || a.type === 'vec4') continue;
     if (a.type !== 'vec3' || !a.instanced) throw new Error(`${state}.${be}: unknown instanced attribute ${a.name} ${a.type}`);
-    const re = new RegExp(`\\b${a.name}\\b`, 'g');
-    vert = vert.replace(re, 'instanceColor');
-    frag = frag.replace(re, 'instanceColor');
-    a.name = 'instanceColor';
+    rename(a, 'instanceColor');
   }
+  // (upwards, after the colour: no new name is one still in use)
+  if (first) cols.forEach((a, k) => rename(a, `nodeAttribute${k}`));
   if (j.features.includes('batch')) {
     const loc = attributes.length;
     if (be === 'wgpu') {
