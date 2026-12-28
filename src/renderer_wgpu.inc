@@ -355,6 +355,7 @@ static uint64_t ro_signature(t3_renderer *r, const render_item *it, uint8_t pass
   RO_H(c, (uint64_t)r->wg_samples | (uint64_t)r->wg_flip << 8 | (uint64_t)r->rendering_shadows << 9 | (uint64_t)r->depth_prepass << 10 |
           (uint64_t)r->reversed_depth << 11 | (uint64_t)r->gen_direct << 12 | (uint64_t)r->wg_mrt_blended << 13 |
           (uint64_t)(r->depth_render && !r->depth_shadow) << 14 |
+          (uint64_t)it->material->side << 20 |   /* (each side of a two-pass material keeps its own render object) */
           (uint64_t)r->wg_mrt_n << 16 | (uint64_t)pass << 24 | (uint64_t)t3_gen_tables_serial() << 32);
   for (int i = 0; i < r->wg_mrt_n; i++) RO_H(c, r->wg_mrt_fmt[i]);
   RO_H(c, (uintptr_t)r->wgpu);
@@ -1107,6 +1108,16 @@ static void wgpu_draw_item(t3_renderer *r, const render_item *it, const t3_camer
   }
   wgpu_draw_prog(r, it, cam, gl, state, ro);
 }
+static void wgpu_draw_transparent(t3_renderer *r, render_item *it, const t3_camera *cam) {
+  if (!two_passes(it->material)) { wgpu_draw_item(r, it, cam); return; }
+  t3_material *m = (t3_material *)it->material;
+  static const t3_side order[3] = { T3_BACK_SIDE, T3_FRONT_SIDE, T3_DOUBLE_SIDE };
+  for (int k = 0; k < 3; k++) {
+    m->side = order[k];
+    it->ro_stamp = 0;   /* (its signature has the side) */
+    if (k < 2) wgpu_draw_item(r, it, cam);
+  }
+}
 /* t3_renderer_set_prepass_layers: the opaque meshes of [o0, o1) on those layers drawn depth-only first, in the colour
  * render's own pass and from its own sorted list (no second walk, sort or pass): the colour draws after them shade each
  * of their pixels once */
@@ -1362,7 +1373,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
       if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, vc);
       wgpu_inline_prepass(r, vc, r->mv[k].o0, r->mv[k].o1);
       for (int i = r->mv[k].o0; i < r->mv[k].o1; i++) wgpu_draw_item(r, &r->opaque.items[i], vc);
-      for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) wgpu_draw_item(r, &r->transparent.items[i], vc);
+      for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) wgpu_draw_transparent(r, &r->transparent.items[i], vc);
     }
   } else {
   if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, cam);
@@ -1373,7 +1384,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
     for (int i = 0; i < r->backpass.n; i++) wgpu_draw_item(r, &r->backpass.items[i], cam);
     backpass_side(r, T3_FRONT_SIDE);
   }
-  for (int i = 0; i < r->transparent.n; i++) wgpu_draw_item(r, &r->transparent.items[i], cam);
+  for (int i = 0; i < r->transparent.n; i++) wgpu_draw_transparent(r, &r->transparent.items[i], cam);
   }
   backpass_side(r, T3_DOUBLE_SIDE);
   t3_wgpu_end_pass(w);

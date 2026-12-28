@@ -2276,6 +2276,13 @@ static void backpass_side(t3_renderer *r, t3_side side) {
   for (int i = 0; i < r->backpass.n; i++) ((t3_material *)r->backpass.items[i].material)->side = side;
 }
 
+/* r187 Renderer.renderObject (and WebGLRenderer's): a transparent double-sided material draws each object's back faces,
+ * then its front ones, with that side's programs, unless it says forceSinglePass. (A transmissive one's back faces were
+ * drawn in the back-face pass, which leaves it FrontSide: it isn't one here.) */
+static bool two_passes(const t3_material *m) {
+  return m->transparent && m->side == T3_DOUBLE_SIDE && !m->force_single_pass;
+}
+
 /* Frustum.intersectsObject: the geometry's bounding sphere through the world
  * matrix. World matrices are affine, so the centre needs no divide
  * (three.js's applyMatrix4 divides by w = 1). */
@@ -4006,6 +4013,15 @@ static void count_output_pass(t3_renderer *r) {
 static void draw_item(t3_renderer *r, const render_item *it, const t3_camera *cam) {
   gen_draw(r, it, cam);
 }
+static void draw_transparent(t3_renderer *r, const render_item *it, const t3_camera *cam) {
+  if (!two_passes(it->material)) { draw_item(r, it, cam); return; }
+  t3_material *m = (t3_material *)it->material;
+  m->side = T3_BACK_SIDE;    /* (gen_prepare_list left it no program: each side picks its own) */
+  draw_item(r, it, cam);
+  m->side = T3_FRONT_SIDE;
+  draw_item(r, it, cam);
+  m->side = T3_DOUBLE_SIDE;
+}
 
 /* renderer.compile( scene, camera ): every visible object's program for the
  * scene's lights and fog, built now instead of on its first draw */
@@ -4336,7 +4352,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->vp_done[0] = r->vp_done[1] = false;
   for (int i = 0; i < r->transparent.n && !r->mv_n; i++) {
     const t3_material *m = r->transparent.items[i].material;
-    if (m->type == T3_MESH_PHYSICAL_MATERIAL && m->transmission > 0 && m->side == T3_DOUBLE_SIDE) list_push(&r->backpass, r->transparent.items[i]);
+    if (m->type == T3_MESH_PHYSICAL_MATERIAL && m->transmission > 0 && m->side == T3_DOUBLE_SIDE && !m->force_single_pass) list_push(&r->backpass, r->transparent.items[i]);
   }
 
   /* t3_renderer_render_transparent with nothing transparent in view: nothing to draw, no pass to begin */
@@ -4409,7 +4425,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
       const t3_camera *vc = mv_enter(r, k);
       if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, vc);
       for (int i = r->mv[k].o0; i < r->mv[k].o1; i++) draw_item(r, &r->opaque.items[i], vc);
-      for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) draw_item(r, &r->transparent.items[i], vc);
+      for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) draw_transparent(r, &r->transparent.items[i], vc);
     }
     bind_target(r);   /* the renderer's own viewport and scissor again */
   } else {
@@ -4422,7 +4438,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
     for (int i = 0; i < r->backpass.n; i++) draw_item(r, &r->backpass.items[i], cam);
     backpass_side(r, T3_FRONT_SIDE);
   }
-  for (int i = 0; i < r->transparent.n; i++) draw_item(r, &r->transparent.items[i], cam);
+  for (int i = 0; i < r->transparent.n; i++) draw_transparent(r, &r->transparent.items[i], cam);
   }
   backpass_side(r, T3_DOUBLE_SIDE);
 

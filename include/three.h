@@ -591,6 +591,9 @@ typedef struct t3_material {
    * alpha is 1 and every sample is covered. */
   bool alpha_to_coverage;
 #define T3_ALPHA_TO_COVERAGE_WGPU 1 /* alpha_to_coverage reaches WebGPU pipelines (0.187.21) */
+  /* material.forceSinglePass: a transparent double-sided material drawn once, its faces in
+   * the index's order, instead of its back faces and then its front ones */
+  bool force_single_pass;
   /* material.blending (NoBlending 0, NormalBlending 1, AdditiveBlending 2,
    * SubtractiveBlending 3, MultiplyBlending 4, CustomBlending 5),
    * premultipliedAlpha, the CustomBlending factors and equations (the alpha

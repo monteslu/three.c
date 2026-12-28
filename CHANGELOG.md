@@ -20,6 +20,12 @@ tag's commit message.
   is made, one a geometry group. A SkinnedMesh could only have one.
 - A `map` that wraps mirrored, or differently on each axis, draws: the sampler
   does the wrapping. Before, its mesh was skipped ("map wrapping").
+- A transparent double-sided material draws each object's back faces, then its
+  front ones, each with that side's program, as r187 does; `force_single_pass`
+  (r187's `forceSinglePass`) draws it once. Before, only a transmissive one drew
+  its back faces first, and any other was lit on its back faces as on its front
+  ones: its `ds` state was captured from r187's two passes, so it held the front
+  faces' program.
 
 ## v0.187.94 (2026-12-20)
 

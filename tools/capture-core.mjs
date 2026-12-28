@@ -112,7 +112,9 @@ const FEATURES = {
   // WGSL differs there for a DepthTexture map (texture_2d<f32>, textureLoad .x);
   // wasmcart's WebGPU tier gives carts a compatibility device
   cm: () => {},
-  ds: (m) => { m.side = THREE.DoubleSide; },
+  // (in one pass, or r187 would draw a transparent one's two sides on their own and the capture would be of its front's
+  // program, which leaves a back face's normal as it is; three.c draws those two with `bs` and the plain state)
+  ds: (m) => { m.side = THREE.DoubleSide; m.forceSinglePass = true; },
   bs: (m) => { m.side = THREE.BackSide; },
   add: (m) => { m.combine = THREE.AddOperation; },
   env: () => {},      // material.envMap = a PMREM of a small scene (a cube with a mip chain); envMapIntensity, envMapRotation

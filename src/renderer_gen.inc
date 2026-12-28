@@ -2105,6 +2105,7 @@ static void gen_prepare_list(t3_renderer *r, render_list *l, const t3_camera *ca
     it->gen_gl = NULL;
     it->gen_off = -1;
     it->buf_at = 0;
+    if (two_passes(it->material)) continue;   /* (draw_transparent: a program for each side) */
     t3_gen_gl *gl = gl_pass_pick(r, it);
     if (!gl) continue;
     it->gen_gl = gl;
