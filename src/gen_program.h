@@ -67,8 +67,8 @@ typedef enum {
   GOP_MAT_ROTATION, GOP_MAT_SIZE, GOP_MAT_ALPHATEST, GOP_SPRITE_CENTER,
   /* MeshPhysicalMaterial */
   GOP_MAT_SPEC_INTENSITY, GOP_MAT_SPEC_COLOR, GOP_MAT_CC_NORMAL_SCALE, GOP_MAT_SHEEN, GOP_MAT_SHEEN_COLOR, GOP_MAT_SHEEN_R, GOP_MAT_DIFFUSE_ROUGHNESS,
-  GOP_MAT_IRID, GOP_MAT_IRID_IOR, GOP_MAT_IRID_THICK_MAX, GOP_MAT_ANISO_VEC,
-  GOP_MAT_TRANSMISSION, GOP_MAT_THICKNESS, GOP_MAT_ATTEN_DIST, GOP_MAT_ATTEN_COLOR,
+  GOP_MAT_IRID, GOP_MAT_IRID_IOR, GOP_MAT_IRID_THICK_MAX, GOP_MAT_IRID_THICK_MIN, GOP_MAT_ANISO_VEC,
+  GOP_MAT_TRANSMISSION, GOP_MAT_THICKNESS, GOP_MAT_ATTEN_DIST, GOP_MAT_ATTEN_COLOR, GOP_MAT_DISPERSION,
   /* environments, backgrounds, the PMREM passes (values from the renderer's
    * aux block, renderer_gen.inc gen_aux) */
   GOP_ENV_INTENSITY, GOP_ENV_ROTATION, GOP_MAT_REFLECTIVITY, GOP_MAT_REFRACTION,
@@ -81,7 +81,8 @@ typedef enum {
 
 /* the textures a material binds, by the names the manifest uses */
 enum { T3_GEN_TEX_MAP, T3_GEN_TEX_NORMAL, T3_GEN_TEX_AO, T3_GEN_TEX_EMISSIVE, T3_GEN_TEX_ROUGHNESS, T3_GEN_TEX_METALNESS,
-       T3_GEN_TEX_ALPHA, T3_GEN_TEX_BUMP, T3_GEN_TEX_SPECULAR, T3_GEN_TEX_LIGHT, T3_GEN_TEX_CLEARCOAT_NORMAL, T3_GEN_TEX_GRADIENT, T3_GEN_TEX_COUNT };
+       T3_GEN_TEX_ALPHA, T3_GEN_TEX_BUMP, T3_GEN_TEX_SPECULAR, T3_GEN_TEX_LIGHT, T3_GEN_TEX_CLEARCOAT_NORMAL, T3_GEN_TEX_GRADIENT,
+       T3_GEN_TEX_CLEARCOAT, T3_GEN_TEX_CLEARCOAT_ROUGHNESS, T3_GEN_TEX_SHEEN_COLOR, T3_GEN_TEX_SHEEN_ROUGHNESS, T3_GEN_TEX_IRIDESCENCE, T3_GEN_TEX_IRIDESCENCE_THICKNESS, T3_GEN_TEX_ANISOTROPY, T3_GEN_TEX_TRANSMISSION, T3_GEN_TEX_THICKNESS, T3_GEN_TEX_SPECULAR_INTENSITY, T3_GEN_TEX_SPECULAR_COLOR, T3_GEN_TEX_DIFFUSE_ROUGHNESS, T3_GEN_TEX_COUNT };
 extern const char *const t3_gen_tex_names[T3_GEN_TEX_COUNT];
 /* the program tables to search for a backend, project tables first (gen_program.c) */
 int t3_gen_tables(t3_gen_backend backend, const t3_gen_table *const **out);
@@ -89,6 +90,8 @@ int t3_gen_tables(t3_gen_backend backend, const t3_gen_table *const **out);
 /* the runtime builder (T3_BUILDER, builder.c): the program for a state no
  * table has, captured from r187 now; NULL with err set when it cannot be */
 const t3_gen_program *t3_builder_build(const char *state, t3_gen_backend backend, char *err, size_t errcap);
+/* the same from its model, made earlier or elsewhere (t3_program_builder_model); NULL with err when it is of another state */
+const t3_gen_program *t3_builder_add_model(const char *state, t3_gen_backend backend, const char *model, char *err, size_t errcap);
 /* keep a built program (takes the malloc'd struct, returns where it now
  * lives): searched after the project tables, before the base */
 const t3_gen_program *t3_gen_add_built(const t3_gen_program *p);
@@ -144,7 +147,7 @@ typedef struct t3_gen_gl {
   int n_frame_ops, n_ops;
   char unsupported[128];         /* the first property path with no op (or binding nothing fills), or "" */
   bool complete;
-  bool encode;
+  uint8_t encode;   /* what the program does to its colour last (t3_gen_encoding), 0: writes linear light */
   /* the fragment program discards (and writes no depth of its own); nd_twin: the same program built with no_discard
    * (kept once asked for, NULL until then) */
   bool discards;
@@ -228,6 +231,16 @@ void t3_gen_common(t3_gen_gl *g);
 /* the program text with the object's template values (gen_program.c) */
 /* every "discard;" of a program text dropped (the text is taken; NULL when out of memory); *n counts them */
 char *t3_gen_drop_discards(char *text, int *n);
+/* What a program does to its colour before writing it: 0 nothing (linear light, for r187's output pass), else encode it
+ * as sRGB, after the renderer's tone mapping (t3_tone_mapping, 0 none) for a material that takes it */
+static inline uint8_t t3_gen_encoding(int tone_mapping) { return (uint8_t)(1 | tone_mapping << 1); }
+static inline int t3_gen_encoding_tone(uint8_t encode) { return encode >> 1; }
+/* A WGSL fragment program (the text is taken) writing its colour as `encode` says, as WebGLRenderer's materials end
+ * (tonemapping_fragment, colorspace_fragment). Tone mapping reads its exposure from the render group's struct,
+ * T3_GEN_EXPOSURE_BYTES longer in such a program; a fragment stage without that struct gets the vertex stage's.
+ * NULL with err set when the text does not end in one write of its colour */
+char *t3_gen_wgsl_encode(char *frag, const char *vert, uint8_t encode, const char *state, char *err, size_t errcap);
+#define T3_GEN_EXPOSURE_BYTES 16
 /* a fragment program text that discards and writes no depth of its own */
 bool t3_gen_frag_discards(const char *ft);
 char *t3_gen_apply_templates(const char *text, const t3_gen_program *src, t3_gen_params p, char *err, size_t errcap);

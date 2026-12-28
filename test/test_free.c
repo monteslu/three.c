@@ -22,6 +22,9 @@ int main(void) {
     for (int i = 0; i < 4; i++) {
       t3_skinned_mesh *sm = t3_skinned_mesh_new(g, m);
       t3_skinned_mesh_bind(sm, sk, NULL);
+      /* (material = [m, m, m], then one again: each hold given up once) */
+      t3_mesh_set_materials(&sm->mesh, (t3_material *const[]){ m, m, m }, 3);
+      t3_mesh_set_materials(&sm->mesh, &m, 1);
       t3_object_add(&s->base, sm);
       t3_release(sm);
       t3_instanced_mesh *im = t3_instanced_mesh_new(g, m, 8);
@@ -35,7 +38,11 @@ int main(void) {
     t3_release(sk);
     t3_release(bones[0]);
     t3_release(bones[1]);
+    /* a scene freed with what's in it counts as a change of the graph: the next scene may get its address, and what
+     * the renderer kept of this one (known by address and version) must not be taken for it */
+    uint32_t version = t3_graph_version();
     t3_release(s);
+    if (t3_graph_version() == version) { puts("test_free: a freed scene's graph reads as unchanged"); return 1; }
     t3_release(g);
     t3_release(m);
   }

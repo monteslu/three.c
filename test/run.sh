@@ -33,6 +33,12 @@ run test_prepass_mask ./build/test/test_prepass_mask
   build/native/libthree.a -lGLESv2 -lz -lm -o build/test/test_invariant_position
 run test_invariant_position ./build/test/test_invariant_position
 run test_invariant_position_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_invariant_position >/dev/null 2>&1"
+# t3_renderer_set_encoded_blending: every WebGPU fragment program that writes a colour takes the ending that tone maps
+# and encodes it, with each tone mapping; the control checks the table's programs without it and must fail
+"$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -I include -I src test/test_wgsl_encode.c src/gen/programs_wgpu.c src/gen/programs_gl.c \
+  build/native/libthree.a -lGLESv2 -lz -lm -o build/test/test_wgsl_encode
+run test_wgsl_encode ./build/test/test_wgsl_encode
+run test_wgsl_encode_control sh -c "! T3_TEST_CONTROL=1 ./build/test/test_wgsl_encode >/dev/null 2>&1"
 # fragment programs with statements moved past the blocks that do not need them (t3_gen_sink_statements): known programs,
 # every base-table fragment program, and a lit scene byte for byte against r187's programs; the control lets a statement
 # move past a block that reads it and must fail

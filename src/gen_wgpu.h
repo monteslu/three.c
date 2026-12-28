@@ -23,7 +23,8 @@ void t3_wgpu_timer_end(t3_wgpu *w, int slot);
 
 /* a program's WebGPU half: modules, bind group layouts, pipeline layout and
  * the pipelines made for it so far; NULL with err set on failure */
-t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_params params, char *err, size_t errcap);
+/* encode: what the program does to its colour last (t3_gen_encoding), 0 for r187's linear output */
+t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, uint8_t encode, t3_gen_params params, char *err, size_t errcap);
 void t3_gen_wgpu_free(t3_gen_gl *g);
 
 /* the render state a pipeline is made for */
@@ -111,8 +112,9 @@ void t3_wgpu_set_defer(t3_wgpu *w, bool on);
 void t3_wgpu_set_encoder_hook(t3_wgpu *w, void (*fn)(void *user, uintptr_t enc, bool end), void *user);
 void t3_wgpu_set_encoder(t3_wgpu *w, WGPUCommandEncoder enc);   /* NULL: back to our own */
 
-/* the pipeline for a program in a state, made on first use */
-WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st);
+/* the pipeline for a program in a state, made on first use: here, or with pending given, by
+ * wgpuDeviceCreateRenderPipelineAsync (t3_renderer_set_async_pipelines), NULL with *pending set until it is made */
+WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st, bool *pending);
 /* the program's vertex stage reads @builtin( instance_index ), whose value includes a draw's firstInstance (so such a
  * program's batch draws start their instance buffer at the batch instead) */
 bool t3_wgpu_reads_instance_index(const t3_gen_gl *g);
@@ -169,6 +171,10 @@ void t3_wgpu_adopt(t3_texture *t, WGPUTexture tex, WGPUTextureView view, int lev
 void t3_wgpu_release(uint32_t kind, void *thing);
 /* a render target texture of a format, recreated when the size changes */
 WGPUTextureView t3_wgpu_target(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, bool sampled);
+/* the same, with samples per pixel (1, or 4 for MSAA: only drawn into and resolved) */
+WGPUTextureView t3_wgpu_target_ms(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, bool sampled, int samples);
+/* a target made by t3_wgpu_target(_ms) let go (the slot left empty) */
+void t3_wgpu_target_free(void **slot);
 
 /* a render target's attachments (made, or remade after a resize): colour
  * (the multisampled one when samples > 1, with `resolve` the target's own

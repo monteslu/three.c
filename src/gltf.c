@@ -374,10 +374,15 @@ static t3_texture *load_texture(loader *L, const cgltf_texture *tx) {
 }
 
 /* ── materials ───────────────────────────────────────────────────── */
+static void load_physical_map(loader *L, t3_material *m, t3_map_slot slot, const cgltf_texture_view *v, bool srgb) {
+  t3_texture *t = v->texture ? load_view(L, v) : NULL;
+  if (!t) return;
+  if (srgb) t->color_space = T3_SRGB_COLOR_SPACE;
+  t3_material_set_texture(m, slot, t);
+}
 /* r187 GLTFLoader's material extensions: KHR_materials_emissive_strength,
  * clearcoat, sheen, transmission, volume, ior, specular, iridescence and
- * anisotropy. Their factors (and the clearcoat normal texture) are read; the
- * extensions' other textures are not (t3_material has no slot for them). */
+ * anisotropy, their factors and their textures (a colour's is sRGB). */
 static void load_physical(loader *L, const cgltf_material *md, t3_material *m) {
   if (md->has_emissive_strength) m->emissive_intensity = md->emissive_strength.emissive_strength;
   if (m->type != T3_MESH_PHYSICAL_MATERIAL) return;
@@ -385,6 +390,8 @@ static void load_physical(loader *L, const cgltf_material *md, t3_material *m) {
     const cgltf_clearcoat *e = &md->clearcoat;
     m->clearcoat = e->clearcoat_factor;
     m->clearcoat_roughness = e->clearcoat_roughness_factor;
+    load_physical_map(L, m, T3_CLEARCOAT_MAP, &e->clearcoat_texture, false);
+    load_physical_map(L, m, T3_CLEARCOAT_ROUGHNESS_MAP, &e->clearcoat_roughness_texture, false);
     if (e->clearcoat_normal_texture.texture) {
       t3_material_set_texture(m, T3_CLEARCOAT_NORMAL_MAP, load_view(L, &e->clearcoat_normal_texture));
       m->clearcoat_normal_scale.x = m->clearcoat_normal_scale.y = e->clearcoat_normal_texture.scale;
@@ -396,18 +403,27 @@ static void load_physical(loader *L, const cgltf_material *md, t3_material *m) {
     m->sheen = 1;
     m->sheen_color = (t3_color){ e->sheen_color_factor[0], e->sheen_color_factor[1], e->sheen_color_factor[2] };
     m->sheen_roughness = e->sheen_roughness_factor;
+    load_physical_map(L, m, T3_SHEEN_COLOR_MAP, &e->sheen_color_texture, true);
+    load_physical_map(L, m, T3_SHEEN_ROUGHNESS_MAP, &e->sheen_roughness_texture, false);
   }
-  if (md->has_transmission) m->transmission = md->transmission.transmission_factor;
+  if (md->has_transmission) {
+    m->transmission = md->transmission.transmission_factor;
+    load_physical_map(L, m, T3_TRANSMISSION_MAP, &md->transmission.transmission_texture, false);
+  }
   if (md->has_volume) {
     const cgltf_volume *e = &md->volume;
     m->thickness = e->thickness_factor;
+    load_physical_map(L, m, T3_THICKNESS_MAP, &e->thickness_texture, false);
     m->attenuation_distance = e->attenuation_distance > 0 ? e->attenuation_distance : INFINITY;
     m->attenuation_color = (t3_color){ e->attenuation_color[0], e->attenuation_color[1], e->attenuation_color[2] };
   }
+  if (md->has_dispersion) m->dispersion = md->dispersion.dispersion;
   if (md->has_ior) m->ior = md->ior.ior;
   if (md->has_specular) {
     const cgltf_specular *e = &md->specular;
     m->specular_intensity = e->specular_factor;
+    load_physical_map(L, m, T3_SPECULAR_INTENSITY_MAP, &e->specular_texture, false);
+    load_physical_map(L, m, T3_SPECULAR_COLOR_MAP, &e->specular_color_texture, true);
     m->specular_color = (t3_color){ e->specular_color_factor[0], e->specular_color_factor[1], e->specular_color_factor[2] };
   }
   if (md->has_iridescence) {
@@ -416,10 +432,13 @@ static void load_physical(loader *L, const cgltf_material *md, t3_material *m) {
     m->iridescence_ior = e->iridescence_ior;
     m->iridescence_thickness_range[0] = e->iridescence_thickness_min;
     m->iridescence_thickness_range[1] = e->iridescence_thickness_max;
+    load_physical_map(L, m, T3_IRIDESCENCE_MAP, &e->iridescence_texture, false);
+    load_physical_map(L, m, T3_IRIDESCENCE_THICKNESS_MAP, &e->iridescence_thickness_texture, false);
   }
   if (md->has_anisotropy) {
     m->anisotropy = md->anisotropy.anisotropy_strength;
     m->anisotropy_rotation = md->anisotropy.anisotropy_rotation;
+    load_physical_map(L, m, T3_ANISOTROPY_MAP, &md->anisotropy.anisotropy_texture, false);
   }
 }
 

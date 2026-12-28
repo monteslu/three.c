@@ -118,7 +118,8 @@ static GLuint compile(GLenum type, const char *src, char *err, size_t errcap) {
 }
 
 const char *const t3_gen_tex_names[T3_GEN_TEX_COUNT] = { "map", "normalMap", "aoMap", "emissiveMap", "roughnessMap", "metalnessMap",
-                                                         "alphaMap", "bumpMap", "specularMap", "lightMap", "clearcoatNormalMap", "gradientMap" };
+                                                         "alphaMap", "bumpMap", "specularMap", "lightMap", "clearcoatNormalMap", "gradientMap",
+  "clearcoatMap", "clearcoatRoughnessMap", "sheenColorMap", "sheenRoughnessMap", "iridescenceMap", "iridescenceThicknessMap", "anisotropyMap", "transmissionMap", "thicknessMap", "specularIntensityMap", "specularColorMap", "diffuseRoughnessMap" };
 
 static const struct { const char *tail; uint8_t op; } OPS[] = {
   { "camera.projectionMatrix", GOP_CAM_PROJ }, { "camera.matrixWorldInverse", GOP_CAM_VIEW },
@@ -144,7 +145,8 @@ static const struct { const char *tail; uint8_t op; } OPS[] = {
   { "material.clearcoatNormalScale", GOP_MAT_CC_NORMAL_SCALE }, { "material.sheen", GOP_MAT_SHEEN }, { "material.diffuseRoughness", GOP_MAT_DIFFUSE_ROUGHNESS },
   { "material.sheenColor", GOP_MAT_SHEEN_COLOR }, { "material.sheenRoughness", GOP_MAT_SHEEN_R },
   { "material.iridescence", GOP_MAT_IRID }, { "material.iridescenceIOR", GOP_MAT_IRID_IOR },
-  { "material.iridescenceThicknessMax", GOP_MAT_IRID_THICK_MAX }, { "material.anisotropyVector", GOP_MAT_ANISO_VEC },
+  { "material.iridescenceThicknessMax", GOP_MAT_IRID_THICK_MAX }, { "material.iridescenceThicknessMin", GOP_MAT_IRID_THICK_MIN },
+  { "material.dispersion", GOP_MAT_DISPERSION }, { "material.anisotropyVector", GOP_MAT_ANISO_VEC },
   { "material.transmission", GOP_MAT_TRANSMISSION }, { "material.thickness", GOP_MAT_THICKNESS },
   { "material.attenuationDistance", GOP_MAT_ATTEN_DIST }, { "material.attenuationColor", GOP_MAT_ATTEN_COLOR },
   { "material.normalScale", GOP_NORMAL_SCALE }, { "material.aoMapIntensity", GOP_AO_INTENSITY },
@@ -256,6 +258,85 @@ static char *subst(char *text, const char *from, const char *to, int *n) {
   return out;
 }
 char *t3_gen_drop_discards(char *text, int *n) { return subst(text, "discard;", ";", n); }
+/* ── a WGSL program that tone maps and encodes its own colour ─────────────
+ * The functions are WebGLRenderer's (tonemapping_pars_fragment, colorspace_pars_fragment). */
+static const char wgsl_tone_linear[] =
+  "fn t3_tone( c : vec3<f32> ) -> vec3<f32> { return saturate( render.t3_exposure * c ); }\n";
+static const char wgsl_tone_reinhard[] =
+  "fn t3_tone( v : vec3<f32> ) -> vec3<f32> { let c = v * render.t3_exposure; return saturate( c / ( vec3<f32>( 1.0 ) + c ) ); }\n";
+static const char wgsl_tone_cineon[] =
+  "fn t3_tone( v : vec3<f32> ) -> vec3<f32> {\n"
+  "\tlet c = max( vec3<f32>( 0.0 ), v * render.t3_exposure - 0.004 );\n"
+  "\treturn pow( ( c * ( 6.2 * c + 0.5 ) ) / ( c * ( 6.2 * c + 1.7 ) + 0.06 ), vec3<f32>( 2.2 ) );\n}\n";
+static const char wgsl_tone_aces[] =
+  "fn t3_tone( v : vec3<f32> ) -> vec3<f32> {\n"
+  "\tlet i = mat3x3<f32>( 0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777 ) * ( v * ( render.t3_exposure / 0.6 ) );\n"
+  "\tlet f = ( i * ( i + 0.0245786 ) - 0.000090537 ) / ( i * ( 0.983729 * i + 0.4329510 ) + 0.238081 );\n"
+  "\treturn saturate( mat3x3<f32>( 1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602 ) * f );\n}\n";
+static const char wgsl_tone_agx[] =
+  "fn t3_tone( v : vec3<f32> ) -> vec3<f32> {\n"
+  "\tvar c = mat3x3<f32>( 0.6274, 0.0691, 0.0164, 0.3293, 0.9195, 0.0880, 0.0433, 0.0113, 0.8956 ) * ( v * render.t3_exposure );\n"
+  "\tc = mat3x3<f32>( 0.856627153315983, 0.137318972929847, 0.11189821299995, 0.0951212405381588, 0.761241990602591, 0.0767994186031903, "
+  "0.0482516061458583, 0.101439036467562, 0.811302368396859 ) * c;\n"
+  "\tc = saturate( ( log2( max( c, vec3<f32>( 1e-10 ) ) ) + 12.47393 ) / ( 4.026069 + 12.47393 ) );\n"
+  "\tlet c2 = c * c;\n\tlet c4 = c2 * c2;\n"
+  "\tc = 15.5 * c4 * c2 - 40.14 * c4 * c + 31.96 * c4 - 6.868 * c2 * c + 0.4298 * c2 + 0.1191 * c - 0.00232;\n"
+  "\tc = mat3x3<f32>( 1.1271005818144368, -0.1413297634984383, -0.14132976349843826, -0.11060664309660323, 1.157823702216272, -0.11060664309660294, "
+  "-0.016493938717834573, -0.016493938717834257, 1.2519364065950405 ) * c;\n"
+  "\tc = pow( max( vec3<f32>( 0.0 ), c ), vec3<f32>( 2.2 ) );\n"
+  "\treturn saturate( mat3x3<f32>( 1.6605, -0.1246, -0.0182, -0.5876, 1.1329, -0.1006, -0.0728, -0.0083, 1.1187 ) * c );\n}\n";
+static const char wgsl_tone_neutral[] =
+  "fn t3_tone( v : vec3<f32> ) -> vec3<f32> {\n"
+  "\tvar c = v * render.t3_exposure;\n"
+  "\tlet x = min( c.r, min( c.g, c.b ) );\n"
+  "\tc = c - select( 0.04, x - 6.25 * x * x, x < 0.08 );\n"
+  "\tlet peak = max( c.r, max( c.g, c.b ) );\n"
+  "\tif ( peak < 0.76 ) { return c; }\n"
+  "\tlet top = 1.0 - 0.24 * 0.24 / ( peak + 0.24 - 0.76 );\n"
+  "\treturn mix( c * ( top / peak ), vec3<f32>( top ), 1.0 - 1.0 / ( 0.15 * ( peak - top ) + 1.0 ) );\n}\n";
+static const char *const wgsl_tone[8] = { NULL, wgsl_tone_linear, wgsl_tone_reinhard, wgsl_tone_cineon, wgsl_tone_aces, NULL, wgsl_tone_agx, wgsl_tone_neutral };
+
+char *t3_gen_wgsl_encode(char *frag, const char *vert, uint8_t encode, const char *state, char *err, size_t errcap) {
+  static const char st_open[] = "struct renderStruct {", st_var[] = "var<uniform> render : renderStruct;\n";
+  static const char out_fn[] =
+    "fn t3_encode( c : vec4<f32> ) -> vec4<f32> {\n"
+    "\tlet v = %s( c.xyz );\n"
+    "\treturn vec4<f32>( mix( pow( v, vec3<f32>( 0.41666 ) ) * 1.055 - vec3<f32>( 0.055 ), v * 12.92, vec3<f32>( v <= vec3<f32>( 0.0031308 ) ) ), c.w );\n}\n\n";
+  static const char entry[] = "@fragment\n", last[] = "\treturn output;", encoded[] = "\toutput.color = t3_encode( output.color );\n\n";
+  const char *tone = wgsl_tone[t3_gen_encoding_tone(encode) & 7];
+  /* the render struct's text: the fragment stage's own, or else the vertex stage's, put before the entry point */
+  const char *own = strstr(frag, st_open), *from = own ? own : strstr(vert, st_open);
+  const char *body = strstr(frag, entry), *end = NULL;
+  for (const char *p = body; p && (p = strstr(p, last)); p++) end = p;
+  const char *close = from ? strstr(from, "\n};") : NULL, *var = close ? strstr(close, st_var) : NULL;
+  if (!body || !end || strstr(body, "output.color = ") > end || (tone && (!close || !var))) {
+    snprintf(err, errcap, "%s: its colour is not written where expected", state);
+    free(frag);
+    return NULL;
+  }
+  size_t cap = strlen(frag) + (tone ? strlen(tone) + (size_t)(var + strlen(st_var) - from) + 64 : 0) + sizeof out_fn + sizeof encoded + 16;
+  char *out = malloc(cap), *p = out;
+  if (!out) { free(frag); snprintf(err, errcap, "%s: out of memory", state); return NULL; }
+#define PUT(s, n) (memcpy(p, (s), (n)), p += (n))
+  static const char field[] = ",\n\t@align( 16 ) t3_exposure : f32";
+  const char *at = frag;
+  if (tone && own) { PUT(at, (size_t)(close - at)); PUT(field, sizeof field - 1); at = close; }
+  PUT(at, (size_t)(body - at));
+  if (tone && !own) {
+    /* (from "struct" to its variable, the binding between them too) */
+    PUT(from, (size_t)(close - from)); PUT(field, sizeof field - 1);
+    PUT(close, (size_t)(var + strlen(st_var) - close)); PUT("\n", 1);
+  }
+  if (tone) PUT(tone, strlen(tone));
+  p += snprintf(p, cap - (size_t)(p - out), out_fn, tone ? "t3_tone" : "");
+  PUT(body, (size_t)(end - body));
+  PUT(encoded, sizeof encoded - 1);
+  strcpy(p, end);
+#undef PUT
+  free(frag);
+  return out;
+}
+
 /* a fragment program that discards and writes no depth of its own (t3_gen_gl.discards) */
 bool t3_gen_frag_discards(const char *ft) { return strstr(ft, "discard;") && !strstr(ft, "gl_FragDepth") && !strstr(ft, "frag_depth"); }
 
@@ -653,7 +734,7 @@ t3_gen_gl *t3_gen_gl_build(const t3_gen_program *src, bool encode, t3_gen_params
 void t3_gen_common(t3_gen_gl *g) {
   const t3_gen_program *src = g->src;
   /* the ops: frame ops first, draw ops after */
-  g->ops = calloc((size_t)src->n_properties + 1, sizeof *g->ops);
+  g->ops = calloc((size_t)src->n_properties + 2, sizeof *g->ops);
   T3_CHECK_ALLOC(g->ops);
   g->complete = true;
   /* an extension's textures, in manifest order, then its uniforms and the
@@ -704,6 +785,12 @@ void t3_gen_common(t3_gen_gl *g) {
     g->ext[g->n_ext].nlen = (uint8_t)strcspn(pr->path + 4, "#");
     g->n_ext++;
   }
+  /* the exposure of a program that tone maps its own colour, past the render group's values (t3_gen_wgsl_encode) */
+  for (int i = 0; t3_gen_encoding_tone(g->encode) && i < src->n_groups; i++)
+    if (!strcmp(src->groups[i]->name, "render") && g->bytes[i]) {
+      g->ops[g->n_ops++] = (struct t3_gen_op){ .op = GOP_TONE_EXPOSURE, .group = (int8_t)i, .off = (uint16_t)src->groups[i]->uniform_bytes, .len = 4 };
+      g->n_frame_ops = g->n_ops;
+    }
   for (int pass = 0; pass < 2; pass++)
     for (int k = 0; k < src->n_properties; k++) {
       const t3_gen_property *pr = &src->properties[k];

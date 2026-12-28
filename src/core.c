@@ -63,6 +63,36 @@ void *t3_retain(void *thing) {
 static void object_free(t3_object *o);
 static void geometry_free(t3_geometry *g);
 
+static t3_texture **material_map(t3_material *m, t3_map_slot slot) {
+  switch (slot) {
+  case T3_MAP: return &m->map;
+  case T3_NORMAL_MAP: return &m->normal_map;
+  case T3_AO_MAP: return &m->ao_map;
+  case T3_EMISSIVE_MAP: return &m->emissive_map;
+  case T3_ROUGHNESS_MAP: return &m->roughness_map;
+  case T3_METALNESS_MAP: return &m->metalness_map;
+  case T3_ENV_MAP: return &m->env_map;
+  case T3_LIGHT_MAP: return &m->light_map;
+  case T3_CLEARCOAT_NORMAL_MAP: return &m->clearcoat_normal_map;
+  case T3_GRADIENT_MAP: return &m->gradient_map;
+  case T3_SPECULAR_MAP: return &m->specular_map;
+  case T3_CLEARCOAT_MAP: return &m->clearcoat_map;
+  case T3_CLEARCOAT_ROUGHNESS_MAP: return &m->clearcoat_roughness_map;
+  case T3_SHEEN_COLOR_MAP: return &m->sheen_color_map;
+  case T3_SHEEN_ROUGHNESS_MAP: return &m->sheen_roughness_map;
+  case T3_IRIDESCENCE_MAP: return &m->iridescence_map;
+  case T3_IRIDESCENCE_THICKNESS_MAP: return &m->iridescence_thickness_map;
+  case T3_ANISOTROPY_MAP: return &m->anisotropy_map;
+  case T3_TRANSMISSION_MAP: return &m->transmission_map;
+  case T3_THICKNESS_MAP: return &m->thickness_map;
+  case T3_SPECULAR_INTENSITY_MAP: return &m->specular_intensity_map;
+  case T3_SPECULAR_COLOR_MAP: return &m->specular_color_map;
+  case T3_DIFFUSE_ROUGHNESS_MAP: return &m->diffuse_roughness_map;
+  case T3_ALPHA_MAP: break;
+  }
+  return &m->alpha_map;
+}
+
 void t3_release(void *thing) {
   header *h = thing;
   if (!h || --h->refs > 0) return;
@@ -78,6 +108,7 @@ void t3_release(void *thing) {
     t3_release(m->light_map);
     t3_release(m->clearcoat_normal_map);
     t3_release(m->gradient_map);
+    for (int s = T3_SPECULAR_MAP; s <= T3_DIFFUSE_ROUGHNESS_MAP; s++) t3_release(*material_map(m, (t3_map_slot)s));
     free(m);
     break;
   }
@@ -563,12 +594,10 @@ const char *t3_material_get_extension(const t3_material *m) { return t3__extensi
 
 void t3_material_set_map(t3_material *m, t3_texture *map) { t3_material_set_texture(m, T3_MAP, map); }
 
+t3_texture *t3_material_get_texture(const t3_material *m, t3_map_slot slot) { return *material_map((t3_material *)m, slot); }
+
 void t3_material_set_texture(t3_material *m, t3_map_slot slot, t3_texture *t) {
-  t3_texture **p = slot == T3_MAP ? &m->map : slot == T3_NORMAL_MAP ? &m->normal_map : slot == T3_AO_MAP ? &m->ao_map
-                 : slot == T3_EMISSIVE_MAP ? &m->emissive_map : slot == T3_ROUGHNESS_MAP ? &m->roughness_map
-                 : slot == T3_METALNESS_MAP ? &m->metalness_map : slot == T3_ENV_MAP ? &m->env_map
-                 : slot == T3_LIGHT_MAP ? &m->light_map : slot == T3_CLEARCOAT_NORMAL_MAP ? &m->clearcoat_normal_map
-                 : slot == T3_GRADIENT_MAP ? &m->gradient_map : &m->alpha_map;
+  t3_texture **p = material_map(m, slot);
   t3_retain(t);
   t3_release(*p);
   *p = t;
@@ -588,6 +617,7 @@ t3_material *t3_material_clone(const t3_material *src) {
   t3_retain(m->light_map);
   t3_retain(m->clearcoat_normal_map);
   t3_retain(m->gradient_map);
+  for (int s = T3_SPECULAR_MAP; s <= T3_DIFFUSE_ROUGHNESS_MAP; s++) t3_retain(*material_map(m, (t3_map_slot)s));
   m->version = 1;
   return m;
 }
@@ -667,6 +697,17 @@ t3_mesh *t3_mesh_new_multi(t3_geometry *g, t3_material **ms, int count) {
 }
 
 t3_mesh *t3_mesh_new(t3_geometry *g, t3_material *mat) { return t3_mesh_new_multi(g, &mat, 1); }
+
+void t3_mesh_set_materials(t3_mesh *m, t3_material *const *ms, int count) {
+  if (!m || count < 0) return;
+  t3_material **now = calloc(count ? count : 1, sizeof *now);
+  T3_CHECK_ALLOC(now);
+  for (int i = 0; i < count; i++) now[i] = t3_retain(ms[i]);   /* (before the old ones go: they may be the same) */
+  for (int i = 0; i < m->material_count; i++) t3_release(m->materials[i]);
+  free(m->materials);
+  m->materials = now;
+  m->material_count = count;
+}
 
 void t3_mesh_set_shadow_geometry(t3_mesh *m, t3_geometry *g) {
   if (!m || m->shadow_geometry == g) return;
@@ -1207,6 +1248,9 @@ t3_light *t3_spot_light_new(uint32_t color, float intensity, float distance, flo
 static void batched_free(t3_batched_mesh *b);
 static void object_free(t3_object *o) {
   if (o->on_destroy) o->on_destroy(o);
+  /* its children leave it, as t3_object_remove's do: what was kept of its graph (the renderer's flattened scene, a
+   * raycaster's list) is known by its address, which the next object made may get */
+  if (o->child_count) { t3__ahead_settle(); t3__graph_epoch++; }
   for (int i = 0; i < o->child_count; i++) {
     o->children[i]->parent = NULL;
     t3_release(o->children[i]);
@@ -1940,7 +1984,38 @@ static void geometry_free(t3_geometry *g) {
   for (int i = 0; i < g->named_count; i++) t3_release(g->named[i].attribute);
   free(g->named);
   free(g->groups);
+  t3_release(g->_wireframe);
   free(g);
+}
+
+t3_attribute *t3__wireframe_index(t3_geometry *g) {
+  const t3_attribute *pos = g->attributes[T3_ATTR_POSITION], *src = g->index ? g->index : pos;
+  if (!src || !pos) return NULL;
+  if (g->_wireframe && g->_wireframe_src == src->id && g->_wireframe_ver == src->version) return g->_wireframe;
+  /* r187: the index's length, else the positions' array length / 3 - 1; Uint32 from 65535 positions; an index read
+   * past its end reads 0 (undefined stored in a typed array) */
+  int count = g->index ? g->index->count : pos->count * pos->item_size / 3 - 1;
+  int n = count > 0 ? (count + 2) / 3 * 6 : 0;
+  bool u32 = pos->count >= 65535;
+  t3_attribute *w = t3_attribute_new(u32 ? T3_UINT32 : T3_UINT16, NULL, n, 1);
+  uint32_t abc[3];
+  for (int i = 0, j = 0; i < count; i += 3) {
+    for (int k = 0; k < 3; k++) {
+      if (!g->index) abc[k] = (uint32_t)(i + k);
+      else if (i + k >= g->index->count) abc[k] = 0;
+      else abc[k] = g->index->type == T3_UINT16 ? ((const uint16_t *)g->index->array)[i + k] : ((const uint32_t *)g->index->array)[i + k];
+    }
+    const uint32_t e[6] = { abc[0], abc[1], abc[1], abc[2], abc[2], abc[0] };
+    for (int k = 0; k < 6; k++, j++) {
+      if (u32) ((uint32_t *)w->array)[j] = e[k];
+      else ((uint16_t *)w->array)[j] = (uint16_t)e[k];
+    }
+  }
+  t3_release(g->_wireframe);
+  g->_wireframe = w;
+  g->_wireframe_src = src->id;
+  g->_wireframe_ver = src->version;
+  return w;
 }
 
 /* ── BatchedMesh ─────────────────────────────────────────────────── */

@@ -13,7 +13,10 @@
 #define SV(s) ((WGPUStringView){ (s), WGPU_STRLEN })
 #define MAX_BG 64
 
-struct pipe { t3_wgpu_state st; WGPURenderPipeline p; };
+/* a pipeline being made elsewhere: its struct pipe's and its callback's, freed by whichever lets go of it last */
+enum { PIPE_MAKING, PIPE_MADE, PIPE_LET_GO };
+struct pipe_wait { int state; WGPURenderPipeline p; };
+struct pipe { t3_wgpu_state st; WGPURenderPipeline p; struct pipe_wait *wait; };
 struct bg { WGPUTextureView views[T3_GEN_MAX_TEXTURES]; WGPUSampler samplers[T3_GEN_MAX_TEXTURES]; uint32_t gen, epoch, ufloat; WGPUBindGroup g; };
 /* a program's layouts with textures bound unfilterable (t3_wgpu_state.ufloat): a group's layout per mask, and a
  * pipeline layout per set of masks (mask 0 everywhere is the program's own bgl and layout) */
@@ -59,7 +62,7 @@ struct gen_wgpu_prog {
   struct ulayout ulayouts[MAX_UVAR]; int n_ulayouts;
 };
 
-struct target { WGPUTexture tex; WGPUTextureView view; int w, h; WGPUTextureFormat fmt; };
+struct target { WGPUTexture tex; WGPUTextureView view; int w, h; WGPUTextureFormat fmt; int samples; };
 struct vbstore;
 struct vbuse {
   struct vbstore *buffer;
@@ -603,7 +606,7 @@ static WGPUPipelineLayout pipeline_layout_for(t3_wgpu *w, t3_gen_gl *g, const ui
   return l;
 }
 
-t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_params params, char *err, size_t errcap) {
+t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, uint8_t encode, t3_gen_params params, char *err, size_t errcap) {
   if (src->n_groups > T3_GEN_MAX_GROUPS) { snprintf(err, errcap, "%s: %d groups", src->state, src->n_groups); return NULL; }
   /* every binding is visible to both stages: the program's textures and
    * samplers count against each stage's limit (never dropped: a program over
@@ -659,11 +662,13 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
     ft = t3_gen_drop_discards(ft, &nd);
     if (!ft) { snprintf(err, errcap, "%s: out of memory", src->state); free(vt); return NULL; }
   }
+  if (encode && !(ft = t3_gen_wgsl_encode(ft, vt, encode, src->state, err, errcap))) { free(vt); return NULL; }
   t3_gen_gl *g = calloc(1, sizeof *g);
   struct gen_wgpu_prog *wg = calloc(1, sizeof *wg);
   T3_CHECK_ALLOC(g); T3_CHECK_ALLOC(wg);
   g->discards = discards;
   g->src = src;
+  g->encode = encode;
   g->params = params;
   g->wg = wg;
   g->n_groups = src->n_groups;
@@ -684,8 +689,8 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
   for (int i = 0; i < src->n_groups; i++) {
     const t3_bk_group_layout *L = src->groups[i];
     if (wg->present[i] && L->uniform_bytes) {
-      g->bytes[i] = L->uniform_bytes;
-      g->mirror[i] = calloc(1, L->uniform_bytes);
+      g->bytes[i] = L->uniform_bytes + (t3_gen_encoding_tone(encode) && !strcmp(L->name, "render") ? T3_GEN_EXPOSURE_BYTES : 0);
+      g->mirror[i] = calloc(1, g->bytes[i]);
       T3_CHECK_ALLOC(g->mirror[i]);
     }
     for (uint32_t t = 0; t < L->n_textures; t++) wg->tex[i][wg->n_tex[i]++] = &L->textures[t];   /* (counted against the limits above) */
@@ -711,10 +716,25 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, t3_gen_param
   return g;
 }
 
+/* (called on whatever thread made it, once: it touches the cell alone) */
+static void pipe_made(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline p, WGPUStringView message, void *cell, void *unused) {
+  (void)message; (void)unused;
+  struct pipe_wait *w = cell;
+  w->p = status == WGPUCreatePipelineAsyncStatus_Success ? p : NULL;
+  if (__atomic_exchange_n(&w->state, PIPE_MADE, __ATOMIC_ACQ_REL) != PIPE_LET_GO) return;
+  if (w->p) wgpuRenderPipelineRelease(w->p);
+  free(w);
+}
+static void pipe_let_go(struct pipe_wait *w) {
+  if (__atomic_exchange_n(&w->state, PIPE_LET_GO, __ATOMIC_ACQ_REL) != PIPE_MADE) return;
+  if (w->p) wgpuRenderPipelineRelease(w->p);
+  free(w);
+}
+
 void t3_gen_wgpu_free(t3_gen_gl *g) {
   if (!g || !g->wg) return;
   struct gen_wgpu_prog *wg = g->wg;
-  for (int i = 0; i < wg->n_pipes; i++) release_pipeline(wg->pipes[i].p);
+  for (int i = 0; i < wg->n_pipes; i++) { if (wg->pipes[i].wait) pipe_let_go(wg->pipes[i].wait); if (wg->pipes[i].p) release_pipeline(wg->pipes[i].p); }
   free(wg->pipes);
   for (int i = 0; i < T3_GEN_MAX_GROUPS; i++) {
     for (int k = 0; k < wg->n_bgs[i]; k++) release_bind_group(wg->bgs[i][k].g);
@@ -860,10 +880,23 @@ static WGPUBlendState wgpu_blend_state(const t3_wgpu_state *st) {
 
 bool t3_wgpu_reads_instance_index(const t3_gen_gl *g) { return g->wg->instance_index; }
 bool t3_wgpu_reads_vertex_index(const t3_gen_gl *g) { return g->wg->vertex_index; }
-WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st) {
+WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st, bool *pending) {
   struct gen_wgpu_prog *wg = g->wg;
-  if (wg->last_pipe < wg->n_pipes && !memcmp(&wg->pipes[wg->last_pipe].st, st, sizeof *st)) return wg->pipes[wg->last_pipe].p;
-  for (int i = 0; i < wg->n_pipes; i++) if (!memcmp(&wg->pipes[i].st, st, sizeof *st)) { wg->last_pipe = i; return wg->pipes[i].p; }
+  int at = -1;
+  if (wg->last_pipe < wg->n_pipes && !memcmp(&wg->pipes[wg->last_pipe].st, st, sizeof *st)) at = wg->last_pipe;
+  for (int i = 0; i < wg->n_pipes && at < 0; i++) if (!memcmp(&wg->pipes[i].st, st, sizeof *st)) wg->last_pipe = at = i;
+  if (at >= 0) {
+    struct pipe *had = &wg->pipes[at];
+    if (!had->wait) return had->p;
+    if (__atomic_load_n(&had->wait->state, __ATOMIC_ACQUIRE) == PIPE_MADE) {
+      had->p = had->wait->p;
+      free(had->wait);
+    } else if (pending) { *pending = true; return NULL; }
+    else pipe_let_go(had->wait);
+    had->wait = NULL;
+    if (had->p) return had->p;
+    pending = NULL;   /* (it failed there, or this pass can't wait for it: made here, where an error is said as ever) */
+  }
   /* vertex buffers: one per geometry attribute (float32), the instance
    * matrix columns (nodeAttribute0..3) from one instance-step buffer */
   const t3_gen_program *src = g->src;
@@ -971,14 +1004,22 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
     .multisample = { .count = st->samples > 1 ? st->samples : 1, .mask = 0xFFFFFFFF, .alphaToCoverageEnabled = st->a2c && st->samples > 1 },
     .fragment = &fs,
   };
-  WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(w->dev, &d);
+  struct pipe_wait *wait = NULL;
+  WGPURenderPipeline p = NULL;
+  if (pending) {
+    wait = calloc(1, sizeof *wait);
+    T3_CHECK_ALLOC(wait);
+    wgpuDeviceCreateRenderPipelineAsync(w->dev, &d, (WGPUCreateRenderPipelineAsyncCallbackInfo){ .mode = WGPUCallbackMode_AllowSpontaneous, .callback = pipe_made, .userdata1 = wait });
+    *pending = true;
+  } else p = wgpuDeviceCreateRenderPipeline(w->dev, &d);
+  if (at >= 0) { wg->pipes[at].p = p; return p; }
   if (wg->n_pipes == wg->cap_pipes) {
     wg->cap_pipes = wg->cap_pipes ? wg->cap_pipes * 2 : 8;
     wg->pipes = realloc(wg->pipes, (size_t)wg->cap_pipes * sizeof *wg->pipes);
     T3_CHECK_ALLOC(wg->pipes);
   }
   wg->last_pipe = wg->n_pipes;
-  wg->pipes[wg->n_pipes++] = (struct pipe){ *st, p };
+  wg->pipes[wg->n_pipes++] = (struct pipe){ *st, p, wait };
   return p;
 }
 
@@ -2884,16 +2925,32 @@ WGPUTextureView t3_wgpu_viewport_copy(t3_wgpu *w, void **slot, WGPUTextureView s
   return x->v;
 }
 WGPUTextureView t3_wgpu_target(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, bool sampled) {
+  return t3_wgpu_target_ms(w, slot, width, height, fmt, sampled, 1);
+}
+WGPUTextureView t3_wgpu_target_ms(t3_wgpu *w, void **slot, int width, int height, WGPUTextureFormat fmt, bool sampled, int samples) {
   struct target *x = *slot;
-  if (x && x->w == width && x->h == height && x->fmt == fmt) return x->view;
+  if (samples < 1) samples = 1;
+  if (x && x->w == width && x->h == height && x->fmt == fmt && x->samples == samples) return x->view;
   if (!x) { x = calloc(1, sizeof *x); T3_CHECK_ALLOC(x); *slot = x; }
   else { wgpuTextureViewRelease(x->view); wgpuTextureRelease(x->tex); view_epoch++; }
-  WGPUTextureDescriptor d = { .usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc | (sampled ? WGPUTextureUsage_TextureBinding : 0),
-    .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)width, (uint32_t)height, 1 }, .format = fmt, .mipLevelCount = 1, .sampleCount = 1 };
+  /* a multisampled texture is only drawn into and resolved: no copies, no sampling */
+  WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment;
+  if (samples == 1) usage |= WGPUTextureUsage_CopySrc | (sampled ? WGPUTextureUsage_TextureBinding : 0);
+  WGPUTextureDescriptor d = { .usage = usage, .dimension = WGPUTextureDimension_2D, .size = { (uint32_t)width, (uint32_t)height, 1 },
+    .format = fmt, .mipLevelCount = 1, .sampleCount = (uint32_t)samples };
   x->tex = wgpuDeviceCreateTexture(w->dev, &d);
   x->view = wgpuTextureCreateView(x->tex, NULL);
-  x->w = width; x->h = height; x->fmt = fmt;
+  x->w = width; x->h = height; x->fmt = fmt; x->samples = samples;
   return x->view;
+}
+void t3_wgpu_target_free(void **slot) {
+  struct target *x = *slot;
+  if (!x) return;
+  wgpuTextureViewRelease(x->view);
+  wgpuTextureRelease(x->tex);
+  view_epoch++;
+  free(x);
+  *slot = NULL;
 }
 
 static void map_done(WGPUMapAsyncStatus status, WGPUStringView msg, void *u1, void *u2) {

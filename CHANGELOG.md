@@ -5,6 +5,62 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## Unreleased
+
+- A scene made at a freed scene's address no longer draws the freed one's
+  objects: freeing an object with children counts as a change of the graph
+  (`t3_graph_version`), as removing them does. An empty scene, which changes
+  nothing itself, read freed memory before.
+- An InstancedMesh with morph targets draws, every copy with the mesh's
+  influences, and casts its shadow. three.js numbers the instance matrix's
+  attributes after the morph nodes' there, which the program model refused,
+  and there was no caster program (`depth+instbig+morph`, from the runtime
+  builder).
+- A host can say where runtime-built programs come from
+  (`t3_renderer_set_program_source`): kept from an earlier run, or made on
+  another thread while frames go on without what needs them
+  (`t3_renderer_take_pending` counts the draws left out). A builder of the
+  host's own makes a program's model as text on any thread
+  (`t3_program_builder_model`), and `t3_program_builder_version` says which
+  models are still good. Without a source nothing changes, but a build opens
+  one JS runtime fewer, about a third off its time.
+- On WebGPU, `t3_renderer_set_async_pipelines` makes a mesh's pipeline with
+  `wgpuDeviceCreateRenderPipelineAsync`, so a shader the driver has not seen
+  (40 to 100 ms of Metal's compiler) isn't compiled on the frame. The draws
+  left out meanwhile are counted with the others.
+- MeshPhysicalMaterial's other maps (clear coat, sheen, iridescence, anisotropy,
+  transmission, thickness, specular and diffuse roughness; each on either UV
+  set), `dispersion`, and `specular_map` on Phong: `t3_material_set_texture`,
+  and the glTF loader reads them. Their programs come from the runtime builder
+  or a project table. r187's node renderer leaves `iridescenceMap` out; it is
+  read here as WebGLRenderer reads it. A program's features have a second word
+  (`features2`, `T3_GEN2_*`), since the first is full.
+- `t3_renderer_set_encoded_blending` on WebGPU: colours are mixed as
+  WebGLRenderer mixes them. Each program tone maps and encodes its own colour
+  and draws into the output texture, so translucent surfaces and multisampled
+  edges blend sRGB values, the clear colour isn't tone mapped, and there is no
+  output pass; what transmissive materials let through is drawn first, as
+  linear light. Off by default (r187's node renderer).
+- `t3_renderer_set_antialias` on WebGPU: the renderer's own targets are
+  multisampled (4x, WebGPU's one count) and resolved before the output pass
+  reads them, as r187's WebGPURenderer draws its framebuffer target with
+  `samples`. Before, the WebGPU backend drew one sample whatever the setting.
+  A renderer's screen targets are released on destroy.
+- The runtime builder builds extension states: a state with `x<name>` loads
+  the generator extension from `ext-<name>.mjs` among the builder's files, which
+  `build.sh` embeds from `T3_EXTEND` (and an embedder's own `t3_builder_files`
+  can carry). Before, every x-state was offline only.
+- `t3_mesh_set_materials`: a mesh of any kind given several materials after it
+  is made, one a geometry group. A SkinnedMesh could only have one.
+- A `map` that wraps mirrored, or differently on each axis, draws: the sampler
+  does the wrapping. Before, its mesh was skipped ("map wrapping").
+- A transparent double-sided material draws each object's back faces, then its
+  front ones, each with that side's program, as r187 does; `force_single_pass`
+  (r187's `forceSinglePass`) draws it once. Before, only a transmissive one drew
+  its back faces first, and any other was lit on its back faces as on its front
+  ones: its `ds` state was captured from r187's two passes, so it held the front
+  faces' program.
+
 ## v0.187.94 (2026-12-20)
 
 - [Collect every completed GPU timer query](docs/perf.md#collect-every-completed-query)

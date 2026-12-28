@@ -18,6 +18,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
 static void wgpu_cast_one(t3_renderer *r, t3_object *o, t3_geometry *g, const t3_material *src, const t3_group *grp,
                           const t3_camera *sc, int count, int offset);
 #endif
+/* what this render's programs do to their colour last (t3_gen_encoding): nothing when an output pass follows */
+static uint8_t gen_encoding(const t3_renderer *r, bool tone_mapped) {
+  if (!r->wgpu) return r->gen_direct;
+  return r->wg_encoded ? t3_gen_encoding(tone_mapped ? (int)r->tone_mapping : 0) : 0;
+}
 static bool gen_note(t3_renderer *r, const char *what) {
   if (!r->has_error) {
     snprintf(r->error, sizeof r->error, "generated path: %.2000s", what);
@@ -70,13 +75,13 @@ static void wgpu_projection(const t3_renderer *r, const t3_camera *cam, float *o
 /* the kinds with a lighting model: their states carry a light vector and may receive shadows */
 static bool gen_lit(t3_gen_kind kind) { return (kind >= T3_GEN_LAMBERT && kind <= T3_GEN_PHYSICAL) || kind == T3_GEN_TOON; }
 /* a state's name in the generator's syntax (kind+features+lDPSH+sDPS) */
-static void gen_state_name(char *name, size_t cap, t3_gen_kind kind, uint64_t f, const uint8_t want[4], const uint8_t *cast, uint8_t ies, uint16_t ext) {
+static void gen_state_name(char *name, size_t cap, t3_gen_kind kind, uint64_t f, uint64_t f2, const uint8_t want[4], const uint8_t *cast, uint8_t ies, uint16_t ext) {
   static const char *const kinds[T3_GEN_TOON + 1] = { "basic", "lambert", "phong", "standard", "physical", "depth", "points", "psprite", "line", "sprite", "normal",
                                                       [T3_GEN_TOON] = "toon" };
   static const char *const feats[] = T3_GEN_FEATURE_NAMES;
   int n = snprintf(name, cap, "%s", kind < (int)(sizeof kinds / sizeof kinds[0]) && kinds[kind] ? kinds[kind] : "?");
   for (int b = 0; b < (int)(sizeof feats / sizeof feats[0]) && n < (int)cap - 16; b++)
-    if (f & (1ull << b)) n += snprintf(name + n, cap - (size_t)n, "+%s", feats[b]);
+    if ((b < 64 ? f : f2) >> (b & 63) & 1) n += snprintf(name + n, cap - (size_t)n, "+%s", feats[b]);
   if (gen_lit(kind))
     n += snprintf(name + n, cap - (size_t)n, "+l%d%d%d%d", want[0], want[1], want[2], want[3]);
   if (cast && (cast[0] != want[0] || cast[1] != want[1] || cast[2] != want[2]))
@@ -114,7 +119,7 @@ static void gen_record_missing_name(const t3_renderer *rc, const char *name) {
 }
 static void gen_record_missing(const t3_renderer *r, t3_gen_kind kind, uint64_t f, const uint8_t want[4], const uint8_t *cast) {
   char name[256];
-  gen_state_name(name, sizeof name, kind, f, want, cast, 0, 0);
+  gen_state_name(name, sizeof name, kind, f, 0, want, cast, 0, 0);
   gen_record_missing_name(r, name);
 }
 
@@ -147,7 +152,7 @@ static bool tex_nearest(const t3_texture *t) { return t->mag_filter == T3_NEARES
  * keys pick the same program, so a renderer looks programs up by key
  * (gen_pick) and searches the tables only for a key it has not seen. */
 typedef struct {
-  uint64_t f;
+  uint64_t f, f2;   /* (the program's features and features2) */
   uint8_t kind, shadow, enc, cast[3], want[4];
   uint8_t ies;    /* bit k: spot light k has an iesMap */
   uint16_t bones, morphs;
@@ -240,21 +245,32 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   if (m->metalness_map && m->metalness_map->channel) f |= T3_GEN_C1MMAP;
   if (m->alpha_map && m->alpha_map->channel) f |= T3_GEN_C1AMAP;
   if (m->light_map && m->light_map->channel) f |= T3_GEN_C1LMAP;
+  uint64_t f2 = 0;
+#define PMAP(field, bit) do { if (m->field) { f2 |= T3_GEN2_##bit; if (m->field->channel) f2 |= T3_GEN2_C1##bit; } } while (0)
+  /* (Basic and Lambert read it to scale their environment map, and only then) */
+  if (m->specular_map && (kind == T3_GEN_PHONG || ((kind == T3_GEN_BASIC || kind == T3_GEN_LAMBERT) && m->env_map))) {
+    f |= T3_GEN_SPEC;
+    if (m->specular_map->channel) f2 |= T3_GEN2_C1SPEC;
+  }
   if (kind == T3_GEN_PHYSICAL) {
     /* r187 useClearcoat / useSheen / useDiffuseRoughness / useIridescence / useAnisotropy / useTransmission */
     if (m->clearcoat > 0) {
       f |= T3_GEN_CC;
-      if (m->clearcoat_normal_map) {
-        f |= T3_GEN_CCN;
-        if (m->clearcoat_normal_map->channel) f |= T3_GEN_C1CCN;
-      }
+      if (m->clearcoat_normal_map) { f |= T3_GEN_CCN; if (m->clearcoat_normal_map->channel) f |= T3_GEN_C1CCN; }
+      PMAP(clearcoat_map, CCMAP); PMAP(clearcoat_roughness_map, CCRMAP);
     }
-    if (m->sheen > 0) f |= T3_GEN_SHEEN;
-    if (m->diffuse_roughness > 0) f |= T3_GEN_EON;
-    if (m->iridescence > 0) f |= T3_GEN_IRID;
-    if (m->anisotropy > 0) f |= T3_GEN_ANISO;
-    if (m->transmission > 0) f |= T3_GEN_TRANSM;
+    if (m->sheen > 0) { f |= T3_GEN_SHEEN; PMAP(sheen_color_map, SHCMAP); PMAP(sheen_roughness_map, SHRMAP); }
+    if (m->diffuse_roughness > 0) { f |= T3_GEN_EON; PMAP(diffuse_roughness_map, EONMAP); }
+    if (m->iridescence > 0) { f |= T3_GEN_IRID; PMAP(iridescence_map, IRMAP); PMAP(iridescence_thickness_map, IRTMAP); }
+    if (m->anisotropy > 0) { f |= T3_GEN_ANISO; PMAP(anisotropy_map, ANMAP); }
+    if (m->transmission > 0) {
+      f |= T3_GEN_TRANSM;
+      if (m->dispersion > 0) f2 |= T3_GEN2_DISP;
+      PMAP(transmission_map, TRMAP); PMAP(thickness_map, THMAP);
+    }
+    PMAP(specular_intensity_map, SIMAP); PMAP(specular_color_map, SCMAP);
   }
+#undef PMAP
   /* instanced draws take r187's instanced-attribute program whatever the count
    * (its uniform-buffer program bakes the count into the shader) */
   if (o->type == T3_INSTANCED_MESH || batched) f |= T3_GEN_INSTBIG;
@@ -264,8 +280,10 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   if (g->morph_count) { f |= T3_GEN_MORPH; if (g->morph_normal) f |= T3_GEN_MORPHN; }
   if (m->map) {
     f |= T3_GEN_MAP;
-    if (m->map->wrap_s == T3_REPEAT && m->map->wrap_t == T3_REPEAT) f |= T3_GEN_REP;
-    else if (m->map->wrap_s != T3_CLAMP_TO_EDGE || m->map->wrap_t != T3_CLAMP_TO_EDGE) { *why = "map wrapping"; return false; }
+    /* (wrapping is the sampler's; only r187's nearest programs, which read texels, have it in them) */
+    bool rep = m->map->wrap_s == T3_REPEAT && m->map->wrap_t == T3_REPEAT;
+    bool sampler_wraps = !rep && (m->map->wrap_s != T3_CLAMP_TO_EDGE || m->map->wrap_t != T3_CLAMP_TO_EDGE);
+    if (rep) f |= T3_GEN_REP;
     /* (a depth map is nearest by default, which its state already implies) */
     if (m->map->format == T3_DEPTH_FORMAT || m->map->format == T3_DEPTH_STENCIL_FORMAT) {
       f |= T3_GEN_DMAP;
@@ -273,7 +291,8 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
       if (r->wgpu && t3_wgpu_compat(r->wgpu)) f |= T3_GEN_CM;   /* r187 reads it as texture_2d<f32> there */
 #endif
     }
-    else if (tex_nearest(m->map)) f |= T3_GEN_NEAREST;
+    /* mirrored, or each axis its own way: the filtering program, whose sampler is nearest and wraps so */
+    else if (tex_nearest(m->map) && !sampler_wraps) f |= T3_GEN_NEAREST;
   }
   if (m->vertex_colors) {
     /* rgb or rgba (glTF exporters write COLOR_0 as vec4 by default): the program reads the first three
@@ -295,7 +314,13 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   if (m->alpha_test > 0) f |= T3_GEN_ATEST;
   if ((kind == T3_GEN_SPRITE) && !m->size_attenuation) f |= T3_GEN_NOATTEN;
   if (m->flat_shading && (kind == T3_GEN_NORMAL || gen_lit(kind))) f |= T3_GEN_FLAT;
-  if (m->wireframe || m->premultiplied_alpha || m->dithering) { *why = "wireframe / premultiplied / dithering"; return false; }
+  if (m->premultiplied_alpha || m->dithering) { *why = "premultiplied / dithering"; return false; }
+  /* material.wireframe draws a mesh's triangles' edges as lines with the same program (r187: a wireframe index and the
+   * line-list topology), on WebGPU; points and lines ignore it */
+  if (m->wireframe && (o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH || o->type == T3_BATCHED_MESH)) {
+    if (!r->wgpu) { *why = "wireframe (GLES)"; return false; }
+    if (o->type == T3_BATCHED_MESH) { *why = "wireframe on a BatchedMesh"; return false; }
+  }
   /* shadows: r187 keys the program on receiveShadow when a light casts; the
    * table's +shadow states have every light of the vector casting */
   bool shadow = false;
@@ -331,12 +356,13 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
     for (int i = 0; i < r->ls.num_spot && i < 8; i++) if (r->ls.spot[i]->ies_map) ies |= (uint8_t)(1u << i);
   memset(key, 0, sizeof *key);
   key->f = f;
+  key->f2 = f2;
   key->kind = (uint8_t)kind;
   key->shadow = shadow;
   if (shadow) memcpy(key->cast, cast, 3);
   memcpy(key->want, want, 4);
   key->ies = ies;
-  key->enc = r->gen_direct;
+  key->enc = gen_encoding(r, m->tone_mapped);
   key->ext = m->extension;
   if (o->type == T3_SKINNED_MESH) key->bones = gen_bone_capacity(r, o);
   key->morphs = (uint16_t)g->morph_count;
@@ -392,7 +418,7 @@ static const t3_gen_program *gen_cover_find(const t3_renderer *r, const gen_key 
   for (int t = 0; t < nt; t++)
     for (unsigned i = 0; i < tables[t]->count; i++) {
       const t3_gen_program *p = &tables[t]->programs[i];
-      if (p->kind != key->kind || p->ies != key->ies) continue;
+      if (p->kind != key->kind || p->ies != key->ies || p->features2 != key->f2) continue;
       uint64_t lack = f & ~p->features, extra = p->features & ~f;
       if (lack & ~GEN_COVER_DROP) continue;
       if ((lack & T3_GEN_SHADOW) && (p->features & T3_GEN_RDEPTH)) continue;
@@ -417,7 +443,32 @@ static const t3_gen_program *gen_cover_find(const t3_renderer *r, const gen_key 
   return best;
 }
 
-/* the table state for a key, or NULL (with *why set). *inert: values the
+/* A state no table has, from the renderer's program source or built here (once: a state that failed stays on the
+ * missing list, where the caller puts it). NULL with *pending: the source hasn't it yet, and it's asked again at the
+ * next draw. */
+static const t3_gen_program *gen_build(t3_renderer *r, const char *name, bool *pending) {
+  *pending = false;
+#ifdef T3_BUILDER
+  if (gen_missing_has(r, name)) return NULL;
+  char err[1024] = "", msg[1400];
+  t3_gen_backend be = T3_GEN_GL;
+#ifdef T3_WGPU
+  if (r->wgpu) be = T3_GEN_WGPU;
+#endif
+  const char *model = NULL;
+  t3_program_answer have = r->program_source ? r->program_source(r->program_source_user, name, be == T3_GEN_WGPU, &model) : T3_PROGRAM_BUILD;
+  if (have == T3_PROGRAM_PENDING) { r->programs_pending++; *pending = true; return NULL; }
+  const t3_gen_program *p = have == T3_PROGRAM_GIVEN && model ? t3_builder_add_model(name, be, model, err, sizeof err) : NULL;
+  if (!p) p = t3_builder_build(name, be, err, sizeof err);
+  if (!p) { snprintf(msg, sizeof msg, "%s: the runtime builder failed: %s", name, err); gen_note(r, msg); }
+  return p;
+#else
+  (void)r; (void)name;
+  return NULL;
+#endif
+}
+
+/* the table state for a key, or NULL (with *why set, or NULL for a program that is on its way: gen_build). *inert: values the
  * program it returns must leave out (a covering program, t3_gen_params.inert) */
 static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key *key, const char **why, uint16_t *inert) {
   *inert = 0;
@@ -433,7 +484,7 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
   for (int t = 0; t < nt; t++)
     for (unsigned i = 0; i < tables[t]->count; i++) {
       const t3_gen_program *p = &tables[t]->programs[i];
-      if (p->kind != kind || p->features != f) continue;
+      if (p->kind != kind || p->features != f || p->features2 != key->f2) continue;
       if (key->ext ? !p->extension || strcmp(p->extension, ext) : p->extension != NULL) continue;
       if (shadow && memcmp(p->cast, cast, 3)) continue;
       if (p->ies != key->ies) continue;   /* (a program's extra spot lights are plain ones: inert) */
@@ -445,19 +496,10 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
   if (!best) {
     *why = "no table state for this feature / light combination";
     char name[256];
-    gen_state_name(name, sizeof name, kind, f, want, shadow ? cast : NULL, key->ies, key->ext);
-#ifdef T3_BUILDER
-    /* build it now (once: a state that failed stays on the missing list) */
-    if (!gen_missing_has(r, name)) {
-      char err[1024], msg[1400];
-      t3_gen_backend be = T3_GEN_GL;
-#ifdef T3_WGPU
-      if (r->wgpu) be = T3_GEN_WGPU;
-#endif
-      best = t3_builder_build(name, be, err, sizeof err);
-      if (!best) { snprintf(msg, sizeof msg, "%s: the runtime builder failed: %s", name, err); gen_note((t3_renderer *)r, msg); }
-    }
-#endif
+    gen_state_name(name, sizeof name, kind, f, key->f2, want, shadow ? cast : NULL, key->ies, key->ext);
+    bool pending;
+    best = gen_build((t3_renderer *)r, name, &pending);
+    if (pending) { *why = NULL; return NULL; }
     bool exact = false;
     const t3_gen_program *cover = best || !r->cover_on ? NULL : gen_cover_find(r, key, inert, &exact);
     if (cover) {
@@ -469,7 +511,7 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
   return best;
 }
 
-static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, bool enc, t3_gen_params prm);
+static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, uint8_t enc, t3_gen_params prm);
 /* Morph.js indexes the target texture with integer texel coordinates.
  * Only a second row needs a wrap, and every multi-row texture has the
  * same pitch. For a shorter single row, all valid indices are below
@@ -523,12 +565,12 @@ static GLuint gen_morph_texture(t3_renderer *r, t3_geometry *g) {
   return gg->morph_tex;
 }
 static t3_gen_gl *gen_program_enc(t3_renderer *r, const t3_gen_program *src, bool enc) { return gen_program_p(r, src, enc, (t3_gen_params){ 0, 0, 0 }); }
-static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, bool enc, t3_gen_params prm) {
+static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, uint8_t enc, t3_gen_params prm) {
   for (int i = 0; i < r->gen_n; i++)
     if (r->gen[i].src == src && r->gen[i].encode == enc && !memcmp(&r->gen[i].params, &prm, sizeof prm)) return r->gen[i].gl;
   char err[2048];
 #ifdef T3_WGPU
-  t3_gen_gl *gl = r->wgpu ? t3_gen_wgpu_build(r->wgpu, src, prm, err, sizeof err) : t3_gen_gl_build(src, enc, prm, &r->gl_cache, err, sizeof err);
+  t3_gen_gl *gl = r->wgpu ? t3_gen_wgpu_build(r->wgpu, src, enc, prm, err, sizeof err) : t3_gen_gl_build(src, enc, prm, &r->gl_cache, err, sizeof err);
 #else
   t3_gen_gl *gl = t3_gen_gl_build(src, enc, prm, &r->gl_cache, err, sizeof err);
 #endif
@@ -556,11 +598,12 @@ static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, bool 
 
 /* the program an item takes, or NULL (the state is not in the table: the draw is skipped) */
 static uint64_t gen_key_hash(const gen_key *k) {
-  uint64_t w[4];
+  uint64_t w[5];
   memcpy(w, k, sizeof w);
   uint64_t h = w[0] * 0x9E3779B97F4A7C15ull;
   h = (h ^ (h >> 29) ^ w[1]) * 0xBF58476D1CE4E5B9ull;
   h = (h ^ (h >> 31) ^ w[2] ^ (w[3] << 17)) * 0x94D049BB133111EBull;
+  h = (h ^ (h >> 30) ^ w[4]) * 0x9FB21C651E98DF25ull;
   return h ^ (h >> 32);
 }
 /* the key's slot in the renderer's lookup table: its own, or the empty one it would take */
@@ -580,7 +623,7 @@ static void gen_slots_reset(t3_renderer *r, size_t cap) {
 }
 /* the program an item takes, or NULL (the state is not in the table: the draw is skipped) */
 static t3_gen_gl *gen_pick(t3_renderer *r, const t3_material *m, const t3_object *o, const t3_geometry *g, bool batched) {
-  _Static_assert(sizeof(gen_key) == 32, "gen_key is hashed as four words");
+  _Static_assert(sizeof(gen_key) == 40, "gen_key is hashed as five words");
   const char *why = "";
   gen_key key;
   if (!gen_state_key(r, m, o, g, batched, &why, &key)) { gen_note(r, why); r->info.skipped++; return NULL; }
@@ -594,11 +637,11 @@ static t3_gen_gl *gen_pick(t3_renderer *r, const t3_material *m, const t3_object
     uint16_t inert = 0;
     const t3_gen_program *src = gen_state_find(r, &key, &why, &inert);
     r->gen_cur_obj = NULL, r->gen_cur_mat = NULL;
-    if (!src) { gen_note(r, why); r->info.skipped++; return NULL; }
+    if (!src) { if (why) { gen_note(r, why); r->info.skipped++; } return NULL; }
     t3_gen_params prm = { 0, 0, 0, inert };
     if (src->tpl[0]) prm.bones = key.bones;
     gen_morph_params(src, g, &prm);
-    gl = gen_program_p(r, src, r->gen_direct, prm);
+    gl = gen_program_p(r, src, key.enc, prm);
     /* (a runtime build changes the tables: the next pick starts a fresh lookup table) */
     if (r->gen_slot_serial == t3_gen_tables_serial()) {
       if ((r->gen_slot_n + 1) * 2 > r->gen_slot_cap) {
@@ -636,6 +679,19 @@ static const t3_texture *gen_tex(const t3_material *m, int which) {
   case T3_GEN_TEX_LIGHT: return m->light_map;
   case T3_GEN_TEX_CLEARCOAT_NORMAL: return m->clearcoat_normal_map;
   case T3_GEN_TEX_GRADIENT: return m->gradient_map;
+  case T3_GEN_TEX_SPECULAR: return m->specular_map;
+  case T3_GEN_TEX_CLEARCOAT: return m->clearcoat_map;
+  case T3_GEN_TEX_CLEARCOAT_ROUGHNESS: return m->clearcoat_roughness_map;
+  case T3_GEN_TEX_SHEEN_COLOR: return m->sheen_color_map;
+  case T3_GEN_TEX_SHEEN_ROUGHNESS: return m->sheen_roughness_map;
+  case T3_GEN_TEX_IRIDESCENCE: return m->iridescence_map;
+  case T3_GEN_TEX_IRIDESCENCE_THICKNESS: return m->iridescence_thickness_map;
+  case T3_GEN_TEX_ANISOTROPY: return m->anisotropy_map;
+  case T3_GEN_TEX_TRANSMISSION: return m->transmission_map;
+  case T3_GEN_TEX_THICKNESS: return m->thickness_map;
+  case T3_GEN_TEX_SPECULAR_INTENSITY: return m->specular_intensity_map;
+  case T3_GEN_TEX_SPECULAR_COLOR: return m->specular_color_map;
+  case T3_GEN_TEX_DIFFUSE_ROUGHNESS: return m->diffuse_roughness_map;
   default: return NULL;
   }
 }
@@ -797,6 +853,8 @@ static void gen_fill_draw(t3_renderer *r, t3_gen_gl *gl, const t3_material *m, c
     case GOP_MAT_IRID: putf(b, m->iridescence); break;
     case GOP_MAT_IRID_IOR: putf(b, m->iridescence_ior); break;
     case GOP_MAT_IRID_THICK_MAX: putf(b, m->iridescence_thickness_range[1]); break;
+    case GOP_MAT_IRID_THICK_MIN: putf(b, m->iridescence_thickness_range[0]); break;
+    case GOP_MAT_DISPERSION: putf(b, m->dispersion); break;
     case GOP_MAT_ANISO_VEC: {   /* r187 materialAnisotropyVector: anisotropy along anisotropyRotation */
       float v[2] = { m->anisotropy * cosf(m->anisotropy_rotation), m->anisotropy * sinf(m->anisotropy_rotation) };
       memcpy(b, v, 8);
@@ -1240,6 +1298,19 @@ static void gen_bind_shadow(t3_renderer *r, uint8_t kind, int idx, int unit) {
 /* the caster program for an object (r187 draws the shadow pass with an
  * override NodeMaterial: kind depth, plus the object's deformations) */
 static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const t3_geometry *g, const t3_material *m, bool batched);
+/* the program of a caster state, as gen_state_find gets a material's; *pending as gen_build's */
+static const t3_gen_program *gen_caster_by_name(t3_renderer *r, const char *name, bool *pending) {
+  *pending = false;
+  const t3_gen_program *src = gen_by_name(r, name);
+#ifdef T3_BUILDER
+  if (!src) {
+    src = gen_build(r, name, pending);
+    /* (listed now: a covering program may be drawn with, and nothing else would list it) */
+    if (!src && !*pending) gen_record_missing_name(r, name);
+  }
+#endif
+  return src;
+}
 /* (batched: an auto-instanced group of meshes, drawn with the InstancedMesh caster) */
 /* a caster state with an extension no table has (t3_renderer_set_cover): the depth program of the same deformations
  * whose extension cover_ext accepts at the lowest cost (none: the plain caster, if it accepts that), remembered by name */
@@ -1286,7 +1357,7 @@ static bool cast_memo_off(void) {
   return off;
 }
 static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const t3_geometry *g, const t3_material *m, bool batched) {
-  if (g->morph_count && (g->morph_normal || o->type != T3_MESH)) return NULL;
+  if (g->morph_count && (!g->morph_position || (o->type != T3_MESH && o->type != T3_SKINNED_MESH && o->type != T3_INSTANCED_MESH))) return NULL;
   uint64_t f = 0;
   if (g->morph_count) f |= T3_GEN_MORPH;
   if (o->type == T3_INSTANCED_MESH || batched) f |= T3_GEN_INSTBIG;
@@ -1314,7 +1385,18 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
     if (memo->key == mkey) return memo->gl;
   }
   const char *base = f & T3_GEN_BATCH ? "depth+batch" : f & T3_GEN_INSTBIG ? "depth+instbig" : f & T3_GEN_SKIN ? "depth+skin" : f & T3_GEN_MORPH ? "depth+morph" : "depth";
+  /* Morph targets on a skinned or an instanced mesh, or with normals (two texels a vertex in the morph texture, which the program
+   * strides over): states the tables don't have, asked for by name for a builder to make. Without one, the mesh casts
+   * the shadow of its shape without its morph targets. */
+  const char *plain = NULL;
+  char morphed[32];
+  if ((f & T3_GEN_MORPH) && ((f & (T3_GEN_SKIN | T3_GEN_INSTBIG)) || g->morph_normal)) {
+    plain = f & T3_GEN_SKIN ? "depth+skin" : f & T3_GEN_INSTBIG ? "depth+instbig" : "depth";
+    snprintf(morphed, sizeof morphed, "%s+morph%s", plain, g->morph_normal ? "+morphn" : "");
+    base = morphed;
+  }
   const t3_gen_program *src = NULL;
+  bool pending = false;   /* (its shadow is left out until its program is here, not cast with another) */
   r->gen_cur_obj = o, r->gen_cur_mat = m; /* who asked, for the missing hook */
   if (cut) {
     char mask[96], name[160];
@@ -1323,7 +1405,8 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
              cut & 4 ? "+c1map" : "", cut & 8 ? "+c1amap" : "");
     if (m->extension) snprintf(name, sizeof name, "%s+x%s", mask, t3__extension_name(m->extension));
     else snprintf(name, sizeof name, "%s", mask);
-    src = gen_by_name(r, name);
+    src = gen_caster_by_name(r, name, &pending);
+    if (pending) goto wait;
     if (!src && m->extension && r->cover_on) src = gen_cover_caster(r, name, mask, m->extension);
     if (!src) gen_record_missing_name(r, name);
   }
@@ -1333,12 +1416,19 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
      * A table without it is listed as missing, and the plain caster draws. */
     char name[96];
     snprintf(name, sizeof name, "%s+x%s", base, t3__extension_name(m->extension));
-    src = gen_by_name(r, name);
+    src = gen_caster_by_name(r, name, &pending);
+    if (pending) goto wait;
     if (!src && r->cover_on) src = gen_cover_caster(r, name, base, m->extension);
     if (!src) gen_record_missing_name(r, name);
   }
-  if (!src) src = gen_by_name(r, base);
+  if (!src) src = gen_caster_by_name(r, base, &pending);
+  if (pending) goto wait;
+  if (!src && plain) {
+    gen_record_missing_name(r, base);
+    src = gen_by_name(r, plain);
+  }
   if (!src) gen_record_missing(r, T3_GEN_DEPTH, f, (const uint8_t[4]){ 0, 0, 0, 0 }, NULL);
+wait:
   r->gen_cur_obj = NULL, r->gen_cur_mat = NULL;
   if (!src) return NULL;
   t3_gen_params prm = { 0, 0, 0 };
@@ -2061,6 +2151,7 @@ static void gen_prepare_list(t3_renderer *r, render_list *l, const t3_camera *ca
     it->gen_gl = NULL;
     it->gen_off = -1;
     it->buf_at = 0;
+    if (two_passes(it->material)) continue;   /* (draw_transparent: a program for each side) */
     t3_gen_gl *gl = gl_pass_pick(r, it);
     if (!gl) continue;
     it->gen_gl = gl;

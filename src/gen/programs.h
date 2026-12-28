@@ -77,8 +77,34 @@ typedef enum { T3_GEN_BASIC, T3_GEN_LAMBERT, T3_GEN_PHONG, T3_GEN_STANDARD, T3_G
 #define T3_GEN_RDEPTH 2305843009213693952ull
 #define T3_GEN_GMAP 4611686018427387904ull
 #define T3_GEN_C1CCN 9223372036854775808ull
+#define T3_GEN2_DISP 1ull
+#define T3_GEN2_CCMAP 2ull
+#define T3_GEN2_CCRMAP 4ull
+#define T3_GEN2_SHCMAP 8ull
+#define T3_GEN2_SHRMAP 16ull
+#define T3_GEN2_IRMAP 32ull
+#define T3_GEN2_IRTMAP 64ull
+#define T3_GEN2_ANMAP 128ull
+#define T3_GEN2_TRMAP 256ull
+#define T3_GEN2_THMAP 512ull
+#define T3_GEN2_SIMAP 1024ull
+#define T3_GEN2_SCMAP 2048ull
+#define T3_GEN2_EONMAP 4096ull
+#define T3_GEN2_C1CCMAP 8192ull
+#define T3_GEN2_C1CCRMAP 16384ull
+#define T3_GEN2_C1SHCMAP 32768ull
+#define T3_GEN2_C1SHRMAP 65536ull
+#define T3_GEN2_C1IRMAP 131072ull
+#define T3_GEN2_C1IRTMAP 262144ull
+#define T3_GEN2_C1ANMAP 524288ull
+#define T3_GEN2_C1TRMAP 1048576ull
+#define T3_GEN2_C1THMAP 2097152ull
+#define T3_GEN2_C1SIMAP 4194304ull
+#define T3_GEN2_C1SCMAP 8388608ull
+#define T3_GEN2_C1EONMAP 16777216ull
+#define T3_GEN2_C1SPEC 33554432ull
 /* the feature names by bit, as in state names */
-#define T3_GEN_FEATURE_NAMES { "map", "vcol", "fog", "inst", "trans", "flat", "rep", "nearest", "instbig", "nmap", "ao", "emap", "rmap", "mmap", "amap", "bump", "spec", "shadow", "skin", "morph", "env", "senv", "lmap", "noatten", "tmlinear", "tmreinhard", "tmcineon", "tmaces", "tmagx", "tmneutral", "lin", "fog2", "batch", "clipi", "atest", "tan", "morphn", "dmap", "cenv", "refr", "mix", "add", "ds", "bs", "cm", "icol", "cc", "ccn", "sheen", "irid", "aniso", "transm", "eon", "c1map", "c1nmap", "c1ao", "c1emap", "c1rmap", "c1mmap", "c1amap", "c1lmap", "rdepth", "gmap", "c1ccn" }
+#define T3_GEN_FEATURE_NAMES { "map", "vcol", "fog", "inst", "trans", "flat", "rep", "nearest", "instbig", "nmap", "ao", "emap", "rmap", "mmap", "amap", "bump", "spec", "shadow", "skin", "morph", "env", "senv", "lmap", "noatten", "tmlinear", "tmreinhard", "tmcineon", "tmaces", "tmagx", "tmneutral", "lin", "fog2", "batch", "clipi", "atest", "tan", "morphn", "dmap", "cenv", "refr", "mix", "add", "ds", "bs", "cm", "icol", "cc", "ccn", "sheen", "irid", "aniso", "transm", "eon", "c1map", "c1nmap", "c1ao", "c1emap", "c1rmap", "c1mmap", "c1amap", "c1lmap", "rdepth", "gmap", "c1ccn", "disp", "ccmap", "ccrmap", "shcmap", "shrmap", "irmap", "irtmap", "anmap", "trmap", "thmap", "simap", "scmap", "eonmap", "c1ccmap", "c1ccrmap", "c1shcmap", "c1shrmap", "c1irmap", "c1irtmap", "c1anmap", "c1trmap", "c1thmap", "c1simap", "c1scmap", "c1eonmap", "c1spec" }
 
 /* where a renderer-side property lives in the program's uniform data:
  * "material.color" -> group (index into groups), byte offset and length;
@@ -119,6 +145,7 @@ typedef struct {
   /* the colour outputs the fragment program writes (0 = 1): more with an extension's MRT outputs (r187's mrt(), at
    * locations 1.. in its order); tables before it have none */
   uint8_t outputs;
+  uint64_t features2;           /* T3_GEN2_* bits: the features after the first 64 */
 } t3_gen_program;
 
 /* a table of programs: three.c's own (programs_gl.c, or programs_core_gl.c

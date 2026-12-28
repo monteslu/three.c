@@ -304,9 +304,10 @@ static uint64_t ro_material_sig(t3_material *m) {
      (uint64_t)m->tone_mapped << 12 | (uint64_t)m->shadow_dither << 13 | (uint64_t)(uint32_t)m->depth_func << 16 | (uint64_t)(uint32_t)m->blending << 24);
   MS((uint64_t)(uint32_t)m->blend_src | (uint64_t)(uint32_t)m->blend_dst << 16 | (uint64_t)(uint32_t)m->blend_equation << 32);
   MS((uint64_t)(uint32_t)m->blend_src_alpha | (uint64_t)(uint32_t)m->blend_dst_alpha << 16 | (uint64_t)(uint32_t)m->blend_equation_alpha << 32);
-  MF(m->alpha_test); MF(m->clearcoat); MF(m->sheen); MF(m->diffuse_roughness); MF(m->iridescence); MF(m->anisotropy); MF(m->transmission);
+  MF(m->alpha_test); MF(m->clearcoat); MF(m->sheen); MF(m->diffuse_roughness); MF(m->iridescence); MF(m->anisotropy); MF(m->transmission); MF(m->dispersion);
   const t3_texture *tx[] = { m->map, m->normal_map, m->ao_map, m->emissive_map, m->roughness_map, m->metalness_map, m->alpha_map,
-                             m->env_map, m->light_map, m->gradient_map, m->clearcoat_normal_map };
+                             m->env_map, m->light_map, m->gradient_map, m->clearcoat_normal_map, m->specular_map,
+                             m->clearcoat_map, m->clearcoat_roughness_map, m->sheen_color_map, m->sheen_roughness_map, m->iridescence_map, m->iridescence_thickness_map, m->anisotropy_map, m->transmission_map, m->thickness_map, m->specular_intensity_map, m->specular_color_map, m->diffuse_roughness_map };
   for (size_t i = 0; i < sizeof tx / sizeof tx[0]; i++) { h = ro_texture(h, k + 1, tx[i]); k += 3; }
 #undef MS
 #undef MF
@@ -355,7 +356,9 @@ static uint64_t ro_signature(t3_renderer *r, const render_item *it, uint8_t pass
   RO_H(c, (uint64_t)r->wg_samples | (uint64_t)r->wg_flip << 8 | (uint64_t)r->rendering_shadows << 9 | (uint64_t)r->depth_prepass << 10 |
           (uint64_t)r->reversed_depth << 11 | (uint64_t)r->gen_direct << 12 | (uint64_t)r->wg_mrt_blended << 13 |
           (uint64_t)(r->depth_render && !r->depth_shadow) << 14 |
+          (uint64_t)it->material->side << 20 |   /* (each side of a two-pass material keeps its own render object) */
           (uint64_t)r->wg_mrt_n << 16 | (uint64_t)pass << 24 | (uint64_t)t3_gen_tables_serial() << 32);
+  RO_H(c, gen_encoding(r, true));   /* (programs that end otherwise) */
   for (int i = 0; i < r->wg_mrt_n; i++) RO_H(c, r->wg_mrt_fmt[i]);
   RO_H(c, (uintptr_t)r->wgpu);
   *ctx = ro_mix(c, 0xA0761D6478BD642Full);
@@ -472,6 +475,12 @@ static struct wgpu_ro *ro_of(t3_renderer *r, const render_item *it, uint8_t pass
   return e;
 }
 
+/* material.wireframe on a mesh: its triangles' edges drawn as a line list over the geometry's wireframe index, the draw
+ * range and group counted twice (r187's getIndex and rangeFactor); a shadow caster draws solid (r187's override
+ * material has no wireframe) */
+static bool wgpu_wire(const t3_material *m, const t3_object *o) {
+  return m->wireframe && (o->type == T3_MESH || o->type == T3_INSTANCED_MESH || o->type == T3_SKINNED_MESH);
+}
 /* the draw's plan: its pipeline, vertex buffers and index; false when the draw cannot be made (skipped) */
 static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl, const t3_material *state, const uint32_t *ufloat,
                            struct wgpu_plan *P, WGPUBuffer *vbs, uint64_t *voffs) {
@@ -482,7 +491,7 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
   /* the pipeline state */
   t3_wgpu_state st;
   memset(&st, 0, sizeof st);
-  st.topology = o->type == T3_LINE_SEGMENTS ? 1 : o->type == T3_LINE ? 2 : o->type == T3_POINTS ? 3 : 0;
+  st.topology = o->type == T3_LINE_SEGMENTS || wgpu_wire(state, o) ? 1 : o->type == T3_LINE ? 2 : o->type == T3_POINTS ? 3 : 0;
   st.cull = state->side == T3_DOUBLE_SIDE ? 0 : state->side == T3_BACK_SIDE ? 2 : 1;
   st.reversed = r->reversed_depth;
   st.depth_test = state->depth_test; st.depth_write = state->depth_write; st.depth_func = (uint8_t)state->depth_func;
@@ -639,7 +648,9 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
   /* (the bind groups, set first, decide the pipeline's layout: the float textures bound unfilterable) */
   memcpy(st.ufloat, ufloat, sizeof st.ufloat);
   memcpy(P->ufloat, ufloat, sizeof P->ufloat);
-  WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
+  bool pending = false;
+  WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st, r->async_pipelines ? &pending : NULL);
+  if (pending) { r->programs_pending++; return false; }   /* (its plan isn't made: asked for again at the next draw) */
   if (!p) { gen_note(r, "flip_y: a vertex program without the r187 clip-position epilogue"); return false; }
   P->pipe = p;
   P->nvb = nvb;
@@ -647,7 +658,8 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
   P->first_instance = first_instance;
   P->topology = st.topology;
   P->ib = NULL; P->ifmt = P->ifirst = 0;
-  if (g->index) P->ib = t3_wgpu_index(w, g->index, &P->ifmt, &P->ifirst);
+  t3_attribute *ix = wgpu_wire(state, o) ? t3__wireframe_index(g) : g->index;
+  if (ix) P->ib = t3_wgpu_index(w, ix, &P->ifmt, &P->ifirst);
   return true;
 }
 
@@ -666,6 +678,7 @@ static void caster_of(t3_material *state, const t3_material *src) {
   state->blending = T3_NO_BLENDING;
   state->depth_test = state->depth_write = true;
   state->color_write = true;
+  state->wireframe = false;
 }
 /* ── triangle culling (t3_renderer_set_triangle_culling; gen_wgpu_cull.inc) ── */
 #ifndef T3_TRIANGLE_CULL_DEFAULT
@@ -967,19 +980,22 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
   t3_wgpu_set_pipeline(w, P->pipe);
   for (int k = 0; k < P->nvb; k++) t3_wgpu_set_vertex_buffer(w, k, vbs[k], voffs[k]);
   uint32_t base_vertex = P->base_vertex, first_instance = P->first_instance;
-  /* draw range x group range, as issue_draw */
-  int total = g->index ? g->index->count : g->attributes[T3_ATTR_POSITION]->count;
-  int start = g->draw_start, end = g->draw_count < 0 ? total : g->draw_start + g->draw_count;
+  /* draw range x group range, as issue_draw (a wireframe's twice over its own index, as r187's rangeFactor) */
+  bool wire = !caster && wgpu_wire(state, o);
+  const t3_attribute *index = wire ? t3__wireframe_index(g) : g->index;
+  int f = wire ? 2 : 1;
+  int total = index ? index->count : g->attributes[T3_ATTR_POSITION]->count;
+  int start = g->draw_start * f, end = g->draw_count < 0 ? total : (g->draw_start + g->draw_count) * f;
   if (it->group) {
-    if (it->group->start > start) start = it->group->start;
-    if (it->group->start + it->group->count < end) end = it->group->start + it->group->count;
+    if (it->group->start * f > start) start = it->group->start * f;
+    if ((it->group->start + it->group->count) * f < end) end = (it->group->start + it->group->count) * f;
   }
   if (start < 0) start = 0;
   if (end > total) end = total;
   int count = end - start;
   if (count <= 0) return;
   int instances = batched ? it->batch_count : o->type == T3_INSTANCED_MESH ? ((t3_instanced_mesh *)o)->count : 1;
-  if (o->type == T3_BATCHED_MESH && g->index) {
+  if (o->type == T3_BATCHED_MESH && index) {
     /* the runs of visible instances (t3__batched_runs), each one draw */
     t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
     const int *runs;
@@ -1003,11 +1019,11 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
                                occl ? t3__occl_block_hidden : NULL, r, r->rendering_shadows ? 0 : iruns_key(r),
                                P->topology == 0 ? count / 3 : count, &runs);
     if (nr >= 0) {
-      if (g->index) t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
+      if (index) t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
       int drawn = 0;
       for (int k = 0; k < nr; k++) {
         drawn += runs[k * 2 + 1];
-        if (g->index)
+        if (index)
           wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)runs[k * 2 + 1], P->ifirst + (uint32_t)start, (int32_t)base_vertex,
                                            first_instance + (uint32_t)runs[k * 2]);
         else
@@ -1020,7 +1036,7 @@ static void wgpu_draw_prog(t3_renderer *r, const render_item *it, const t3_camer
     }
   }
   if (tc_draw(r, it, gl, state, P, instances, first_instance, count)) return;
-  if (g->index) {
+  if (index) {
     t3_wgpu_set_index_buffer(w, P->ib, P->ifmt);
     wgpuRenderPassEncoderDrawIndexed(pass, (uint32_t)count, (uint32_t)instances, P->ifirst + (uint32_t)start, (int32_t)base_vertex, first_instance);
   } else {
@@ -1095,6 +1111,16 @@ static void wgpu_draw_item(t3_renderer *r, const render_item *it, const t3_camer
     if (pp_equal_pick(r, it, gl, &eq)) { nowrite = eq; r->info.prepass_equal++; }
   }
   wgpu_draw_prog(r, it, cam, gl, state, ro);
+}
+static void wgpu_draw_transparent(t3_renderer *r, render_item *it, const t3_camera *cam) {
+  if (!two_passes(it->material)) { wgpu_draw_item(r, it, cam); return; }
+  t3_material *m = (t3_material *)it->material;
+  static const t3_side order[3] = { T3_BACK_SIDE, T3_FRONT_SIDE, T3_DOUBLE_SIDE };
+  for (int k = 0; k < 3; k++) {
+    m->side = order[k];
+    it->ro_stamp = 0;   /* (its signature has the side) */
+    if (k < 2) wgpu_draw_item(r, it, cam);
+  }
 }
 /* t3_renderer_set_prepass_layers: the opaque meshes of [o0, o1) on those layers drawn depth-only first, in the colour
  * render's own pass and from its own sorted list (no second walk, sort or pass): the colour draws after them shade each
@@ -1197,7 +1223,7 @@ static void wgpu_output_pass(t3_renderer *r, WGPUTextureView scene_view, WGPUTex
   st.color_write = 1;
   st.strides[0] = 3;
   wgpu_bind_groups(r, gl, NULL, NULL, NULL, scene_view, st.ufloat);
-  WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
+  WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st, NULL);
   t3_wgpu_set_pipeline(w, p);
   static const float tri[9] = { -1, 3, 0, -1, -1, 0, 3, -1, 0 };   /* QuadMesh's triangle */
   WGPUBuffer vb = t3_wgpu_floats(w, &r->wg_quad, NULL, 0);
@@ -1210,6 +1236,17 @@ static void wgpu_output_pass(t3_renderer *r, WGPUTextureView scene_view, WGPUTex
 /* the attachments a render (or clear) draws into: the render target's, or
  * the canvas side's (r187's linear RGBA16F target, or the output texture
  * itself when the output needs no conversion) */
+/* Whether this render's programs encode their own colour into the output texture (t3_renderer_set_encoded_blending): not
+ * into a target of the application's, and not in fog, by several cameras or in two halves, which stay r187's */
+static bool wgpu_encodes(const t3_renderer *r) {
+  return r->encoded_blending && !r->target && !r->has_ext_target && r->output_color_space == T3_SRGB_COLOR_SPACE &&
+         r->tone_mapping != T3_CUSTOM_TONE_MAPPING && !r->fog && !r->mv_n && !r->opaque_only && !r->transparent_only;
+}
+/* the clear colour as the attachment holds it: WebGLRenderer's is encoded and multiplied by its alpha, never tone mapped */
+static void wgpu_clear_colour(const t3_renderer *r, t3_color c, float alpha, float out[4]) {
+  if (r->wg_encoded) { c.r = t3_linear_to_srgb(c.r) * alpha; c.g = t3_linear_to_srgb(c.g) * alpha; c.b = t3_linear_to_srgb(c.b) * alpha; }
+  out[0] = c.r; out[1] = c.g; out[2] = c.b; out[3] = alpha;
+}
 typedef struct { WGPUTextureView color, resolve, later, depth, out; bool direct, ext; int mrt_n; WGPUTextureView mrt[3], mrt_resolve[3]; } wgpu_dest;
 static bool depth_has_stencil(int f) { return f == WGPUTextureFormat_Depth24PlusStencil8 || f == WGPUTextureFormat_Depth32FloatStencil8 || f == WGPUTextureFormat_Stencil8; }
 static void wgpu_destination(t3_renderer *r, wgpu_dest *d) {
@@ -1258,15 +1295,63 @@ static void wgpu_destination(t3_renderer *r, wgpu_dest *d) {
     return;
   }
   d->out = r->wg_ext_out ? (WGPUTextureView)r->wg_ext_out : t3_wgpu_target(w, &r->wg_out, r->width, r->height, r->wg_out_format, true);
-  d->depth = t3_wgpu_target(w, &r->wg_depth, r->width, r->height, t3_wgpu_depth_format(w), false);
   /* r187 draws straight into the canvas when the output needs no conversion
    * (no tone mapping, linear output colour space): no target, no output pass */
-  d->direct = r->output_color_space != T3_SRGB_COLOR_SPACE && !r->tone_mapping;
-  d->color = d->direct ? d->out : t3_wgpu_target(w, &r->wg_color, r->width, r->height, WGPUTextureFormat_RGBA16Float, true);
+  d->direct = (r->output_color_space != T3_SRGB_COLOR_SPACE && !r->tone_mapping) || r->wg_encoded;
+  WGPUTextureView single = d->direct ? d->out : t3_wgpu_target(w, &r->wg_color, r->width, r->height, WGPUTextureFormat_RGBA16Float, true);
   r->wg_pass_format = d->direct ? (r->wg_ext_out ? r->wg_ext_out_format : r->wg_out_format) : WGPUTextureFormat_RGBA16Float;
   r->wg_depth_format = t3_wgpu_depth_format(w);
-  r->wg_samples = 1;
+  /* new WebGPURenderer({ antialias: true }): r187 draws the scene multisampled (WebGPU's 4) and resolves it into what
+   * a pass of one sample draws into, before the output pass reads it. A compatibility mode device multisamples no half
+   * floats: there only linear output, which goes straight to the output, is (an encoded render's transmission pass draws
+   * half floats with the same samples) */
+  r->wg_samples = r->msaa_samples > 1 && ((d->direct && !r->wg_encoded) || !t3_wgpu_compat(w)) ? 4 : 1;
+  if (r->wg_samples > 1) {
+    d->color = t3_wgpu_target_ms(w, &r->wg_color_ms, r->width, r->height, (WGPUTextureFormat)r->wg_pass_format, false, 4);
+    d->resolve = single;
+    d->depth = t3_wgpu_target_ms(w, &r->wg_depth_ms, r->width, r->height, (WGPUTextureFormat)r->wg_depth_format, false, 4);
+  } else {
+    d->color = single;
+    d->depth = t3_wgpu_target(w, &r->wg_depth, r->width, r->height, (WGPUTextureFormat)r->wg_depth_format, false);
+  }
 }
+
+/* WebGLRenderer.renderTransmissionPass, before a render whose programs encode their colour: what a transmissive material
+ * lets through (the opaque objects, then the back faces of the two-sided transmissive ones) drawn as linear light, not
+ * tone mapped, and copied with its mips for the render to read. With nothing opaque behind it that is half-transparent
+ * white, as there. main: the render's own pass, for its viewport and scissor */
+static void wgpu_transmission_pass(t3_renderer *r, t3_scene *scene, const t3_camera *cam, const t3_wgpu_pass *main) {
+  t3_wgpu *w = r->wgpu;
+  const int fmt = r->wg_pass_format;
+  r->wg_encoded = false;
+  r->wg_pass_format = WGPUTextureFormat_RGBA16Float;
+  t3_wgpu_pass P = *main;
+  WGPUTextureView light = t3_wgpu_target(w, &r->wg_color, r->width, r->height, WGPUTextureFormat_RGBA16Float, true);
+  P.color = r->wg_samples > 1 ? t3_wgpu_target_ms(w, &r->wg_light_ms, r->width, r->height, WGPUTextureFormat_RGBA16Float, false, r->wg_samples) : light;
+  P.resolve = r->wg_samples > 1 ? light : NULL;
+  P.load_color = P.load_depth = false;
+  if (scene->has_background && !scene->background_texture) wgpu_clear_colour(r, scene->background, 1, P.clear);
+  else if (r->clear_alpha < 1) for (int k = 0; k < 4; k++) P.clear[k] = 0.5f;
+  else wgpu_clear_colour(r, r->clear_color, 1, P.clear);
+  t3_wgpu_begin_pass(w, &P);
+  r->wg_cur_pass = P;
+  r->wg_cur_src = (void *)light, r->wg_cur_later = NULL;
+  r->wg_cur_src_format = WGPUTextureFormat_RGBA16Float;
+  r->wg_cur_w = r->width, r->wg_cur_h = r->height;
+  gen_background(r, scene, cam);
+  for (int i = 0; i < r->opaque.n; i++) wgpu_draw_item(r, &r->opaque.items[i], cam);
+  /* (each sees what is drawn so far: the copy its first draw makes) */
+  backpass_side(r, T3_BACK_SIDE);
+  for (int i = 0; i < r->backpass.n; i++) wgpu_draw_item(r, &r->backpass.items[i], cam);
+  backpass_side(r, T3_FRONT_SIDE);
+  t3_wgpu_end_pass(w);
+  r->wg_vp_view[0] = r->wg_vp_view[1] =
+    t3_wgpu_viewport_copy(w, &r->wg_vp[0], light, WGPUTextureFormat_RGBA16Float, r->width, r->height, false);
+  r->vp_done[0] = r->vp_done[1] = true;
+  r->wg_encoded = true;
+  r->wg_pass_format = fmt;
+}
+static bool transmits(const t3_material *m) { return m && m->type == T3_MESH_PHYSICAL_MATERIAL && m->transmission > 0; }
 
 static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   t3_wgpu *w = r->wgpu;
@@ -1277,18 +1362,23 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   int passes = 1;
   if (r->shadow_map_enabled)
     for (int i = 0; i < r->caster_count; i++) passes += r->casters[i]->base.type == T3_POINT_LIGHT ? 6 : 1;
+  const bool encodes = wgpu_encodes(r), light_pass = encodes && wgpu_lists_transmit(r);
+  passes += light_pass;
+  r->wg_encoded = false;   /* (what comes before the colour pass encodes nothing) */
   t3_wgpu_begin_frame(w, (size_t)items * passes * 2048);
   int timer = r->gpu_timing ? t3_wgpu_timer_begin(w, &r->info) : -1;
   if (r->inst_n) t3_wgpu_floats(w, &r->wg_inst, r->inst, (size_t)r->inst_n * INST_FLOATS);
   wgpu_shadow_maps(r, scene);
   material_hook_colour_again(r);
+  r->wg_encoded = encodes;
   wgpu_dest D;
   wgpu_destination(r, &D);
   bool bg_color = scene->has_background && !scene->background_texture;
   t3_color cc = bg_color ? scene->background : r->clear_color;
   bool clear = bg_color || r->auto_clear;
   t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth, .load_color = !clear, .load_depth = !r->auto_clear,
-                     .clear = { cc.r, cc.g, cc.b, bg_color ? 1 : r->clear_alpha }, .mrt_n = D.mrt_n };
+                     .mrt_n = D.mrt_n };
+  wgpu_clear_colour(r, cc, bg_color ? 1 : r->clear_alpha, P.clear);
   for (int k = 0; k < D.mrt_n; k++) P.mrt[k] = D.mrt[k], P.mrt_resolve[k] = D.mrt_resolve[k];
   if (D.ext) {
     /* the embedder's load ops and clear values (a scene background colour still wins for the colour) */
@@ -1313,6 +1403,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
     P.vx = r->view_x; P.vy = r->view_y; P.vw = r->view_w; P.vh = r->view_h;
     P.scissor = r->scissor_test; P.sx = r->sc_x; P.sy = r->sc_y; P.sw = r->sc_w; P.sh = r->sc_h;
   }
+  if (light_pass) wgpu_transmission_pass(r, scene, cam, &P);
   {
     /* triangle culling for this pass's camera and viewport (a compute pass, recorded before the render pass) */
     int tw = rt ? rt->width : D.ext ? r->width : r->width, th = rt ? rt->height : r->height;
@@ -1341,7 +1432,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
       if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, vc);
       wgpu_inline_prepass(r, vc, r->mv[k].o0, r->mv[k].o1);
       for (int i = r->mv[k].o0; i < r->mv[k].o1; i++) wgpu_draw_item(r, &r->opaque.items[i], vc);
-      for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) wgpu_draw_item(r, &r->transparent.items[i], vc);
+      for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) wgpu_draw_transparent(r, &r->transparent.items[i], vc);
     }
   } else {
   if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, cam);
@@ -1352,13 +1443,18 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
     for (int i = 0; i < r->backpass.n; i++) wgpu_draw_item(r, &r->backpass.items[i], cam);
     backpass_side(r, T3_FRONT_SIDE);
   }
-  for (int i = 0; i < r->transparent.n; i++) wgpu_draw_item(r, &r->transparent.items[i], cam);
+  /* (WebGLRenderer draws what transmits light before what is blended, whichever is further) */
+  if (r->wg_encoded)
+    for (int i = 0; i < r->transparent.n; i++)
+      if (transmits(r->transparent.items[i].material)) wgpu_draw_transparent(r, &r->transparent.items[i], cam);
+  for (int i = 0; i < r->transparent.n; i++)
+    if (!r->wg_encoded || !transmits(r->transparent.items[i].material)) wgpu_draw_transparent(r, &r->transparent.items[i], cam);
   }
   backpass_side(r, T3_DOUBLE_SIDE);
   t3_wgpu_end_pass(w);
   if (r->tc_live) { r->tc_live = false; t3_wgpu_cull_end(w); }
-  if (!D.direct && !r->depth_prepass) wgpu_output_pass(r, D.color, D.out);
-  if (!rt && !r->depth_prepass) count_output_pass(r);
+  if (!D.direct && !r->depth_prepass) wgpu_output_pass(r, D.resolve ? D.resolve : D.color, D.out);
+  if (!rt && !r->depth_prepass && !r->wg_encoded) count_output_pass(r);
   if (timer >= 0) t3_wgpu_timer_end(w, timer);
   t3_wgpu_end_frame(w);
   if (rt) t3_wgpu_render_target_done(w, r->target);
@@ -1372,11 +1468,12 @@ static bool wgpu_clear(t3_renderer *r, bool color, bool depth) {
   if (!r->wgpu) return false;
   t3_wgpu *w = r->wgpu;
   t3_wgpu_begin_frame(w, 0);
+  r->wg_encoded = wgpu_encodes(r);
   wgpu_dest D;
   wgpu_destination(r, &D);
   t3_color cc = r->clear_color;
-  t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth, .load_color = !color, .load_depth = !depth,
-                     .clear = { cc.r, cc.g, cc.b, r->clear_alpha } };
+  t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth, .load_color = !color, .load_depth = !depth };
+  wgpu_clear_colour(r, cc, r->clear_alpha, P.clear);
   if (D.ext) {
     const t3_external_target *et = &r->ext_target;
     P.depth_clear_set = true; P.clear_depth = et->clear_depth;

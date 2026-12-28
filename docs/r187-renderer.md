@@ -380,8 +380,20 @@ turned into a program by the same code the emitter uses
   core-table cart grows from 0.9 MB to 5.6 MB of wasm, more than the 1.25 MB
   of a full-table cart). The thread that renders needs a little over 1 MB of stack for a
   build (QuickJS's own bound); `wasm/build.sh` gives a builder cart 4 MB.
-- Generator extensions are offline only: an x-state no table has is listed
-  as missing, not built.
+- A build needn't happen on the frame, or twice. A host's program source
+  (`t3_renderer_set_program_source`) is asked for each state first, and may
+  give the program's model (JSON text), or say it isn't ready: that draw is
+  left out and asked for again at the next one. A
+  `t3_program_builder` makes models on whatever thread has it, and the text
+  can be kept in a file for the next run, beside
+  `t3_program_builder_version`.
+- A state with an extension (`x<name>`) is built with the extension module
+  among the builder's files as `ext-<name>.mjs`: `T3_EXTEND="ext/glow.mjs
+  ..." T3_BUILDER=1 ./build.sh` embeds each (`tools/embed-builder.mjs` takes
+  them after its output), and an embedder with its own `t3_builder_files`
+  adds them there. An x-state whose module isn't embedded fails to build and
+  is listed as missing. The extension's hook is still the application's
+  (`t3_renderer_set_extension`).
 
 ## Extension programs
 
@@ -702,6 +714,16 @@ picture of a whole-scene render with everything else hidden, byte for byte.
 On GLES the GLSL is compiled with fixed attribute locations. In the default
 fast path the program also gets an epilogue that encodes sRGB, so it can
 draw straight to the screen. `t3_renderer_set_exact_output` turns that off.
+
+On WebGPU `t3_renderer_set_encoded_blending` does the same with translucent
+surfaces and tone mapping too, for a picture that blends as WebGLRenderer's
+does: r187's WGSL gets a function that tone maps (the exposure is a value past
+the render group's own) and encodes its colour before it returns
+(`t3_gen_wgsl_encode`; `test/test_wgsl_encode.c` runs it over the base table).
+What transmissive materials let through can't be read back from such a picture,
+so it is drawn on its own first, as WebGLRenderer.renderTransmissionPass does.
+Renders into a target, in fog, by an ArrayCamera or in two halves keep the
+linear target and the output pass.
 
 On GLES an InstancedMesh's instance matrices and colours are uploaded when
 their version changes or more instances are drawn than were sent: the drawn

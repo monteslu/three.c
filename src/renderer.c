@@ -310,10 +310,13 @@ struct t3_renderer {
   t3_mat4 last_proj;     /* the projection matrix of the last render */
   /* the programs r187's node renderer generates (gen_program.h), built on
    * first use per table entry */
-  struct gen_entry { const t3_gen_program *src; t3_gen_gl *gl; bool encode; t3_gen_params params; } *gen;
+  struct gen_entry { const t3_gen_program *src; t3_gen_gl *gl; uint8_t encode; t3_gen_params params; } *gen;
   /* this frame draws straight to the screen, its programs encoding sRGB
    * themselves (no transparency to blend in linear, no tone mapping) */
   bool gen_direct;
+  /* t3_renderer_set_encoded_blending, and whether the WebGPU render under way does it: its programs tone map and encode
+   * their own colour (gen_encoding) into the output texture, with no linear target and no output pass */
+  bool encoded_blending, wg_encoded;
   /* WebGPU (T3_WGPU): the backend context and the frame's targets */
 #ifdef T3_WGPU
   t3_wgpu *wgpu;
@@ -323,6 +326,10 @@ struct t3_renderer {
   void *wg_cast_inst;
   void **wg_inst_slot;   /* the instance stream batched draws read: &wg_inst, or &wg_cast_inst while casters draw */
   void *wg_dfg, *wg_inst, *wg_quad, *wg_color, *wg_depth, *wg_out;
+  /* antialias (t3_renderer_set_antialias): the multisampled colour and depth the screen's pass draws into, its colour
+   * resolved into wg_color (or the output itself when the output needs no conversion) */
+  void *wg_color_ms, *wg_depth_ms;
+  void *wg_light_ms;   /* wgpu_transmission_pass's multisampled colour, resolved into wg_color */
   /* WebGPU render objects (renderer_wgpu.inc): an open-addressed table of what each (object, material, group, pass)
    * drew with, ro_frame the renders drawn, ro_ctx the renderer's program inputs (taken at ro_ctx_stamp) */
   struct wgpu_ro *ro; uint32_t ro_n, ro_ecap;   /* (the render objects, dense) */
@@ -355,6 +362,10 @@ struct t3_renderer {
   char *gen_missing;      /* table states the scenes asked for and the table lacks, one per line */
   /* t3_renderer_set_missing_hook, and the item whose program is being looked up (for it) */
   t3_missing_hook missing_hook; void *missing_user;
+  /* t3_renderer_set_program_source, and the draws it left out (t3_renderer_take_pending) */
+  t3_program_source_fn program_source; void *program_source_user;
+  int programs_pending;
+  bool async_pipelines;   /* t3_renderer_set_async_pipelines */
   /* t3_renderer_set_cover: draw a state no table has with the nearest program that covers it */
   bool cover_on;
   /* t3_renderer_set_material_hook; depth_render: a depth render's casters are collected (T3_MATERIAL_PASS_DEPTH);
@@ -581,6 +592,12 @@ void t3_renderer_destroy(t3_renderer *r) {
   free(r->ro);
   free(r->tc_job); free(r->tc_cull);
   free(r->ro_slots);
+  t3_wgpu_target_free(&r->wg_color);
+  t3_wgpu_target_free(&r->wg_depth);
+  t3_wgpu_target_free(&r->wg_out);
+  t3_wgpu_target_free(&r->wg_color_ms);
+  t3_wgpu_target_free(&r->wg_light_ms);
+  t3_wgpu_target_free(&r->wg_depth_ms);
   t3_wgpu_destroy(r->wgpu);
 #else
   for (int i = 0; i < r->gen_n; i++) t3_gen_gl_free(r->gen[i].gl);
@@ -675,6 +692,7 @@ const char *t3_renderer_generated_missing(const t3_renderer *r) { return r->gen_
 t3_clip_z t3_renderer_clip_z(const t3_renderer *r) { return r->bk->clip_z(r->bk); }
 const float *t3_renderer_last_projection(const t3_renderer *r) { return r->last_proj.e; }
 void t3_renderer_set_exact_output(t3_renderer *r, bool on) { r->exact_output = on; }
+void t3_renderer_set_encoded_blending(t3_renderer *r, bool on) { r->encoded_blending = on; }
 void t3_renderer_set_external_encoder(t3_renderer *r, uintptr_t enc) {
 #ifdef T3_WGPU
   if (r->wgpu) { t3_wgpu_set_encoder(r->wgpu, (WGPUCommandEncoder)enc); return; }
@@ -682,6 +700,9 @@ void t3_renderer_set_external_encoder(t3_renderer *r, uintptr_t enc) {
   r->bk->set_external_encoder(r->bk, enc);
 }
 void t3_renderer_set_missing_hook(t3_renderer *r, t3_missing_hook fn, void *user) { r->missing_hook = fn; r->missing_user = user; }
+void t3_renderer_set_program_source(t3_renderer *r, t3_program_source_fn source, void *user) { r->program_source = source; r->program_source_user = user; }
+void t3_renderer_set_async_pipelines(t3_renderer *r, bool on) { r->async_pipelines = on; }
+int t3_renderer_take_pending(t3_renderer *r) { int n = r->programs_pending; r->programs_pending = 0; return n; }
 const char *t3_renderer_generated_covered(const t3_renderer *r) { return r->gen_covered ? r->gen_covered : ""; }
 void t3_renderer_set_extension_miss_hook(t3_renderer *r, t3_extension_miss_hook fn, void *user) { r->ext_miss_hook = fn; r->ext_miss_user = user; }
 void t3_renderer_set_material_hook(t3_renderer *r, t3_material_hook fn, void *user) { r->mat_hook = fn; r->mat_hook_user = fn ? user : NULL; }
@@ -2266,6 +2287,13 @@ static void list_push(render_list *l, render_item it) {
  * mutates material.side the same way) */
 static void backpass_side(t3_renderer *r, t3_side side) {
   for (int i = 0; i < r->backpass.n; i++) ((t3_material *)r->backpass.items[i].material)->side = side;
+}
+
+/* r187 Renderer.renderObject (and WebGLRenderer's): a transparent double-sided material draws each object's back faces,
+ * then its front ones, with that side's programs, unless it says forceSinglePass. (A transmissive one's back faces were
+ * drawn in the back-face pass, which leaves it FrontSide: it isn't one here.) */
+static bool two_passes(const t3_material *m) {
+  return m->transparent && m->side == T3_DOUBLE_SIDE && !m->force_single_pass;
 }
 
 /* Frustum.intersectsObject: the geometry's bounding sphere through the world
@@ -3998,6 +4026,15 @@ static void count_output_pass(t3_renderer *r) {
 static void draw_item(t3_renderer *r, const render_item *it, const t3_camera *cam) {
   gen_draw(r, it, cam);
 }
+static void draw_transparent(t3_renderer *r, const render_item *it, const t3_camera *cam) {
+  if (!two_passes(it->material)) { draw_item(r, it, cam); return; }
+  t3_material *m = (t3_material *)it->material;
+  m->side = T3_BACK_SIDE;    /* (gen_prepare_list left it no program: each side picks its own) */
+  draw_item(r, it, cam);
+  m->side = T3_FRONT_SIDE;
+  draw_item(r, it, cam);
+  m->side = T3_DOUBLE_SIDE;
+}
 
 /* renderer.compile( scene, camera ): every visible object's program for the
  * scene's lights and fog, built now instead of on its first draw */
@@ -4328,7 +4365,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
   r->vp_done[0] = r->vp_done[1] = false;
   for (int i = 0; i < r->transparent.n && !r->mv_n; i++) {
     const t3_material *m = r->transparent.items[i].material;
-    if (m->type == T3_MESH_PHYSICAL_MATERIAL && m->transmission > 0 && m->side == T3_DOUBLE_SIDE) list_push(&r->backpass, r->transparent.items[i]);
+    if (m->type == T3_MESH_PHYSICAL_MATERIAL && m->transmission > 0 && m->side == T3_DOUBLE_SIDE && !m->force_single_pass) list_push(&r->backpass, r->transparent.items[i]);
   }
 
   /* t3_renderer_render_transparent with nothing transparent in view: nothing to draw, no pass to begin */
@@ -4401,7 +4438,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
       const t3_camera *vc = mv_enter(r, k);
       if (!r->depth_prepass && !r->transparent_only) gen_background(r, scene, vc);
       for (int i = r->mv[k].o0; i < r->mv[k].o1; i++) draw_item(r, &r->opaque.items[i], vc);
-      for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) draw_item(r, &r->transparent.items[i], vc);
+      for (int i = r->mv[k].t0; i < r->mv[k].t1; i++) draw_transparent(r, &r->transparent.items[i], vc);
     }
     bind_target(r);   /* the renderer's own viewport and scissor again */
   } else {
@@ -4414,7 +4451,7 @@ static void render_body(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
     for (int i = 0; i < r->backpass.n; i++) draw_item(r, &r->backpass.items[i], cam);
     backpass_side(r, T3_FRONT_SIDE);
   }
-  for (int i = 0; i < r->transparent.n; i++) draw_item(r, &r->transparent.items[i], cam);
+  for (int i = 0; i < r->transparent.n; i++) draw_transparent(r, &r->transparent.items[i], cam);
   }
   backpass_side(r, T3_DOUBLE_SIDE);
 

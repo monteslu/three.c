@@ -6,6 +6,10 @@
 //
 // src/builder.c sets globalThis.__t3_answers (tools/gpu-answers.json) and
 // drives the timers below (__t3_tick) once the job queue is empty.
+//
+// A state with an extension (x<name>) loads it from ext-<name>.mjs, a file the
+// embedder adds to the builder's files (t3_builder_files) beside these: a
+// generator extension module as tools/gen-programs.mjs --extend takes.
 import { mockWGPU, mockGL, installGPUGlobals } from './mock-gpu.mjs';
 import * as core from './capture-core.mjs';
 import { programModel } from './program-model.mjs';
@@ -33,8 +37,9 @@ g.__t3_capture = async (state, backend, probe) => {
   const answers = JSON.parse(g.__t3_answers);
   const THREE = await import('three.webgpu.js');
   core.init({
-    THREE, TSL: null, threeVersion: THREE.REVISION === '187' ? '0.187.0' : THREE.REVISION, probe, debug: false,
-    loadExtension: () => { throw new Error('extensions are not available at runtime'); },
+    THREE, TSL: import('three.tsl.js'), threeVersion: THREE.REVISION === '187' ? '0.187.0' : THREE.REVISION, probe, debug: false,
+    // an extension is the embedder's file ext-<name>.mjs among the builder's files (t3_builder_files)
+    loadExtension: (name) => import(`ext-${name}.mjs`),
     makeDevice: async (be, features, world) => {
       if (be === 'wgpu') {
         const m = mockWGPU(answers, world.w, world.h, features.includes('cm') ? 'compat' : 'default');

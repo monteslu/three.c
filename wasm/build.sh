@@ -68,7 +68,7 @@ cc() { # out src flags...
 SRCS="math core geometry curves animation raycaster loaders gltf renderer backend_gles gen_program gen/programs${TBL}_gl gen/programs_dfg"
 [ "${WGPU:-0}" = 1 ] && SRCS="$SRCS gen_wgpu gen/programs${TBL}_wgpu"
 if [ -n "$BLDF" ]; then
-  node "$ROOT/tools/embed-builder.mjs" "$TPKG" "$TOBJ/builder_js.c" >/dev/null
+  node "$ROOT/tools/embed-builder.mjs" "$TPKG" "$TOBJ/builder_js.c" ${T3_EXTEND:-} >/dev/null
   cc "$TOBJ/builder_js.o" "$TOBJ/builder_js.c" $OPT
   for q in dtoa libregexp libunicode quickjs; do cc "$TOBJ/qjs_$q.o" "$QJS/$q.c" $OPT -w -D_GNU_SOURCE -I "$QJS"; done
   SRCS="$SRCS builder"

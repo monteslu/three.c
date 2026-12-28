@@ -448,6 +448,9 @@ typedef struct t3_geometry {
   /* attributes by name beyond the fixed slots, for ShaderMaterials
    * (geometry.setAttribute( 'size', ... )) */
   struct { char name[48]; t3_attribute *attribute; } *named; int named_count;
+  /* internal: a wireframe material's index (r187's getWireframeIndex), kept for the index or positions it was made
+   * from (their id and version) */
+  t3_attribute *_wireframe; uint32_t _wireframe_src, _wireframe_ver;
 } t3_geometry;
 
 t3_geometry *t3_geometry_new(void);
@@ -588,6 +591,9 @@ typedef struct t3_material {
    * alpha is 1 and every sample is covered. */
   bool alpha_to_coverage;
 #define T3_ALPHA_TO_COVERAGE_WGPU 1 /* alpha_to_coverage reaches WebGPU pipelines (0.187.21) */
+  /* material.forceSinglePass: a transparent double-sided material drawn once, its faces in
+   * the index's order, instead of its back faces and then its front ones */
+  bool force_single_pass;
   /* material.blending (NoBlending 0, NormalBlending 1, AdditiveBlending 2,
    * SubtractiveBlending 3, MultiplyBlending 4, CustomBlending 5),
    * premultipliedAlpha, the CustomBlending factors and equations (the alpha
@@ -641,6 +647,17 @@ typedef struct t3_material {
   float anisotropy, anisotropy_rotation;    /* 0, 0 */
   float transmission, thickness, attenuation_distance;   /* 0, 0, INFINITY */
   t3_color attenuation_color;               /* (1, 1, 1) */
+  float dispersion;                         /* 0; with transmission, how far apart the glass bends each colour */
+  /* The maps of the values above (retained; t3_material_set_texture), each multiplying its value by the channel
+   * three.js reads: clearcoat r, its roughness g, sheen colour rgb, its roughness a, iridescence r, its thickness g
+   * (between the range's ends), anisotropy rg its direction and b its strength, transmission r, thickness g, specular
+   * intensity a, specular colour rgb, diffuse roughness r. One whose value is 0 is not read. */
+  t3_texture *clearcoat_map, *clearcoat_roughness_map, *sheen_color_map, *sheen_roughness_map;
+  t3_texture *iridescence_map, *iridescence_thickness_map, *anisotropy_map, *transmission_map, *thickness_map;
+  t3_texture *specular_intensity_map, *specular_color_map, *diffuse_roughness_map;
+  /* MeshPhongMaterial.specularMap (retained; T3_SPECULAR_MAP), its red channel; Basic's and Lambert's too, where it
+   * scales the environment map */
+  t3_texture *specular_map;
   /* the generator extension the material's program carries (an id from
    * t3_material_set_extension; 0 = none) */
   uint16_t extension;
@@ -669,9 +686,13 @@ t3_material *t3_mesh_normal_material_new(void);
 void t3_material_set_map(t3_material *m, t3_texture *map);
 typedef enum {
   T3_MAP, T3_NORMAL_MAP, T3_AO_MAP, T3_EMISSIVE_MAP, T3_ROUGHNESS_MAP, T3_METALNESS_MAP, T3_ALPHA_MAP,
-  T3_ENV_MAP, T3_LIGHT_MAP, T3_CLEARCOAT_NORMAL_MAP, T3_GRADIENT_MAP
+  T3_ENV_MAP, T3_LIGHT_MAP, T3_CLEARCOAT_NORMAL_MAP, T3_GRADIENT_MAP, T3_SPECULAR_MAP,
+  T3_CLEARCOAT_MAP, T3_CLEARCOAT_ROUGHNESS_MAP, T3_SHEEN_COLOR_MAP, T3_SHEEN_ROUGHNESS_MAP, T3_IRIDESCENCE_MAP,
+  T3_IRIDESCENCE_THICKNESS_MAP, T3_ANISOTROPY_MAP, T3_TRANSMISSION_MAP, T3_THICKNESS_MAP, T3_SPECULAR_INTENSITY_MAP,
+  T3_SPECULAR_COLOR_MAP, T3_DIFFUSE_ROUGHNESS_MAP
 } t3_map_slot;
 void t3_material_set_texture(t3_material *m, t3_map_slot slot, t3_texture *t);
+t3_texture *t3_material_get_texture(const t3_material *m, t3_map_slot slot);
 /* Material.clone: a new material with the same values, maps retained */
 t3_material *t3_material_clone(const t3_material *m);
 
@@ -1030,6 +1051,9 @@ t3_mesh *t3_grid_helper_new(float size, int divisions, uint32_t color1, uint32_t
 t3_mesh *t3_skeleton_helper_new(t3_object *object);
 t3_mesh *t3_mesh_new(t3_geometry *g, t3_material *m);
 t3_mesh *t3_mesh_new_multi(t3_geometry *g, t3_material **ms, int count);
+/* mesh.material = [ ... ] on a mesh already made, of any kind (a SkinnedMesh too, whose constructor takes one): each
+ * geometry group draws with the material its material_index names. Retained; replaces the ones before. */
+void t3_mesh_set_materials(t3_mesh *m, t3_material *const *ms, int count);
 /* The geometry the mesh casts its shadow with (NULL: its own geometry, as three.js): three.c's shadow maps and the
  * depth renders whose target says shadow_map (t3_external_target) draw it in place of mesh->geometry, with the same
  * material, groups, matrices and culling (by its own bounding sphere); colour renders, depth prepasses and other
@@ -1425,7 +1449,9 @@ void t3_renderer_set_scissor_test(t3_renderer *r, bool on);
 /* renderer.autoClear (default true) and renderer.clear(color, depth, stencil) */
 void t3_renderer_set_auto_clear(t3_renderer *r, bool on);
 /* new WebGPURenderer({ antialias: true }): render multisampled (samples, e.g.
- * 4; 0 = off) and resolve into the default framebuffer after each render. */
+ * 4; 0 = off) and resolve into the default framebuffer after each render. A
+ * WebGPU device in compatibility mode can do so only for linear output with no
+ * tone mapping (it multisamples no RGBA16Float). */
 void t3_renderer_set_antialias(t3_renderer *r, int samples);
 /* The framebuffer the renderer draws to as "the screen" (default 0): an
  * embedder's own target, such as a 2D engine's canvas FBO. */
@@ -1677,6 +1703,13 @@ float t3_linear_to_srgb(float c);
  * the driver's rounding of a different program changes a sparkle (specular
  * aliasing at grazing angles). exact: always r187's target and pass. */
 void t3_renderer_set_exact_output(t3_renderer *r, bool on);
+/* WebGPU: blend as WebGLRenderer does. Each program tone maps (where material.toneMapped) and encodes its own colour, and
+ * draws into the output texture: translucent surfaces and multisampled edges mix the sRGB values, as on a WebGL canvas,
+ * and the clear colour is not tone mapped. What transmissive materials let through is drawn first, as linear light, as
+ * WebGLRenderer.renderTransmissionPass does. r187's node renderer (false, the default) mixes linear light in an RGBA16F
+ * target and converts it in a last pass. A render into a target, in fog, by an ArrayCamera or in two halves
+ * (t3_renderer_render_opaque) is drawn r187's way whatever this says. */
+void t3_renderer_set_encoded_blending(t3_renderer *r, bool on);
 /* A project's own table of r187 programs (tools/gen-project-table.mjs writes
  * <name>_gl.c and <name>_wgpu.c, each defining `const struct t3_gen_table
  * <name>_gl` / `_wgpu`): searched before three.c's own for every renderer.
@@ -2000,6 +2033,44 @@ void t3_renderer_set_encoder_hook(t3_renderer *r, t3_encoder_hook fn, void *user
 typedef void (*t3_missing_hook)(void *user, const char *state, const t3_object *object, const t3_material *material);
 void t3_renderer_set_missing_hook(t3_renderer *r, t3_missing_hook fn, void *user);
 #define T3_MISSING_HOOK 1
+/* Where the programs no table has come from, in a T3_BUILDER build. Without a
+ * source each is built where it is first drawn, a tenth to a third of a second
+ * of that frame. With one, the renderer asks it first, for every draw of such a
+ * state until it has the program, and it answers:
+ *   T3_PROGRAM_BUILD    build it here and now, as without a source;
+ *   T3_PROGRAM_GIVEN    *model is its model (t3_program_builder_model), kept
+ *                       from an earlier run or made on another thread. three.c
+ *                       has read it when the next call of any kind comes. One
+ *                       of another state, or that isn't a model, is built;
+ *   T3_PROGRAM_PENDING  not yet. What needs it is left out of this draw, and
+ *                       isn't counted in info.skipped or listed as missing.
+ * NULL removes it. */
+typedef enum { T3_PROGRAM_BUILD, T3_PROGRAM_GIVEN, T3_PROGRAM_PENDING } t3_program_answer;
+typedef t3_program_answer (*t3_program_source_fn)(void *user, const char *state, bool wgpu, const char **model);
+void t3_renderer_set_program_source(t3_renderer *r, t3_program_source_fn source, void *user);
+/* On WebGPU, whether a mesh's pipeline is made with
+ * wgpuDeviceCreateRenderPipelineAsync, as three.js's compileAsync makes them: a
+ * driver that has not seen a shader takes 40 to 100 ms to compile it, on the
+ * frame otherwise. What needs a pipeline not made yet is left out, as for a
+ * pending program. Off by default. */
+void t3_renderer_set_async_pipelines(t3_renderer *r, bool on);
+/* How many draws were left out for a pending program or pipeline since this
+ * was last asked: more than 0, and the picture drawn since isn't whole. */
+int t3_renderer_take_pending(t3_renderer *r);
+/* The builder itself, for a source to run: a program's model as text (JSON),
+ * from three.js r187. A builder is one thread's at a time and shares nothing,
+ * so several threads may each have one. It keeps three.js parsed: the first
+ * model costs the most. The thread needs a little over 1 MB of stack. The model
+ * is NULL with err set when it can't be built, else t3_program_model_free's. */
+typedef struct t3_program_builder t3_program_builder;
+t3_program_builder *t3_program_builder_new(void);
+void t3_program_builder_free(t3_program_builder *b);
+char *t3_program_builder_model(t3_program_builder *b, const char *state, bool wgpu, char *err, size_t errcap);
+void t3_program_model_free(char *model);
+/* A number for the models this build makes: another three.js, capture or
+ * extension, another number. A model kept is good only with the same one. */
+uint64_t t3_program_builder_version(void);
+#define T3_PROGRAM_SOURCE 1
 /* Covering a state no table has. With on, a draw whose program state is in
  * none of the tables (after the light vectors that cover it, and the runtime
  * builder in a T3_BUILDER build) draws with the nearest program of the same

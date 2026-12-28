@@ -30,6 +30,9 @@ enum {
 };
 
 uint32_t t3__next_id(void);
+/* the index a mesh with a wireframe material draws as lines (r187's getWireframeIndex: each triangle's edges a-b,
+ * b-c, c-a), made again when the geometry's index or positions change; NULL without positions or an index */
+struct t3_attribute *t3__wireframe_index(struct t3_geometry *g);
 /* texture update ranges (t3_texture_add_update_range) as rectangles of texels {x, y, w, h}: their count, 0 for the whole
  * texture; and a texture's components a texel (what the ranges count) */
 struct t3_texture;

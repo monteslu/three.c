@@ -56,6 +56,8 @@ const TONE = { tmlinear: 'LinearToneMapping', tmreinhard: 'ReinhardToneMapping',
                tmaces: 'ACESFilmicToneMapping', tmagx: 'AgXToneMapping', tmneutral: 'NeutralToneMapping' };
 const NON_MESH = new Set(['points', 'psprite', 'line', 'sprite']);
 const SIMPLE = new Set(['points', 'psprite', 'line', 'sprite', 'normal']);   // their own, shorter feature lists
+// MeshPhysicalMaterial's maps but for the clear coat's normal map
+const PHYSICAL_MAPS = ['clearcoatMap', 'clearcoatRoughnessMap', 'sheenColorMap', 'sheenRoughnessMap', 'iridescenceMap', 'iridescenceThicknessMap', 'anisotropyMap', 'transmissionMap', 'thicknessMap', 'specularIntensityMap', 'specularColorMap', 'diffuseRoughnessMap'];
 const FEATURES = {
   map: (m) => { m.map = dataTexture(); },
   vcol: (m) => { m.vertexColors = true; },
@@ -83,6 +85,7 @@ const FEATURES = {
   eon: (m) => { needs(m, 'diffuseRoughness'); m.diffuseRoughness = 0.5; },
   irid: (m) => { needs(m, 'iridescence'); m.iridescence = 0.5; },
   aniso: (m) => { needs(m, 'anisotropy'); m.anisotropy = 0.5; },
+  disp: (m) => { needs(m, 'dispersion'); m.dispersion = 0.5; },   // with transm: r187 bends each channel by an index of its own
   transm: (m) => { needs(m, 'transmission'); m.transmission = 0.5; },           // the InstancedMesh has instance colours (setColorAt): an instanced vec3 attribute
   // the other maps, each its own texture so the manifest names its source;
   // a feature a material kind lacks is an error (the table never pairs them)
@@ -112,12 +115,28 @@ const FEATURES = {
   // WGSL differs there for a DepthTexture map (texture_2d<f32>, textureLoad .x);
   // wasmcart's WebGPU tier gives carts a compatibility device
   cm: () => {},
-  ds: (m) => { m.side = THREE.DoubleSide; },
+  // (in one pass, or r187 would draw a transparent one's two sides on their own and the capture would be of its front's
+  // program, which leaves a back face's normal as it is; three.c draws those two with `bs` and the plain state)
+  ds: (m) => { m.side = THREE.DoubleSide; m.forceSinglePass = true; },
   bs: (m) => { m.side = THREE.BackSide; },
   add: (m) => { m.combine = THREE.AddOperation; },
   env: () => {},      // material.envMap = a PMREM of a small scene (a cube with a mip chain); envMapIntensity, envMapRotation
   senv: () => {},     // scene.environment instead: scene.environmentIntensity / environmentRotation feed the same uniforms
   lmap: (m) => { needs(m, 'lightMap'); m.lightMap = dataTexture(); },
+  ccmap: (m) => { needs(m, 'clearcoatMap'); m.clearcoatMap = dataTexture(); },
+  ccrmap: (m) => { needs(m, 'clearcoatRoughnessMap'); m.clearcoatRoughnessMap = dataTexture(); },
+  shcmap: (m) => { needs(m, 'sheenColorMap'); m.sheenColorMap = dataTexture(); },
+  shrmap: (m) => { needs(m, 'sheenRoughnessMap'); m.sheenRoughnessMap = dataTexture(); },
+  irmap: (m) => { needs(m, 'iridescenceMap'); m.iridescenceMap = dataTexture(); },
+  irtmap: (m) => { needs(m, 'iridescenceThicknessMap'); m.iridescenceThicknessMap = dataTexture(); },
+  anmap: (m) => { needs(m, 'anisotropyMap'); m.anisotropyMap = dataTexture(); },
+  trmap: (m) => { needs(m, 'transmissionMap'); m.transmissionMap = dataTexture(); },
+  thmap: (m) => { needs(m, 'thicknessMap'); m.thicknessMap = dataTexture(); },
+  simap: (m) => { needs(m, 'specularIntensityMap'); m.specularIntensityMap = dataTexture(); },
+  scmap: (m) => { needs(m, 'specularColorMap'); m.specularColorMap = dataTexture(); },
+  eonmap: (m) => { needs(m, 'diffuseRoughnessMap'); m.diffuseRoughnessMap = dataTexture(); },
+  c1ccmap: (m) => { m.clearcoatMap.channel = 1; }, c1ccrmap: (m) => { m.clearcoatRoughnessMap.channel = 1; }, c1shcmap: (m) => { m.sheenColorMap.channel = 1; }, c1shrmap: (m) => { m.sheenRoughnessMap.channel = 1; }, c1irmap: (m) => { m.iridescenceMap.channel = 1; }, c1irtmap: (m) => { m.iridescenceThicknessMap.channel = 1; }, c1anmap: (m) => { m.anisotropyMap.channel = 1; }, c1trmap: (m) => { m.transmissionMap.channel = 1; }, c1thmap: (m) => { m.thicknessMap.channel = 1; }, c1simap: (m) => { m.specularIntensityMap.channel = 1; }, c1scmap: (m) => { m.specularColorMap.channel = 1; }, c1eonmap: (m) => { m.diffuseRoughnessMap.channel = 1; },
+  c1spec: (m) => { m.specularMap.channel = 1; },
   // MeshToonMaterial.gradientMap: a DataTexture as three.js asks for it (NearestFilter for both filters, no mipmaps)
   gmap: (m) => { needs(m, 'gradientMap'); const t = new THREE.DataTexture(new Uint8Array([80, 80, 80, 255, 160, 160, 160, 255, 255, 255, 255, 255]), 3, 1); t.needsUpdate = true; m.gradientMap = t; },
   skin: () => {},     // a SkinnedMesh with a two-bone skeleton (bone texture, bind matrices)
@@ -343,6 +362,12 @@ async function capture(stateName, backend) {
       setNum(mat, 'iridescence', 'material.iridescence');
       const v = 1.2 + sentinel(); mat.iridescenceIOR = v; props['material.iridescenceIOR'] = { kind: 'f32', value: [v] };
       const t = 300 + sentinel(); mat.iridescenceThicknessMaximum = t; props['material.iridescenceThicknessMax'] = { kind: 'f32', value: [t] };
+      if (features.includes('irtmap')) { const lo = 100 + sentinel(); mat.iridescenceThicknessMinimum = lo; props['material.iridescenceThicknessMin'] = { kind: 'f32', value: [lo] }; }
+      // (r187's MaterialNode has no branch for iridescenceMap: its red channel, as WebGLRenderer's lights_physical_fragment takes it)
+      if (features.includes('irmap')) {
+        const { materialReference } = await TSL_MODULE;
+        mat.iridescenceNode = materialReference('iridescence', 'float').mul(materialReference('iridescenceMap', 'texture').r);
+      }
     }
     if (features.includes('aniso')) {
       const a = sentinel(), rot = sentinel(); mat.anisotropy = a; mat.anisotropyRotation = rot;
@@ -350,11 +375,12 @@ async function capture(stateName, backend) {
     }
     if (features.includes('transm')) {
       setNum(mat, 'transmission', 'material.transmission'); setNum(mat, 'thickness', 'material.thickness');
+      if (features.includes('disp')) setNum(mat, 'dispersion', 'material.dispersion');
       setNum(mat, 'attenuationDistance', 'material.attenuationDistance'); setColor(mat, 'attenuationColor', 'material.attenuationColor');
     }
   }
   // every texture's uv transform is a uniform of its own (texture.matrix): sentinel offset / repeat on each
-  const TEX_KEYS = ['map', 'normalMap', 'aoMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'alphaMap', 'bumpMap', 'specularMap', 'lightMap', 'clearcoatNormalMap', 'gradientMap'];
+  const TEX_KEYS = ['map', 'normalMap', 'aoMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'alphaMap', 'bumpMap', 'specularMap', 'lightMap', 'clearcoatNormalMap', 'gradientMap', ...PHYSICAL_MAPS];
   for (const key of TEX_KEYS) if (mat[key]) { mat[key].offset.set(sentinel(), sentinel()); mat[key].repeat.set(1 + sentinel(), 1 + sentinel()); }
   if (mat.normalMap) { const nx = sentinel(), ny = sentinel(); mat.normalScale.set(nx, ny); props['material.normalScale'] = { kind: 'vec2', value: [nx, ny] }; }
   if (mat.aoMap) setNum(mat, 'aoMapIntensity', 'material.aoMapIntensity');
@@ -771,7 +797,7 @@ if (features.includes('morph') && geo.attributes.position.count !== TPL.morphWid
       const type = l.isDirectionalLight ? 'directional' : l.isSpotLight ? 'spot' : 'point';
       return `shadow:${type}[${scene.children.filter((o) => o.castShadow && ((o.isDirectionalLight && l.isDirectionalLight) || (o.isSpotLight && l.isSpotLight) || (o.isPointLight && l.isPointLight))).indexOf(l)}]`;
     }
-    for (const k of ['map', 'normalMap', 'aoMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'alphaMap', 'specularMap', 'envMap', 'lightMap', 'bumpMap', 'displacementMap', 'clearcoatNormalMap', 'gradientMap']) if (mat[k] === t) return k;
+    for (const k of ['map', 'normalMap', 'aoMap', 'emissiveMap', 'roughnessMap', 'metalnessMap', 'alphaMap', 'specularMap', 'envMap', 'lightMap', 'bumpMap', 'displacementMap', ...PHYSICAL_MAPS, 'clearcoatNormalMap', 'gradientMap']) if (mat[k] === t) return k;
     if (mesh.isBatchedMesh && t === mesh._indirectTexture) return 'batch.indirect';
     if (mesh.isBatchedMesh && t === mesh._matricesTexture) return 'batch.matrices';
     if (typeof t.name === 'string' && t.name.startsWith('ies:')) return t.name;   // an IESSpotLight's profile
