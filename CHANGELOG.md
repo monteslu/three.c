@@ -7,6 +7,18 @@ tag's commit message.
 
 ## Unreleased
 
+- A host can say where runtime-built programs come from
+  (`t3_renderer_set_program_source`): kept from an earlier run, or made on
+  another thread while frames go on without what needs them
+  (`t3_renderer_take_pending` counts the draws left out). A builder of the
+  host's own makes a program's model as text on any thread
+  (`t3_program_builder_model`), and `t3_program_builder_version` says which
+  models are still good. Without a source nothing changes, but a build opens
+  one JS runtime fewer, about a third off its time.
+- On WebGPU, `t3_renderer_set_async_pipelines` makes a mesh's pipeline with
+  `wgpuDeviceCreateRenderPipelineAsync`, so a shader the driver has not seen
+  (40 to 100 ms of Metal's compiler) isn't compiled on the frame. The draws
+  left out meanwhile are counted with the others.
 - MeshPhysicalMaterial's other maps (clear coat, sheen, iridescence, anisotropy,
   transmission, thickness, specular and diffuse roughness; each on either UV
   set), `dispersion`, and `specular_map` on Phong: `t3_material_set_texture`,

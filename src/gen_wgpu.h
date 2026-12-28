@@ -112,8 +112,9 @@ void t3_wgpu_set_defer(t3_wgpu *w, bool on);
 void t3_wgpu_set_encoder_hook(t3_wgpu *w, void (*fn)(void *user, uintptr_t enc, bool end), void *user);
 void t3_wgpu_set_encoder(t3_wgpu *w, WGPUCommandEncoder enc);   /* NULL: back to our own */
 
-/* the pipeline for a program in a state, made on first use */
-WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st);
+/* the pipeline for a program in a state, made on first use: here, or with pending given, by
+ * wgpuDeviceCreateRenderPipelineAsync (t3_renderer_set_async_pipelines), NULL with *pending set until it is made */
+WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st, bool *pending);
 /* the program's vertex stage reads @builtin( instance_index ), whose value includes a draw's firstInstance (so such a
  * program's batch draws start their instance buffer at the batch instead) */
 bool t3_wgpu_reads_instance_index(const t3_gen_gl *g);

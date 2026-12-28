@@ -648,7 +648,9 @@ static bool wgpu_plan_draw(t3_renderer *r, const render_item *it, t3_gen_gl *gl,
   /* (the bind groups, set first, decide the pipeline's layout: the float textures bound unfilterable) */
   memcpy(st.ufloat, ufloat, sizeof st.ufloat);
   memcpy(P->ufloat, ufloat, sizeof P->ufloat);
-  WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
+  bool pending = false;
+  WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st, r->async_pipelines ? &pending : NULL);
+  if (pending) { r->programs_pending++; return false; }   /* (its plan isn't made: asked for again at the next draw) */
   if (!p) { gen_note(r, "flip_y: a vertex program without the r187 clip-position epilogue"); return false; }
   P->pipe = p;
   P->nvb = nvb;
@@ -1221,7 +1223,7 @@ static void wgpu_output_pass(t3_renderer *r, WGPUTextureView scene_view, WGPUTex
   st.color_write = 1;
   st.strides[0] = 3;
   wgpu_bind_groups(r, gl, NULL, NULL, NULL, scene_view, st.ufloat);
-  WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st);
+  WGPURenderPipeline p = t3_wgpu_pipeline(w, gl, &st, NULL);
   t3_wgpu_set_pipeline(w, p);
   static const float tri[9] = { -1, 3, 0, -1, -1, 0, 3, -1, 0 };   /* QuadMesh's triangle */
   WGPUBuffer vb = t3_wgpu_floats(w, &r->wg_quad, NULL, 0);

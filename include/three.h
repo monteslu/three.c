@@ -2033,6 +2033,44 @@ void t3_renderer_set_encoder_hook(t3_renderer *r, t3_encoder_hook fn, void *user
 typedef void (*t3_missing_hook)(void *user, const char *state, const t3_object *object, const t3_material *material);
 void t3_renderer_set_missing_hook(t3_renderer *r, t3_missing_hook fn, void *user);
 #define T3_MISSING_HOOK 1
+/* Where the programs no table has come from, in a T3_BUILDER build. Without a
+ * source each is built where it is first drawn, a tenth to a third of a second
+ * of that frame. With one, the renderer asks it first, for every draw of such a
+ * state until it has the program, and it answers:
+ *   T3_PROGRAM_BUILD    build it here and now, as without a source;
+ *   T3_PROGRAM_GIVEN    *model is its model (t3_program_builder_model), kept
+ *                       from an earlier run or made on another thread. three.c
+ *                       has read it when the next call of any kind comes. One
+ *                       of another state, or that isn't a model, is built;
+ *   T3_PROGRAM_PENDING  not yet. What needs it is left out of this draw, and
+ *                       isn't counted in info.skipped or listed as missing.
+ * NULL removes it. */
+typedef enum { T3_PROGRAM_BUILD, T3_PROGRAM_GIVEN, T3_PROGRAM_PENDING } t3_program_answer;
+typedef t3_program_answer (*t3_program_source_fn)(void *user, const char *state, bool wgpu, const char **model);
+void t3_renderer_set_program_source(t3_renderer *r, t3_program_source_fn source, void *user);
+/* On WebGPU, whether a mesh's pipeline is made with
+ * wgpuDeviceCreateRenderPipelineAsync, as three.js's compileAsync makes them: a
+ * driver that has not seen a shader takes 40 to 100 ms to compile it, on the
+ * frame otherwise. What needs a pipeline not made yet is left out, as for a
+ * pending program. Off by default. */
+void t3_renderer_set_async_pipelines(t3_renderer *r, bool on);
+/* How many draws were left out for a pending program or pipeline since this
+ * was last asked: more than 0, and the picture drawn since isn't whole. */
+int t3_renderer_take_pending(t3_renderer *r);
+/* The builder itself, for a source to run: a program's model as text (JSON),
+ * from three.js r187. A builder is one thread's at a time and shares nothing,
+ * so several threads may each have one. It keeps three.js parsed: the first
+ * model costs the most. The thread needs a little over 1 MB of stack. The model
+ * is NULL with err set when it can't be built, else t3_program_model_free's. */
+typedef struct t3_program_builder t3_program_builder;
+t3_program_builder *t3_program_builder_new(void);
+void t3_program_builder_free(t3_program_builder *b);
+char *t3_program_builder_model(t3_program_builder *b, const char *state, bool wgpu, char *err, size_t errcap);
+void t3_program_model_free(char *model);
+/* A number for the models this build makes: another three.js, capture or
+ * extension, another number. A model kept is good only with the same one. */
+uint64_t t3_program_builder_version(void);
+#define T3_PROGRAM_SOURCE 1
 /* Covering a state no table has. With on, a draw whose program state is in
  * none of the tables (after the light vectors that cover it, and the runtime
  * builder in a T3_BUILDER build) draws with the nearest program of the same

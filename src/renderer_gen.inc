@@ -443,7 +443,32 @@ static const t3_gen_program *gen_cover_find(const t3_renderer *r, const gen_key 
   return best;
 }
 
-/* the table state for a key, or NULL (with *why set). *inert: values the
+/* A state no table has, from the renderer's program source or built here (once: a state that failed stays on the
+ * missing list, where the caller puts it). NULL with *pending: the source hasn't it yet, and it's asked again at the
+ * next draw. */
+static const t3_gen_program *gen_build(t3_renderer *r, const char *name, bool *pending) {
+  *pending = false;
+#ifdef T3_BUILDER
+  if (gen_missing_has(r, name)) return NULL;
+  char err[1024] = "", msg[1400];
+  t3_gen_backend be = T3_GEN_GL;
+#ifdef T3_WGPU
+  if (r->wgpu) be = T3_GEN_WGPU;
+#endif
+  const char *model = NULL;
+  t3_program_answer have = r->program_source ? r->program_source(r->program_source_user, name, be == T3_GEN_WGPU, &model) : T3_PROGRAM_BUILD;
+  if (have == T3_PROGRAM_PENDING) { r->programs_pending++; *pending = true; return NULL; }
+  const t3_gen_program *p = have == T3_PROGRAM_GIVEN && model ? t3_builder_add_model(name, be, model, err, sizeof err) : NULL;
+  if (!p) p = t3_builder_build(name, be, err, sizeof err);
+  if (!p) { snprintf(msg, sizeof msg, "%s: the runtime builder failed: %s", name, err); gen_note(r, msg); }
+  return p;
+#else
+  (void)r; (void)name;
+  return NULL;
+#endif
+}
+
+/* the table state for a key, or NULL (with *why set, or NULL for a program that is on its way: gen_build). *inert: values the
  * program it returns must leave out (a covering program, t3_gen_params.inert) */
 static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key *key, const char **why, uint16_t *inert) {
   *inert = 0;
@@ -472,18 +497,9 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
     *why = "no table state for this feature / light combination";
     char name[256];
     gen_state_name(name, sizeof name, kind, f, key->f2, want, shadow ? cast : NULL, key->ies, key->ext);
-#ifdef T3_BUILDER
-    /* build it now (once: a state that failed stays on the missing list) */
-    if (!gen_missing_has(r, name)) {
-      char err[1024], msg[1400];
-      t3_gen_backend be = T3_GEN_GL;
-#ifdef T3_WGPU
-      if (r->wgpu) be = T3_GEN_WGPU;
-#endif
-      best = t3_builder_build(name, be, err, sizeof err);
-      if (!best) { snprintf(msg, sizeof msg, "%s: the runtime builder failed: %s", name, err); gen_note((t3_renderer *)r, msg); }
-    }
-#endif
+    bool pending;
+    best = gen_build((t3_renderer *)r, name, &pending);
+    if (pending) { *why = NULL; return NULL; }
     bool exact = false;
     const t3_gen_program *cover = best || !r->cover_on ? NULL : gen_cover_find(r, key, inert, &exact);
     if (cover) {
@@ -621,7 +637,7 @@ static t3_gen_gl *gen_pick(t3_renderer *r, const t3_material *m, const t3_object
     uint16_t inert = 0;
     const t3_gen_program *src = gen_state_find(r, &key, &why, &inert);
     r->gen_cur_obj = NULL, r->gen_cur_mat = NULL;
-    if (!src) { gen_note(r, why); r->info.skipped++; return NULL; }
+    if (!src) { if (why) { gen_note(r, why); r->info.skipped++; } return NULL; }
     t3_gen_params prm = { 0, 0, 0, inert };
     if (src->tpl[0]) prm.bones = key.bones;
     gen_morph_params(src, g, &prm);
@@ -1282,23 +1298,15 @@ static void gen_bind_shadow(t3_renderer *r, uint8_t kind, int idx, int unit) {
 /* the caster program for an object (r187 draws the shadow pass with an
  * override NodeMaterial: kind depth, plus the object's deformations) */
 static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const t3_geometry *g, const t3_material *m, bool batched);
-/* the program of a caster state, built now where a builder is linked in (once: a state that failed stays on the
- * missing list), as gen_state_find builds a material's */
-static const t3_gen_program *gen_caster_by_name(t3_renderer *r, const char *name) {
+/* the program of a caster state, as gen_state_find gets a material's; *pending as gen_build's */
+static const t3_gen_program *gen_caster_by_name(t3_renderer *r, const char *name, bool *pending) {
+  *pending = false;
   const t3_gen_program *src = gen_by_name(r, name);
 #ifdef T3_BUILDER
-  if (!src && !gen_missing_has(r, name)) {
-    char err[1024], msg[1400];
-    t3_gen_backend be = T3_GEN_GL;
-#ifdef T3_WGPU
-    if (r->wgpu) be = T3_GEN_WGPU;
-#endif
-    src = t3_builder_build(name, be, err, sizeof err);
-    if (!src) {   /* (listed now: a covering program may be drawn with, and nothing else would list it) */
-      snprintf(msg, sizeof msg, "%s: the runtime builder failed: %s", name, err);
-      gen_note(r, msg);
-      gen_record_missing_name(r, name);
-    }
+  if (!src) {
+    src = gen_build(r, name, pending);
+    /* (listed now: a covering program may be drawn with, and nothing else would list it) */
+    if (!src && !*pending) gen_record_missing_name(r, name);
   }
 #endif
   return src;
@@ -1388,6 +1396,7 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
     base = morphed;
   }
   const t3_gen_program *src = NULL;
+  bool pending = false;   /* (its shadow is left out until its program is here, not cast with another) */
   r->gen_cur_obj = o, r->gen_cur_mat = m; /* who asked, for the missing hook */
   if (cut) {
     char mask[96], name[160];
@@ -1396,7 +1405,8 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
              cut & 4 ? "+c1map" : "", cut & 8 ? "+c1amap" : "");
     if (m->extension) snprintf(name, sizeof name, "%s+x%s", mask, t3__extension_name(m->extension));
     else snprintf(name, sizeof name, "%s", mask);
-    src = gen_caster_by_name(r, name);
+    src = gen_caster_by_name(r, name, &pending);
+    if (pending) goto wait;
     if (!src && m->extension && r->cover_on) src = gen_cover_caster(r, name, mask, m->extension);
     if (!src) gen_record_missing_name(r, name);
   }
@@ -1406,16 +1416,19 @@ static t3_gen_gl *gen_caster_program_b(t3_renderer *r, const t3_object *o, const
      * A table without it is listed as missing, and the plain caster draws. */
     char name[96];
     snprintf(name, sizeof name, "%s+x%s", base, t3__extension_name(m->extension));
-    src = gen_caster_by_name(r, name);
+    src = gen_caster_by_name(r, name, &pending);
+    if (pending) goto wait;
     if (!src && r->cover_on) src = gen_cover_caster(r, name, base, m->extension);
     if (!src) gen_record_missing_name(r, name);
   }
-  if (!src) src = gen_caster_by_name(r, base);
+  if (!src) src = gen_caster_by_name(r, base, &pending);
+  if (pending) goto wait;
   if (!src && plain) {
     gen_record_missing_name(r, base);
     src = gen_by_name(r, plain);
   }
   if (!src) gen_record_missing(r, T3_GEN_DEPTH, f, (const uint8_t[4]){ 0, 0, 0, 0 }, NULL);
+wait:
   r->gen_cur_obj = NULL, r->gen_cur_mat = NULL;
   if (!src) return NULL;
   t3_gen_params prm = { 0, 0, 0 };

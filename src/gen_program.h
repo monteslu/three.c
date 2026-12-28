@@ -90,6 +90,8 @@ int t3_gen_tables(t3_gen_backend backend, const t3_gen_table *const **out);
 /* the runtime builder (T3_BUILDER, builder.c): the program for a state no
  * table has, captured from r187 now; NULL with err set when it cannot be */
 const t3_gen_program *t3_builder_build(const char *state, t3_gen_backend backend, char *err, size_t errcap);
+/* the same from its model, made earlier or elsewhere (t3_program_builder_model); NULL with err when it is of another state */
+const t3_gen_program *t3_builder_add_model(const char *state, t3_gen_backend backend, const char *model, char *err, size_t errcap);
 /* keep a built program (takes the malloc'd struct, returns where it now
  * lives): searched after the project tables, before the base */
 const t3_gen_program *t3_gen_add_built(const t3_gen_program *p);

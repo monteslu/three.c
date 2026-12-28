@@ -380,6 +380,13 @@ turned into a program by the same code the emitter uses
   core-table cart grows from 0.9 MB to 5.6 MB of wasm, more than the 1.25 MB
   of a full-table cart). The thread that renders needs a little over 1 MB of stack for a
   build (QuickJS's own bound); `wasm/build.sh` gives a builder cart 4 MB.
+- A build needn't happen on the frame, or twice. A host's program source
+  (`t3_renderer_set_program_source`) is asked for each state first, and may
+  give the program's model (JSON text), or say it isn't ready: that draw is
+  left out and asked for again at the next one. A
+  `t3_program_builder` makes models on whatever thread has it, and the text
+  can be kept in a file for the next run, beside
+  `t3_program_builder_version`.
 - A state with an extension (`x<name>`) is built with the extension module
   among the builder's files as `ext-<name>.mjs`: `T3_EXTEND="ext/glow.mjs
   ..." T3_BUILDER=1 ./build.sh` embeds each (`tools/embed-builder.mjs` takes

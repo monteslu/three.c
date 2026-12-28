@@ -13,7 +13,10 @@
 #define SV(s) ((WGPUStringView){ (s), WGPU_STRLEN })
 #define MAX_BG 64
 
-struct pipe { t3_wgpu_state st; WGPURenderPipeline p; };
+/* a pipeline being made elsewhere: its struct pipe's and its callback's, freed by whichever lets go of it last */
+enum { PIPE_MAKING, PIPE_MADE, PIPE_LET_GO };
+struct pipe_wait { int state; WGPURenderPipeline p; };
+struct pipe { t3_wgpu_state st; WGPURenderPipeline p; struct pipe_wait *wait; };
 struct bg { WGPUTextureView views[T3_GEN_MAX_TEXTURES]; WGPUSampler samplers[T3_GEN_MAX_TEXTURES]; uint32_t gen, epoch, ufloat; WGPUBindGroup g; };
 /* a program's layouts with textures bound unfilterable (t3_wgpu_state.ufloat): a group's layout per mask, and a
  * pipeline layout per set of masks (mask 0 everywhere is the program's own bgl and layout) */
@@ -713,10 +716,25 @@ t3_gen_gl *t3_gen_wgpu_build(t3_wgpu *w, const t3_gen_program *src, uint8_t enco
   return g;
 }
 
+/* (called on whatever thread made it, once: it touches the cell alone) */
+static void pipe_made(WGPUCreatePipelineAsyncStatus status, WGPURenderPipeline p, WGPUStringView message, void *cell, void *unused) {
+  (void)message; (void)unused;
+  struct pipe_wait *w = cell;
+  w->p = status == WGPUCreatePipelineAsyncStatus_Success ? p : NULL;
+  if (__atomic_exchange_n(&w->state, PIPE_MADE, __ATOMIC_ACQ_REL) != PIPE_LET_GO) return;
+  if (w->p) wgpuRenderPipelineRelease(w->p);
+  free(w);
+}
+static void pipe_let_go(struct pipe_wait *w) {
+  if (__atomic_exchange_n(&w->state, PIPE_LET_GO, __ATOMIC_ACQ_REL) != PIPE_MADE) return;
+  if (w->p) wgpuRenderPipelineRelease(w->p);
+  free(w);
+}
+
 void t3_gen_wgpu_free(t3_gen_gl *g) {
   if (!g || !g->wg) return;
   struct gen_wgpu_prog *wg = g->wg;
-  for (int i = 0; i < wg->n_pipes; i++) release_pipeline(wg->pipes[i].p);
+  for (int i = 0; i < wg->n_pipes; i++) { if (wg->pipes[i].wait) pipe_let_go(wg->pipes[i].wait); if (wg->pipes[i].p) release_pipeline(wg->pipes[i].p); }
   free(wg->pipes);
   for (int i = 0; i < T3_GEN_MAX_GROUPS; i++) {
     for (int k = 0; k < wg->n_bgs[i]; k++) release_bind_group(wg->bgs[i][k].g);
@@ -862,10 +880,23 @@ static WGPUBlendState wgpu_blend_state(const t3_wgpu_state *st) {
 
 bool t3_wgpu_reads_instance_index(const t3_gen_gl *g) { return g->wg->instance_index; }
 bool t3_wgpu_reads_vertex_index(const t3_gen_gl *g) { return g->wg->vertex_index; }
-WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st) {
+WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_state *st, bool *pending) {
   struct gen_wgpu_prog *wg = g->wg;
-  if (wg->last_pipe < wg->n_pipes && !memcmp(&wg->pipes[wg->last_pipe].st, st, sizeof *st)) return wg->pipes[wg->last_pipe].p;
-  for (int i = 0; i < wg->n_pipes; i++) if (!memcmp(&wg->pipes[i].st, st, sizeof *st)) { wg->last_pipe = i; return wg->pipes[i].p; }
+  int at = -1;
+  if (wg->last_pipe < wg->n_pipes && !memcmp(&wg->pipes[wg->last_pipe].st, st, sizeof *st)) at = wg->last_pipe;
+  for (int i = 0; i < wg->n_pipes && at < 0; i++) if (!memcmp(&wg->pipes[i].st, st, sizeof *st)) wg->last_pipe = at = i;
+  if (at >= 0) {
+    struct pipe *had = &wg->pipes[at];
+    if (!had->wait) return had->p;
+    if (__atomic_load_n(&had->wait->state, __ATOMIC_ACQUIRE) == PIPE_MADE) {
+      had->p = had->wait->p;
+      free(had->wait);
+    } else if (pending) { *pending = true; return NULL; }
+    else pipe_let_go(had->wait);
+    had->wait = NULL;
+    if (had->p) return had->p;
+    pending = NULL;   /* (it failed there, or this pass can't wait for it: made here, where an error is said as ever) */
+  }
   /* vertex buffers: one per geometry attribute (float32), the instance
    * matrix columns (nodeAttribute0..3) from one instance-step buffer */
   const t3_gen_program *src = g->src;
@@ -973,14 +1004,22 @@ WGPURenderPipeline t3_wgpu_pipeline(t3_wgpu *w, t3_gen_gl *g, const t3_wgpu_stat
     .multisample = { .count = st->samples > 1 ? st->samples : 1, .mask = 0xFFFFFFFF, .alphaToCoverageEnabled = st->a2c && st->samples > 1 },
     .fragment = &fs,
   };
-  WGPURenderPipeline p = wgpuDeviceCreateRenderPipeline(w->dev, &d);
+  struct pipe_wait *wait = NULL;
+  WGPURenderPipeline p = NULL;
+  if (pending) {
+    wait = calloc(1, sizeof *wait);
+    T3_CHECK_ALLOC(wait);
+    wgpuDeviceCreateRenderPipelineAsync(w->dev, &d, (WGPUCreateRenderPipelineAsyncCallbackInfo){ .mode = WGPUCallbackMode_AllowSpontaneous, .callback = pipe_made, .userdata1 = wait });
+    *pending = true;
+  } else p = wgpuDeviceCreateRenderPipeline(w->dev, &d);
+  if (at >= 0) { wg->pipes[at].p = p; return p; }
   if (wg->n_pipes == wg->cap_pipes) {
     wg->cap_pipes = wg->cap_pipes ? wg->cap_pipes * 2 : 8;
     wg->pipes = realloc(wg->pipes, (size_t)wg->cap_pipes * sizeof *wg->pipes);
     T3_CHECK_ALLOC(wg->pipes);
   }
   wg->last_pipe = wg->n_pipes;
-  wg->pipes[wg->n_pipes++] = (struct pipe){ *st, p };
+  wg->pipes[wg->n_pipes++] = (struct pipe){ *st, p, wait };
   return p;
 }
 

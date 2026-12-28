@@ -362,6 +362,10 @@ struct t3_renderer {
   char *gen_missing;      /* table states the scenes asked for and the table lacks, one per line */
   /* t3_renderer_set_missing_hook, and the item whose program is being looked up (for it) */
   t3_missing_hook missing_hook; void *missing_user;
+  /* t3_renderer_set_program_source, and the draws it left out (t3_renderer_take_pending) */
+  t3_program_source_fn program_source; void *program_source_user;
+  int programs_pending;
+  bool async_pipelines;   /* t3_renderer_set_async_pipelines */
   /* t3_renderer_set_cover: draw a state no table has with the nearest program that covers it */
   bool cover_on;
   /* t3_renderer_set_material_hook; depth_render: a depth render's casters are collected (T3_MATERIAL_PASS_DEPTH);
@@ -696,6 +700,9 @@ void t3_renderer_set_external_encoder(t3_renderer *r, uintptr_t enc) {
   r->bk->set_external_encoder(r->bk, enc);
 }
 void t3_renderer_set_missing_hook(t3_renderer *r, t3_missing_hook fn, void *user) { r->missing_hook = fn; r->missing_user = user; }
+void t3_renderer_set_program_source(t3_renderer *r, t3_program_source_fn source, void *user) { r->program_source = source; r->program_source_user = user; }
+void t3_renderer_set_async_pipelines(t3_renderer *r, bool on) { r->async_pipelines = on; }
+int t3_renderer_take_pending(t3_renderer *r) { int n = r->programs_pending; r->programs_pending = 0; return n; }
 const char *t3_renderer_generated_covered(const t3_renderer *r) { return r->gen_covered ? r->gen_covered : ""; }
 void t3_renderer_set_extension_miss_hook(t3_renderer *r, t3_extension_miss_hook fn, void *user) { r->ext_miss_hook = fn; r->ext_miss_user = user; }
 void t3_renderer_set_material_hook(t3_renderer *r, t3_material_hook fn, void *user) { r->mat_hook = fn; r->mat_hook_user = fn ? user : NULL; }
