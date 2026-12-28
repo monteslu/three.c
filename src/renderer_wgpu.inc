@@ -304,9 +304,10 @@ static uint64_t ro_material_sig(t3_material *m) {
      (uint64_t)m->tone_mapped << 12 | (uint64_t)m->shadow_dither << 13 | (uint64_t)(uint32_t)m->depth_func << 16 | (uint64_t)(uint32_t)m->blending << 24);
   MS((uint64_t)(uint32_t)m->blend_src | (uint64_t)(uint32_t)m->blend_dst << 16 | (uint64_t)(uint32_t)m->blend_equation << 32);
   MS((uint64_t)(uint32_t)m->blend_src_alpha | (uint64_t)(uint32_t)m->blend_dst_alpha << 16 | (uint64_t)(uint32_t)m->blend_equation_alpha << 32);
-  MF(m->alpha_test); MF(m->clearcoat); MF(m->sheen); MF(m->diffuse_roughness); MF(m->iridescence); MF(m->anisotropy); MF(m->transmission);
+  MF(m->alpha_test); MF(m->clearcoat); MF(m->sheen); MF(m->diffuse_roughness); MF(m->iridescence); MF(m->anisotropy); MF(m->transmission); MF(m->dispersion);
   const t3_texture *tx[] = { m->map, m->normal_map, m->ao_map, m->emissive_map, m->roughness_map, m->metalness_map, m->alpha_map,
-                             m->env_map, m->light_map, m->gradient_map, m->clearcoat_normal_map };
+                             m->env_map, m->light_map, m->gradient_map, m->clearcoat_normal_map, m->specular_map,
+                             m->clearcoat_map, m->clearcoat_roughness_map, m->sheen_color_map, m->sheen_roughness_map, m->iridescence_map, m->iridescence_thickness_map, m->anisotropy_map, m->transmission_map, m->thickness_map, m->specular_intensity_map, m->specular_color_map, m->diffuse_roughness_map };
   for (size_t i = 0; i < sizeof tx / sizeof tx[0]; i++) { h = ro_texture(h, k + 1, tx[i]); k += 3; }
 #undef MS
 #undef MF

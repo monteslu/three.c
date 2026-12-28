@@ -647,6 +647,17 @@ typedef struct t3_material {
   float anisotropy, anisotropy_rotation;    /* 0, 0 */
   float transmission, thickness, attenuation_distance;   /* 0, 0, INFINITY */
   t3_color attenuation_color;               /* (1, 1, 1) */
+  float dispersion;                         /* 0; with transmission, how far apart the glass bends each colour */
+  /* The maps of the values above (retained; t3_material_set_texture), each multiplying its value by the channel
+   * three.js reads: clearcoat r, its roughness g, sheen colour rgb, its roughness a, iridescence r, its thickness g
+   * (between the range's ends), anisotropy rg its direction and b its strength, transmission r, thickness g, specular
+   * intensity a, specular colour rgb, diffuse roughness r. One whose value is 0 is not read. */
+  t3_texture *clearcoat_map, *clearcoat_roughness_map, *sheen_color_map, *sheen_roughness_map;
+  t3_texture *iridescence_map, *iridescence_thickness_map, *anisotropy_map, *transmission_map, *thickness_map;
+  t3_texture *specular_intensity_map, *specular_color_map, *diffuse_roughness_map;
+  /* MeshPhongMaterial.specularMap (retained; T3_SPECULAR_MAP), its red channel; Basic's and Lambert's too, where it
+   * scales the environment map */
+  t3_texture *specular_map;
   /* the generator extension the material's program carries (an id from
    * t3_material_set_extension; 0 = none) */
   uint16_t extension;
@@ -675,9 +686,13 @@ t3_material *t3_mesh_normal_material_new(void);
 void t3_material_set_map(t3_material *m, t3_texture *map);
 typedef enum {
   T3_MAP, T3_NORMAL_MAP, T3_AO_MAP, T3_EMISSIVE_MAP, T3_ROUGHNESS_MAP, T3_METALNESS_MAP, T3_ALPHA_MAP,
-  T3_ENV_MAP, T3_LIGHT_MAP, T3_CLEARCOAT_NORMAL_MAP, T3_GRADIENT_MAP
+  T3_ENV_MAP, T3_LIGHT_MAP, T3_CLEARCOAT_NORMAL_MAP, T3_GRADIENT_MAP, T3_SPECULAR_MAP,
+  T3_CLEARCOAT_MAP, T3_CLEARCOAT_ROUGHNESS_MAP, T3_SHEEN_COLOR_MAP, T3_SHEEN_ROUGHNESS_MAP, T3_IRIDESCENCE_MAP,
+  T3_IRIDESCENCE_THICKNESS_MAP, T3_ANISOTROPY_MAP, T3_TRANSMISSION_MAP, T3_THICKNESS_MAP, T3_SPECULAR_INTENSITY_MAP,
+  T3_SPECULAR_COLOR_MAP, T3_DIFFUSE_ROUGHNESS_MAP
 } t3_map_slot;
 void t3_material_set_texture(t3_material *m, t3_map_slot slot, t3_texture *t);
+t3_texture *t3_material_get_texture(const t3_material *m, t3_map_slot slot);
 /* Material.clone: a new material with the same values, maps retained */
 t3_material *t3_material_clone(const t3_material *m);
 

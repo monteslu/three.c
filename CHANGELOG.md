@@ -7,6 +7,13 @@ tag's commit message.
 
 ## Unreleased
 
+- MeshPhysicalMaterial's other maps (clear coat, sheen, iridescence, anisotropy,
+  transmission, thickness, specular and diffuse roughness; each on either UV
+  set), `dispersion`, and `specular_map` on Phong: `t3_material_set_texture`,
+  and the glTF loader reads them. Their programs come from the runtime builder
+  or a project table. r187's node renderer leaves `iridescenceMap` out; it is
+  read here as WebGLRenderer reads it. A program's features have a second word
+  (`features2`, `T3_GEN2_*`), since the first is full.
 - `t3_renderer_set_encoded_blending` on WebGPU: colours are mixed as
   WebGLRenderer mixes them. Each program tone maps and encodes its own colour
   and draws into the output texture, so translucent surfaces and multisampled

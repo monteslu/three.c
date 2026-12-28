@@ -63,6 +63,36 @@ void *t3_retain(void *thing) {
 static void object_free(t3_object *o);
 static void geometry_free(t3_geometry *g);
 
+static t3_texture **material_map(t3_material *m, t3_map_slot slot) {
+  switch (slot) {
+  case T3_MAP: return &m->map;
+  case T3_NORMAL_MAP: return &m->normal_map;
+  case T3_AO_MAP: return &m->ao_map;
+  case T3_EMISSIVE_MAP: return &m->emissive_map;
+  case T3_ROUGHNESS_MAP: return &m->roughness_map;
+  case T3_METALNESS_MAP: return &m->metalness_map;
+  case T3_ENV_MAP: return &m->env_map;
+  case T3_LIGHT_MAP: return &m->light_map;
+  case T3_CLEARCOAT_NORMAL_MAP: return &m->clearcoat_normal_map;
+  case T3_GRADIENT_MAP: return &m->gradient_map;
+  case T3_SPECULAR_MAP: return &m->specular_map;
+  case T3_CLEARCOAT_MAP: return &m->clearcoat_map;
+  case T3_CLEARCOAT_ROUGHNESS_MAP: return &m->clearcoat_roughness_map;
+  case T3_SHEEN_COLOR_MAP: return &m->sheen_color_map;
+  case T3_SHEEN_ROUGHNESS_MAP: return &m->sheen_roughness_map;
+  case T3_IRIDESCENCE_MAP: return &m->iridescence_map;
+  case T3_IRIDESCENCE_THICKNESS_MAP: return &m->iridescence_thickness_map;
+  case T3_ANISOTROPY_MAP: return &m->anisotropy_map;
+  case T3_TRANSMISSION_MAP: return &m->transmission_map;
+  case T3_THICKNESS_MAP: return &m->thickness_map;
+  case T3_SPECULAR_INTENSITY_MAP: return &m->specular_intensity_map;
+  case T3_SPECULAR_COLOR_MAP: return &m->specular_color_map;
+  case T3_DIFFUSE_ROUGHNESS_MAP: return &m->diffuse_roughness_map;
+  case T3_ALPHA_MAP: break;
+  }
+  return &m->alpha_map;
+}
+
 void t3_release(void *thing) {
   header *h = thing;
   if (!h || --h->refs > 0) return;
@@ -78,6 +108,7 @@ void t3_release(void *thing) {
     t3_release(m->light_map);
     t3_release(m->clearcoat_normal_map);
     t3_release(m->gradient_map);
+    for (int s = T3_SPECULAR_MAP; s <= T3_DIFFUSE_ROUGHNESS_MAP; s++) t3_release(*material_map(m, (t3_map_slot)s));
     free(m);
     break;
   }
@@ -563,12 +594,10 @@ const char *t3_material_get_extension(const t3_material *m) { return t3__extensi
 
 void t3_material_set_map(t3_material *m, t3_texture *map) { t3_material_set_texture(m, T3_MAP, map); }
 
+t3_texture *t3_material_get_texture(const t3_material *m, t3_map_slot slot) { return *material_map((t3_material *)m, slot); }
+
 void t3_material_set_texture(t3_material *m, t3_map_slot slot, t3_texture *t) {
-  t3_texture **p = slot == T3_MAP ? &m->map : slot == T3_NORMAL_MAP ? &m->normal_map : slot == T3_AO_MAP ? &m->ao_map
-                 : slot == T3_EMISSIVE_MAP ? &m->emissive_map : slot == T3_ROUGHNESS_MAP ? &m->roughness_map
-                 : slot == T3_METALNESS_MAP ? &m->metalness_map : slot == T3_ENV_MAP ? &m->env_map
-                 : slot == T3_LIGHT_MAP ? &m->light_map : slot == T3_CLEARCOAT_NORMAL_MAP ? &m->clearcoat_normal_map
-                 : slot == T3_GRADIENT_MAP ? &m->gradient_map : &m->alpha_map;
+  t3_texture **p = material_map(m, slot);
   t3_retain(t);
   t3_release(*p);
   *p = t;
@@ -588,6 +617,7 @@ t3_material *t3_material_clone(const t3_material *src) {
   t3_retain(m->light_map);
   t3_retain(m->clearcoat_normal_map);
   t3_retain(m->gradient_map);
+  for (int s = T3_SPECULAR_MAP; s <= T3_DIFFUSE_ROUGHNESS_MAP; s++) t3_retain(*material_map(m, (t3_map_slot)s));
   m->version = 1;
   return m;
 }

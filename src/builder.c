@@ -198,7 +198,7 @@ static t3_gen_program *bconvert(JSContext *c, JSValueConst m, t3_gen_backend be)
   p->vertex = S(c, m, "vertex");
   p->fragment = S(c, m, "fragment");
   JSValue a = P(c, m, "features");
-  for (int64_t i = 0, n = LEN(c, a); i < n; i++) { JSValue v = JS_GetPropertyUint32(c, a, (uint32_t)i); int32_t b = 0; JS_ToInt32(c, &b, v); p->features |= 1ull << b; JS_FreeValue(c, v); }
+  for (int64_t i = 0, n = LEN(c, a); i < n; i++) { JSValue v = JS_GetPropertyUint32(c, a, (uint32_t)i); int32_t b = 0; JS_ToInt32(c, &b, v); *(b < 64 ? &p->features : &p->features2) |= 1ull << (b & 63); JS_FreeValue(c, v); }
   JS_FreeValue(c, a);
   static const char *const arr3[] = { "lights", "tpl", "cast" };
   for (int k = 0; k < 3; k++) {

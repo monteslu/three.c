@@ -75,13 +75,13 @@ static void wgpu_projection(const t3_renderer *r, const t3_camera *cam, float *o
 /* the kinds with a lighting model: their states carry a light vector and may receive shadows */
 static bool gen_lit(t3_gen_kind kind) { return (kind >= T3_GEN_LAMBERT && kind <= T3_GEN_PHYSICAL) || kind == T3_GEN_TOON; }
 /* a state's name in the generator's syntax (kind+features+lDPSH+sDPS) */
-static void gen_state_name(char *name, size_t cap, t3_gen_kind kind, uint64_t f, const uint8_t want[4], const uint8_t *cast, uint8_t ies, uint16_t ext) {
+static void gen_state_name(char *name, size_t cap, t3_gen_kind kind, uint64_t f, uint64_t f2, const uint8_t want[4], const uint8_t *cast, uint8_t ies, uint16_t ext) {
   static const char *const kinds[T3_GEN_TOON + 1] = { "basic", "lambert", "phong", "standard", "physical", "depth", "points", "psprite", "line", "sprite", "normal",
                                                       [T3_GEN_TOON] = "toon" };
   static const char *const feats[] = T3_GEN_FEATURE_NAMES;
   int n = snprintf(name, cap, "%s", kind < (int)(sizeof kinds / sizeof kinds[0]) && kinds[kind] ? kinds[kind] : "?");
   for (int b = 0; b < (int)(sizeof feats / sizeof feats[0]) && n < (int)cap - 16; b++)
-    if (f & (1ull << b)) n += snprintf(name + n, cap - (size_t)n, "+%s", feats[b]);
+    if ((b < 64 ? f : f2) >> (b & 63) & 1) n += snprintf(name + n, cap - (size_t)n, "+%s", feats[b]);
   if (gen_lit(kind))
     n += snprintf(name + n, cap - (size_t)n, "+l%d%d%d%d", want[0], want[1], want[2], want[3]);
   if (cast && (cast[0] != want[0] || cast[1] != want[1] || cast[2] != want[2]))
@@ -119,7 +119,7 @@ static void gen_record_missing_name(const t3_renderer *rc, const char *name) {
 }
 static void gen_record_missing(const t3_renderer *r, t3_gen_kind kind, uint64_t f, const uint8_t want[4], const uint8_t *cast) {
   char name[256];
-  gen_state_name(name, sizeof name, kind, f, want, cast, 0, 0);
+  gen_state_name(name, sizeof name, kind, f, 0, want, cast, 0, 0);
   gen_record_missing_name(r, name);
 }
 
@@ -152,7 +152,7 @@ static bool tex_nearest(const t3_texture *t) { return t->mag_filter == T3_NEARES
  * keys pick the same program, so a renderer looks programs up by key
  * (gen_pick) and searches the tables only for a key it has not seen. */
 typedef struct {
-  uint64_t f;
+  uint64_t f, f2;   /* (the program's features and features2) */
   uint8_t kind, shadow, enc, cast[3], want[4];
   uint8_t ies;    /* bit k: spot light k has an iesMap */
   uint16_t bones, morphs;
@@ -245,21 +245,32 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
   if (m->metalness_map && m->metalness_map->channel) f |= T3_GEN_C1MMAP;
   if (m->alpha_map && m->alpha_map->channel) f |= T3_GEN_C1AMAP;
   if (m->light_map && m->light_map->channel) f |= T3_GEN_C1LMAP;
+  uint64_t f2 = 0;
+#define PMAP(field, bit) do { if (m->field) { f2 |= T3_GEN2_##bit; if (m->field->channel) f2 |= T3_GEN2_C1##bit; } } while (0)
+  /* (Basic and Lambert read it to scale their environment map, and only then) */
+  if (m->specular_map && (kind == T3_GEN_PHONG || ((kind == T3_GEN_BASIC || kind == T3_GEN_LAMBERT) && m->env_map))) {
+    f |= T3_GEN_SPEC;
+    if (m->specular_map->channel) f2 |= T3_GEN2_C1SPEC;
+  }
   if (kind == T3_GEN_PHYSICAL) {
     /* r187 useClearcoat / useSheen / useDiffuseRoughness / useIridescence / useAnisotropy / useTransmission */
     if (m->clearcoat > 0) {
       f |= T3_GEN_CC;
-      if (m->clearcoat_normal_map) {
-        f |= T3_GEN_CCN;
-        if (m->clearcoat_normal_map->channel) f |= T3_GEN_C1CCN;
-      }
+      if (m->clearcoat_normal_map) { f |= T3_GEN_CCN; if (m->clearcoat_normal_map->channel) f |= T3_GEN_C1CCN; }
+      PMAP(clearcoat_map, CCMAP); PMAP(clearcoat_roughness_map, CCRMAP);
     }
-    if (m->sheen > 0) f |= T3_GEN_SHEEN;
-    if (m->diffuse_roughness > 0) f |= T3_GEN_EON;
-    if (m->iridescence > 0) f |= T3_GEN_IRID;
-    if (m->anisotropy > 0) f |= T3_GEN_ANISO;
-    if (m->transmission > 0) f |= T3_GEN_TRANSM;
+    if (m->sheen > 0) { f |= T3_GEN_SHEEN; PMAP(sheen_color_map, SHCMAP); PMAP(sheen_roughness_map, SHRMAP); }
+    if (m->diffuse_roughness > 0) { f |= T3_GEN_EON; PMAP(diffuse_roughness_map, EONMAP); }
+    if (m->iridescence > 0) { f |= T3_GEN_IRID; PMAP(iridescence_map, IRMAP); PMAP(iridescence_thickness_map, IRTMAP); }
+    if (m->anisotropy > 0) { f |= T3_GEN_ANISO; PMAP(anisotropy_map, ANMAP); }
+    if (m->transmission > 0) {
+      f |= T3_GEN_TRANSM;
+      if (m->dispersion > 0) f2 |= T3_GEN2_DISP;
+      PMAP(transmission_map, TRMAP); PMAP(thickness_map, THMAP);
+    }
+    PMAP(specular_intensity_map, SIMAP); PMAP(specular_color_map, SCMAP);
   }
+#undef PMAP
   /* instanced draws take r187's instanced-attribute program whatever the count
    * (its uniform-buffer program bakes the count into the shader) */
   if (o->type == T3_INSTANCED_MESH || batched) f |= T3_GEN_INSTBIG;
@@ -345,6 +356,7 @@ static bool gen_state_key(const t3_renderer *r, const t3_material *m, const t3_o
     for (int i = 0; i < r->ls.num_spot && i < 8; i++) if (r->ls.spot[i]->ies_map) ies |= (uint8_t)(1u << i);
   memset(key, 0, sizeof *key);
   key->f = f;
+  key->f2 = f2;
   key->kind = (uint8_t)kind;
   key->shadow = shadow;
   if (shadow) memcpy(key->cast, cast, 3);
@@ -406,7 +418,7 @@ static const t3_gen_program *gen_cover_find(const t3_renderer *r, const gen_key 
   for (int t = 0; t < nt; t++)
     for (unsigned i = 0; i < tables[t]->count; i++) {
       const t3_gen_program *p = &tables[t]->programs[i];
-      if (p->kind != key->kind || p->ies != key->ies) continue;
+      if (p->kind != key->kind || p->ies != key->ies || p->features2 != key->f2) continue;
       uint64_t lack = f & ~p->features, extra = p->features & ~f;
       if (lack & ~GEN_COVER_DROP) continue;
       if ((lack & T3_GEN_SHADOW) && (p->features & T3_GEN_RDEPTH)) continue;
@@ -447,7 +459,7 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
   for (int t = 0; t < nt; t++)
     for (unsigned i = 0; i < tables[t]->count; i++) {
       const t3_gen_program *p = &tables[t]->programs[i];
-      if (p->kind != kind || p->features != f) continue;
+      if (p->kind != kind || p->features != f || p->features2 != key->f2) continue;
       if (key->ext ? !p->extension || strcmp(p->extension, ext) : p->extension != NULL) continue;
       if (shadow && memcmp(p->cast, cast, 3)) continue;
       if (p->ies != key->ies) continue;   /* (a program's extra spot lights are plain ones: inert) */
@@ -459,7 +471,7 @@ static const t3_gen_program *gen_state_find(const t3_renderer *r, const gen_key 
   if (!best) {
     *why = "no table state for this feature / light combination";
     char name[256];
-    gen_state_name(name, sizeof name, kind, f, want, shadow ? cast : NULL, key->ies, key->ext);
+    gen_state_name(name, sizeof name, kind, f, key->f2, want, shadow ? cast : NULL, key->ies, key->ext);
 #ifdef T3_BUILDER
     /* build it now (once: a state that failed stays on the missing list) */
     if (!gen_missing_has(r, name)) {
@@ -570,11 +582,12 @@ static t3_gen_gl *gen_program_p(t3_renderer *r, const t3_gen_program *src, uint8
 
 /* the program an item takes, or NULL (the state is not in the table: the draw is skipped) */
 static uint64_t gen_key_hash(const gen_key *k) {
-  uint64_t w[4];
+  uint64_t w[5];
   memcpy(w, k, sizeof w);
   uint64_t h = w[0] * 0x9E3779B97F4A7C15ull;
   h = (h ^ (h >> 29) ^ w[1]) * 0xBF58476D1CE4E5B9ull;
   h = (h ^ (h >> 31) ^ w[2] ^ (w[3] << 17)) * 0x94D049BB133111EBull;
+  h = (h ^ (h >> 30) ^ w[4]) * 0x9FB21C651E98DF25ull;
   return h ^ (h >> 32);
 }
 /* the key's slot in the renderer's lookup table: its own, or the empty one it would take */
@@ -594,7 +607,7 @@ static void gen_slots_reset(t3_renderer *r, size_t cap) {
 }
 /* the program an item takes, or NULL (the state is not in the table: the draw is skipped) */
 static t3_gen_gl *gen_pick(t3_renderer *r, const t3_material *m, const t3_object *o, const t3_geometry *g, bool batched) {
-  _Static_assert(sizeof(gen_key) == 32, "gen_key is hashed as four words");
+  _Static_assert(sizeof(gen_key) == 40, "gen_key is hashed as five words");
   const char *why = "";
   gen_key key;
   if (!gen_state_key(r, m, o, g, batched, &why, &key)) { gen_note(r, why); r->info.skipped++; return NULL; }
@@ -650,6 +663,19 @@ static const t3_texture *gen_tex(const t3_material *m, int which) {
   case T3_GEN_TEX_LIGHT: return m->light_map;
   case T3_GEN_TEX_CLEARCOAT_NORMAL: return m->clearcoat_normal_map;
   case T3_GEN_TEX_GRADIENT: return m->gradient_map;
+  case T3_GEN_TEX_SPECULAR: return m->specular_map;
+  case T3_GEN_TEX_CLEARCOAT: return m->clearcoat_map;
+  case T3_GEN_TEX_CLEARCOAT_ROUGHNESS: return m->clearcoat_roughness_map;
+  case T3_GEN_TEX_SHEEN_COLOR: return m->sheen_color_map;
+  case T3_GEN_TEX_SHEEN_ROUGHNESS: return m->sheen_roughness_map;
+  case T3_GEN_TEX_IRIDESCENCE: return m->iridescence_map;
+  case T3_GEN_TEX_IRIDESCENCE_THICKNESS: return m->iridescence_thickness_map;
+  case T3_GEN_TEX_ANISOTROPY: return m->anisotropy_map;
+  case T3_GEN_TEX_TRANSMISSION: return m->transmission_map;
+  case T3_GEN_TEX_THICKNESS: return m->thickness_map;
+  case T3_GEN_TEX_SPECULAR_INTENSITY: return m->specular_intensity_map;
+  case T3_GEN_TEX_SPECULAR_COLOR: return m->specular_color_map;
+  case T3_GEN_TEX_DIFFUSE_ROUGHNESS: return m->diffuse_roughness_map;
   default: return NULL;
   }
 }
@@ -811,6 +837,8 @@ static void gen_fill_draw(t3_renderer *r, t3_gen_gl *gl, const t3_material *m, c
     case GOP_MAT_IRID: putf(b, m->iridescence); break;
     case GOP_MAT_IRID_IOR: putf(b, m->iridescence_ior); break;
     case GOP_MAT_IRID_THICK_MAX: putf(b, m->iridescence_thickness_range[1]); break;
+    case GOP_MAT_IRID_THICK_MIN: putf(b, m->iridescence_thickness_range[0]); break;
+    case GOP_MAT_DISPERSION: putf(b, m->dispersion); break;
     case GOP_MAT_ANISO_VEC: {   /* r187 materialAnisotropyVector: anisotropy along anisotropyRotation */
       float v[2] = { m->anisotropy * cosf(m->anisotropy_rotation), m->anisotropy * sinf(m->anisotropy_rotation) };
       memcpy(b, v, 8);

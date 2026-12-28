@@ -118,7 +118,8 @@ static GLuint compile(GLenum type, const char *src, char *err, size_t errcap) {
 }
 
 const char *const t3_gen_tex_names[T3_GEN_TEX_COUNT] = { "map", "normalMap", "aoMap", "emissiveMap", "roughnessMap", "metalnessMap",
-                                                         "alphaMap", "bumpMap", "specularMap", "lightMap", "clearcoatNormalMap", "gradientMap" };
+                                                         "alphaMap", "bumpMap", "specularMap", "lightMap", "clearcoatNormalMap", "gradientMap",
+  "clearcoatMap", "clearcoatRoughnessMap", "sheenColorMap", "sheenRoughnessMap", "iridescenceMap", "iridescenceThicknessMap", "anisotropyMap", "transmissionMap", "thicknessMap", "specularIntensityMap", "specularColorMap", "diffuseRoughnessMap" };
 
 static const struct { const char *tail; uint8_t op; } OPS[] = {
   { "camera.projectionMatrix", GOP_CAM_PROJ }, { "camera.matrixWorldInverse", GOP_CAM_VIEW },
@@ -144,7 +145,8 @@ static const struct { const char *tail; uint8_t op; } OPS[] = {
   { "material.clearcoatNormalScale", GOP_MAT_CC_NORMAL_SCALE }, { "material.sheen", GOP_MAT_SHEEN }, { "material.diffuseRoughness", GOP_MAT_DIFFUSE_ROUGHNESS },
   { "material.sheenColor", GOP_MAT_SHEEN_COLOR }, { "material.sheenRoughness", GOP_MAT_SHEEN_R },
   { "material.iridescence", GOP_MAT_IRID }, { "material.iridescenceIOR", GOP_MAT_IRID_IOR },
-  { "material.iridescenceThicknessMax", GOP_MAT_IRID_THICK_MAX }, { "material.anisotropyVector", GOP_MAT_ANISO_VEC },
+  { "material.iridescenceThicknessMax", GOP_MAT_IRID_THICK_MAX }, { "material.iridescenceThicknessMin", GOP_MAT_IRID_THICK_MIN },
+  { "material.dispersion", GOP_MAT_DISPERSION }, { "material.anisotropyVector", GOP_MAT_ANISO_VEC },
   { "material.transmission", GOP_MAT_TRANSMISSION }, { "material.thickness", GOP_MAT_THICKNESS },
   { "material.attenuationDistance", GOP_MAT_ATTEN_DIST }, { "material.attenuationColor", GOP_MAT_ATTEN_COLOR },
   { "material.normalScale", GOP_NORMAL_SCALE }, { "material.aoMapIntensity", GOP_AO_INTENSITY },
