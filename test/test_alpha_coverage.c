@@ -8,6 +8,9 @@
  * and the test must fail. Before 0.187.21 WebGPU never turned the pipeline's alphaToCoverageEnabled on (its rows
  * matched).
  *
+ * Repeat with a half or full float WebGPU target. Unsupported resolves fall back to one sample: both rows must
+ * match, still show the cut-out and cause no validation errors. Half float on core must keep the antialiasing.
+ *
  * GLES:   cc ... test/test_alpha_coverage.c build/test/a2ctab/a2ctab_gl.c build/native/libthree.a -lEGL -lGLESv2 -lz -lm
  * WebGPU: cc -DT3_WGPU ... test/test_alpha_coverage.c build/test/a2ctab/a2ctab_wgpu.c build/native-wgpu/libthree.a ...
  * Exits 0 on success, 77 when no WebGPU adapter is available. */
@@ -38,14 +41,21 @@ static void error_cb(WGPUDevice const *d, WGPUErrorType t, WGPUStringView m, voi
 }
 static WGPUDevice dev;
 static WGPUQueue queue;
+static int bits;
+static t3_render_target *rt;
 static int setup(void) {
   inst = wgpuCreateInstance(NULL);
   WGPUAdapter ad = NULL; int done = 0;
-  WGPURequestAdapterOptions ao = { .powerPreference = WGPUPowerPreference_LowPower, .featureLevel = WGPUFeatureLevel_Compatibility };
+  bool core = getenv("T3_TEST_CORE") != NULL;
+  bits = getenv("T3_TEST_FLOAT") ? atoi(getenv("T3_TEST_FLOAT")) : 0;
+  WGPURequestAdapterOptions ao = { .powerPreference = WGPUPowerPreference_LowPower,
+                                   .featureLevel = core ? WGPUFeatureLevel_Core : WGPUFeatureLevel_Compatibility };
   wgpuInstanceRequestAdapter(inst, &ao, (WGPURequestAdapterCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = adapter_cb, .userdata1 = &ad, .userdata2 = &done });
   while (!done) wgpuInstanceProcessEvents(inst);
   if (!ad) return 77;
-  WGPUDeviceDescriptor dd = { .uncapturedErrorCallbackInfo = { .callback = error_cb } };
+  WGPUFeatureName feature = WGPUFeatureName_CoreFeaturesAndLimits;
+  WGPUDeviceDescriptor dd = { .uncapturedErrorCallbackInfo = { .callback = error_cb },
+                              .requiredFeatureCount = core ? 1 : 0, .requiredFeatures = &feature };
   done = 0;
   wgpuAdapterRequestDevice(ad, &dd, (WGPURequestDeviceCallbackInfo){ .mode = WGPUCallbackMode_AllowProcessEvents, .callback = device_cb, .userdata1 = &dev, .userdata2 = &done });
   while (!done) wgpuInstanceProcessEvents(inst);
@@ -90,11 +100,11 @@ static void read_frame(t3_renderer *r, uint8_t *px) { (void)r; glBindFramebuffer
  * render target, then the target's resolved picture drawn over the canvas on a plane */
 static void draw(t3_renderer *r, t3_scene *scene, t3_camera *cam) {
 #ifdef T3_WGPU
-  static t3_render_target *rt;
   static t3_scene *show;
   if (!rt) {
     t3_render_target_options o = t3_render_target_options_default();
     o.samples = 4;
+    if (bits) o.type = bits == 16 ? T3_HALF_FLOAT_TYPE : T3_FLOAT_TYPE;
     o.min_filter = o.mag_filter = T3_NEAREST;
     rt = t3_render_target_new(W, H, &o);
     show = t3_scene_new();
@@ -152,8 +162,28 @@ int main(void) {
          differ, t3_renderer_info(r)->skipped);
   if (t3_renderer_info(r)->skipped) failures++, fprintf(stderr, "FAIL (" BACKEND "): the draw was skipped\n");
   if (!(black >= W / 2 - 2 && white >= W / 2 - 3)) failures++, fprintf(stderr, "FAIL (" BACKEND "): not black then white\n");
-  if (differ < 1) failures++, fprintf(stderr, "FAIL (" BACKEND "): the cut-out edge is the same with alpha to coverage as without\n");
+  bool multisampled = true;
 #ifdef T3_WGPU
+  if (bits) multisampled = bits == 16 && wgpuDeviceHasFeature(dev, WGPUFeatureName_CoreFeaturesAndLimits);
+#endif
+  if (multisampled != (differ > 0)) failures++, fprintf(stderr, "FAIL (" BACKEND "): expected %s at the cut-out edge\n",
+                                                        multisampled ? "partial coverage" : "single sampling");
+#ifdef T3_WGPU
+  /* Change only the requested sample count. Both the attachments and the pipeline must follow. */
+  if (rt->samples != 4) failures++, fprintf(stderr, "FAIL: renderer changed the requested samples\n");
+  if (multisampled && !control) {
+    static uint8_t single[W * H * 4], again[W * H * 4];
+    m->alpha_to_coverage = true;
+    m->version++;
+    rt->samples = 0;
+    draw(r, scene, cam);
+    read_frame(r, single);
+    rt->samples = 4;
+    draw(r, scene, cam);
+    read_frame(r, again);
+    if (memcmp(single, off, sizeof single) || memcmp(again, on, sizeof again))
+      failures++, fprintf(stderr, "FAIL: changing sample count gave the wrong edge\n");
+  }
   if (wgpu_errors) failures++, fprintf(stderr, "FAIL (" BACKEND "): %d WebGPU validation errors\n", wgpu_errors);
 #endif
   if (failures) return 1;

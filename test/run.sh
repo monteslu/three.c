@@ -843,6 +843,17 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
     set +e; T3_TEST_CONTROL=1 ./build/test/test_alpha_coverage_wgpu > /dev/null 2>&1; st=$?; set -e
     if [ $st = 1 ]; then echo "ok    test_alpha_coverage_wgpu_control"; elif [ $st = 77 ]; then echo "skip  test_alpha_coverage_wgpu_control (no WebGPU adapter)"
     else echo "FAIL  test_alpha_coverage_wgpu_control (the control passed)"; fail=1; fi
+    for bits in 16 32; do
+      for level in compat core; do
+        name=test_alpha_coverage_wgpu_${bits}_$level
+        set +e
+        ( if [ "$level" = core ]; then export T3_TEST_CORE=1; fi
+          T3_TEST_FLOAT=$bits ./build/test/test_alpha_coverage_wgpu ) > "build/test/$name.log" 2>&1
+        st=$?; set -e
+        if [ $st = 0 ]; then echo "ok    $name"; elif [ $st = 77 ]; then echo "skip  $name (no $level adapter)"
+        else echo "FAIL  $name"; grep -v "^Warning" "build/test/$name.log"; fail=1; fi
+      done
+    done
   fi
   # an extension program filled at run time, on WebGPU (the GLES run is in the loop above)
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_extension.c \

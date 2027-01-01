@@ -2602,7 +2602,11 @@ void t3_wgpu_render_target(t3_wgpu *w, t3_render_target *rt, t3_wgpu_rt *out) {
   if (t->mip_levels > 0) levels = (uint32_t)t->mip_levels;
   else if (t->generate_mipmaps && !t3_wgpu_format_unfilterable(w, cf))   /* (the generator's linear pass cannot read it) */
     for (int m = rt->width > rt->height ? rt->width : rt->height; m > 1; m >>= 1) levels++;
-  int samples = rt->samples > 1 ? 4 : 1;   /* WebGPU: 1 or 4 */
+  /* A multisampled target also needs resolve support. Keep the requested precision and use a single
+   * sample when the device cannot resolve this format. The pass and its pipelines use out->samples. */
+  int samples = rt->samples > 1 ? 4 : 1;
+  if (samples > 1 && (cf == WGPUTextureFormat_RGBA32Float || (cf == WGPUTextureFormat_RGBA16Float && t3_wgpu_compat(w))))
+    samples = 1;
   struct tex *tx = t->_wgpu;
   struct rtx *x = rt->_wgpu;
   if (rt->depth_only) {
@@ -2626,7 +2630,8 @@ void t3_wgpu_render_target(t3_wgpu *w, t3_render_target *rt, t3_wgpu_rt *out) {
     out->depth = dx->v0;
     return;
   }
-  if (!x || x->w != rt->width || x->h != rt->height || !tx || tx->fmt != cf || tx->levels != levels) {
+  if (!x || x->w != rt->width || x->h != rt->height || !tx || tx->fmt != cf || tx->levels != levels ||
+      (x->msaa_cv != NULL) != (samples > 1)) {
     t3_wgpu_render_target_free(rt);
     x = calloc(1, sizeof *x);
     T3_CHECK_ALLOC(x);

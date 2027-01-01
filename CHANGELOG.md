@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.96 (2027-01-01)
+
+- WebGPU keeps the requested colour precision when a render target
+  cannot resolve four samples. Half float targets use a single sample
+  on compatibility devices and keep MSAA on core devices. Full float
+  targets use one sample on both. This fixes blank frames and validation
+  errors when an application asks for antialiasing on these targets.
+
 ## v0.187.95 (2027-01-01)
 
 - Fixed concurrent first builds of shader tables. Each generator unpacks

@@ -37,7 +37,7 @@ extern "C" {
 
 #define T3_REVISION "187"   /* three.js 0.187.0 */
 /* three.c's own version: 0.<three.js revision>.<three.c release> */
-#define T3_VERSION "0.187.95"
+#define T3_VERSION "0.187.96"
 
 /* ── math ─────────────────────────────────────────────────────────── */
 typedef struct { float x, y; } t3_vec2;
@@ -342,7 +342,7 @@ typedef struct {
   t3_color_space color_space;
   bool generate_mipmaps, depth_buffer, stencil_buffer;
   t3_texture *depth_texture;  /* retained by the target; NULL = none */
-  int samples;                /* > 1: multisampled (resolved after each render) */
+  int samples;                /* > 1: request MSAA. WebGPU falls back to one sample for full floats and for half floats in compatibility mode. */
   /* options.count = 0: no colour attachment, only depth_texture (required) is
    * drawn. rt->texture is never allocated and must not be read. */
   bool depth_only;
