@@ -5,6 +5,13 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.95 (2027-01-01)
+
+- Fixed concurrent first builds of shader tables. Each generator unpacks
+  three.js in its own temporary directory and publishes the complete
+  package in one rename. Other generators can share it immediately.
+  A failed extraction leaves the cache ready to retry.
+
 ## v0.187.94 (2026-12-20)
 
 - [Collect every completed GPU timer query](docs/perf.md#collect-every-completed-query)

@@ -16,7 +16,7 @@
 // value nothing else has, the uniform bytes are searched for it). --check runs
 // everything twice and fails on any difference (the generator must be
 // deterministic).
-import { readFileSync, writeFileSync, existsSync, mkdirSync, rmSync, readdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, existsSync, mkdirSync, mkdtempSync, renameSync, rmSync, readdirSync } from 'node:fs';
 import { join, dirname, resolve, basename } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { execFileSync, execFile } from 'node:child_process';
@@ -47,10 +47,26 @@ for (let i = 2; i < process.argv.length; i++) {
 // ── three.js, the host libraries ─────────────────────────────────────
 function threePkg() {
   const dir = join(ROOT, 'build', 'three-' + REV), pkg = join(dir, 'package');
-  if (!existsSync(join(pkg, 'build', 'three.webgpu.js'))) {
-    mkdirSync(dir, { recursive: true });
-    execFileSync('npm', ['pack', 'three@' + THREE_VERSION, '--silent'], { cwd: dir, stdio: 'ignore' });
-    execFileSync('tar', ['-xzf', `three-${THREE_VERSION}.tgz`], { cwd: dir });
+  const complete = p => ['package.json', 'build/three.webgpu.js', 'build/three.tsl.js',
+    'build/three.core.js', 'src/nodes/functions/BSDF/DFGLUT.js'].every(file => existsSync(join(p, file)));
+  if (complete(pkg)) return pkg;
+  // Separate project tables can start at once on a clean checkout.
+  // Keep the archive and all writes private until the entire package
+  // is readable, then publish it with a same-filesystem rename.
+  mkdirSync(dir, { recursive: true });
+  const stage = mkdtempSync(join(dir, '.unpack-'));
+  try {
+    execFileSync('npm', ['pack', 'three@' + THREE_VERSION, '--silent'], { cwd: stage, stdio: 'ignore' });
+    execFileSync('tar', ['-xzf', `three-${THREE_VERSION}.tgz`], { cwd: stage });
+    const unpacked = join(stage, 'package');
+    if (!complete(unpacked)) throw new Error(`three@${THREE_VERSION}: incomplete package`);
+    try { renameSync(unpacked, pkg); }
+    catch (error) {
+      // Another process can win the rename. Only use its finished package.
+      if (!complete(pkg)) throw error;
+    }
+  } finally {
+    rmSync(stage, { recursive: true, force: true });
   }
   return pkg;
 }
@@ -70,8 +86,9 @@ globalThis.cancelAnimationFrame ??= () => {};
 globalThis.self ??= globalThis;
 for (const k of ['ImageBitmap', 'HTMLImageElement', 'HTMLCanvasElement', 'HTMLVideoElement', 'OffscreenCanvas', 'VideoFrame']) globalThis[k] ??= class {};
 
-const THREE = await import(pathToFileURL(join(threePkg(), 'build', 'three.webgpu.js')).href);
-const TSL_MODULE = import(pathToFileURL(join(threePkg(), 'build', 'three.tsl.js')).href);
+const pkg = threePkg();
+const THREE = await import(pathToFileURL(join(pkg, 'build', 'three.webgpu.js')).href);
+const TSL_MODULE = import(pathToFileURL(join(pkg, 'build', 'three.tsl.js')).href);
 const core = await import('./capture-core.mjs');
 const { parseState, allStates, capture } = core;
 // the project's own states (what its scenes need beyond the base table), one
@@ -237,7 +254,7 @@ if (error) throw error;
 // standard/physical programs as "dfg_lut"): its data is a literal in the
 // package source, copied out as is
 if (!opt.single) {
-  const src = readFileSync(join(threePkg(), 'src', 'nodes', 'functions', 'BSDF', 'DFGLUT.js'), 'utf8');
+  const src = readFileSync(join(pkg, 'src', 'nodes', 'functions', 'BSDF', 'DFGLUT.js'), 'utf8');
   const m = /new Uint16Array\(\s*\[([\s\S]*?)\]\s*\)/.exec(src);
   if (!m) { log('DFG LUT literal not found in DFGLUT.js'); failures++; }
   else {
