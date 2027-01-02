@@ -702,6 +702,12 @@ if [ -f build/native-wgpu/libthree.a ] && [ -f "$ND/include/webgpu/webgpu.h" ]; 
   elif [ $st != 0 ] && grep -q "FAIL  a DataTexture of FloatType: .* WebGPU error" build/test/test_wgpu_float_filter_control.log \
     && grep -q "FAIL  a render target of FloatType: .* WebGPU error" build/test/test_wgpu_float_filter_control.log; then echo "ok    test_wgpu_float_filter_control"
   else echo "FAIL  test_wgpu_float_filter_control (the control passed)"; fail=1; fi
+  # Keep the nearest covered depth sample for a post pass, even after a clear or resize.
+  "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_depth_resolve.c \
+    build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_depth_resolve
+  set +e; ./build/test/test_wgpu_depth_resolve > build/test/test_wgpu_depth_resolve.log 2>&1; st=$?; set -e
+  if [ $st = 0 ]; then echo "ok    test_wgpu_depth_resolve"; elif [ $st = 77 ]; then echo "skip  test_wgpu_depth_resolve (no WebGPU adapter)"
+  else echo "FAIL  test_wgpu_depth_resolve"; grep -v '^Warning' build/test/test_wgpu_depth_resolve.log; fail=1; fi
   # Share skin and morph programs. Compare the final joint and vertices across array sizes and texture rows.
   "$CC" -std=c99 -O2 -D_POSIX_C_SOURCE=200809L -DT3_WGPU -I include -I src -I "$ND/include" test/test_wgpu_skin.c \
     build/native-wgpu/libthree.a -L "$ND/lib" -lwebgpu_dawn -Wl,-rpath,"$ND/lib" -lEGL -lGLESv2 -lz -lm -o build/test/test_wgpu_skin

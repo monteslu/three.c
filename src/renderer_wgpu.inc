@@ -1287,7 +1287,8 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   bool bg_color = scene->has_background && !scene->background_texture;
   t3_color cc = bg_color ? scene->background : r->clear_color;
   bool clear = bg_color || r->auto_clear;
-  t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth, .load_color = !clear, .load_depth = !r->auto_clear,
+  t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth,
+                     .stencil = depth_has_stencil(r->wg_depth_format), .load_color = !clear, .load_depth = !r->auto_clear,
                      .clear = { cc.r, cc.g, cc.b, bg_color ? 1 : r->clear_alpha }, .mrt_n = D.mrt_n };
   for (int k = 0; k < D.mrt_n; k++) P.mrt[k] = D.mrt[k], P.mrt_resolve[k] = D.mrt_resolve[k];
   if (D.ext) {
@@ -1297,7 +1298,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
     P.load_depth = et->load_depth;
     if (!bg_color) memcpy(P.clear, et->clear_rgba, sizeof P.clear);
     P.depth_clear_set = true; P.clear_depth = et->clear_depth;
-    P.stencil = depth_has_stencil(et->depth_format); P.clear_stencil = (uint32_t)et->clear_stencil;
+    P.clear_stencil = (uint32_t)et->clear_stencil;
     P.dmin = et->depth_min; P.dmax = et->depth_max;
   }
   /* t3_renderer_render_transparent: over what the opaque render (and the embedder) drew, nothing cleared */
@@ -1357,6 +1358,7 @@ static void wgpu_render(t3_renderer *r, t3_scene *scene, const t3_camera *cam) {
   backpass_side(r, T3_DOUBLE_SIDE);
   t3_wgpu_end_pass(w);
   if (r->tc_live) { r->tc_live = false; t3_wgpu_cull_end(w); }
+  if (rt) t3_wgpu_resolve_depth(w, r->target);
   if (!D.direct && !r->depth_prepass) wgpu_output_pass(r, D.color, D.out);
   if (!rt && !r->depth_prepass) count_output_pass(r);
   if (timer >= 0) t3_wgpu_timer_end(w, timer);
@@ -1375,15 +1377,17 @@ static bool wgpu_clear(t3_renderer *r, bool color, bool depth) {
   wgpu_dest D;
   wgpu_destination(r, &D);
   t3_color cc = r->clear_color;
-  t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth, .load_color = !color, .load_depth = !depth,
+  t3_wgpu_pass P = { .color = D.color, .resolve = D.resolve, .depth = D.depth,
+                     .stencil = depth_has_stencil(r->wg_depth_format), .load_color = !color, .load_depth = !depth,
                      .clear = { cc.r, cc.g, cc.b, r->clear_alpha } };
   if (D.ext) {
     const t3_external_target *et = &r->ext_target;
     P.depth_clear_set = true; P.clear_depth = et->clear_depth;
-    P.stencil = depth_has_stencil(et->depth_format); P.clear_stencil = (uint32_t)et->clear_stencil;
+    P.clear_stencil = (uint32_t)et->clear_stencil;
   }
   t3_wgpu_begin_pass(w, &P);
   t3_wgpu_end_pass(w);
+  if (depth && r->target) t3_wgpu_resolve_depth(w, r->target);
   if (color && !r->target && !D.direct) {
     t3_wgpu_pass O = { .color = D.out, .clear = { t3_linear_to_srgb(cc.r), t3_linear_to_srgb(cc.g), t3_linear_to_srgb(cc.b), r->clear_alpha } };
     if (r->output_color_space != T3_SRGB_COLOR_SPACE) { O.clear[0] = cc.r; O.clear[1] = cc.g; O.clear[2] = cc.b; }

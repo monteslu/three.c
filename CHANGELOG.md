@@ -5,6 +5,14 @@ What each release added, changed and fixed. Releases are git tags named
 says which one a checkout is. Releases before 0.186.19 are described by their
 tag's commit message.
 
+## v0.187.97 (2027-01-02)
+
+- WebGPU now resolves an explicit depth texture on a four-sample
+  render target. Later passes can read the nearest surface, including
+  partially covered edges. Forward depth takes the minimum sample and
+  reversed depth takes the maximum. A colour-only clear preserves depth.
+  Targets without an explicit depth texture skip the resolve pass.
+
 ## v0.187.96 (2027-01-01)
 
 - WebGPU keeps the requested colour precision when a render target

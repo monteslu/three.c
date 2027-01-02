@@ -163,6 +163,7 @@ struct t3_wgpu {
   WGPUBuffer mip_noflip, mip_flip;
   struct { WGPUTextureFormat fmt; bool array; WGPURenderPipeline p; } mip_pipes[8];
   int n_mip_pipes;
+  WGPURenderPipeline depth_resolves[8];
   struct t3_wgpu_cull *cull;   /* triangle culling (gen_wgpu_cull.inc), made on first use */
 };
 static void cull_free(t3_wgpu *w);
@@ -481,6 +482,7 @@ void t3_wgpu_destroy(t3_wgpu *w) {
   if (w->stream) wgpuBufferRelease(w->stream);
   for (int i = 0; i < w->n_samplers; i++) wgpuSamplerRelease(w->samplers[i].s);
   for (int i = 0; i < w->n_mip_pipes; i++) wgpuRenderPipelineRelease(w->mip_pipes[i].p);
+  for (int i = 0; i < 8; i++) if (w->depth_resolves[i]) wgpuRenderPipelineRelease(w->depth_resolves[i]);
   if (w->mip_module) wgpuShaderModuleRelease(w->mip_module);
   for (int i = 0; i < w->n_cube_mip_pipes; i++) wgpuRenderPipelineRelease(w->cube_mip_pipes[i].p);
   if (w->cube_mip_module) wgpuShaderModuleRelease(w->cube_mip_module);
@@ -2484,7 +2486,8 @@ WGPUTextureView t3_wgpu_texture(t3_wgpu *w, t3_texture *t) {
   return x->v;
 }
 /* ── render targets ─────────────────────────────────────────────────── */
-struct rtx { WGPUTexture msaa_c, msaa_d, depth; WGPUTextureView msaa_cv, msaa_dv, depth_v; int w, h;
+struct rtx { WGPUTexture msaa_c, depth; WGPUTextureView msaa_cv, msaa_dv, depth_v; int w, h;
+             WGPUTextureFormat df; const t3_texture *depth_texture;
              WGPUTextureView *faces; uint32_t n_faces; };   /* a cube target: an attachment view per face and level */
 
 /* WebGPUTextureUtils.getFormat for a render target's textures */
@@ -2586,7 +2589,6 @@ void t3_wgpu_render_target_free(t3_render_target *rt) {
   if (x->msaa_cv) wgpuTextureViewRelease(x->msaa_cv);
   if (x->msaa_c) wgpuTextureRelease(x->msaa_c);
   if (x->msaa_dv) wgpuTextureViewRelease(x->msaa_dv);
-  if (x->msaa_d) wgpuTextureRelease(x->msaa_d);
   if (x->depth_v) wgpuTextureViewRelease(x->depth_v);
   if (x->depth) wgpuTextureRelease(x->depth);
   for (uint32_t i = 0; i < x->n_faces; i++) wgpuTextureViewRelease(x->faces[i]);
@@ -2618,7 +2620,7 @@ void t3_wgpu_render_target(t3_wgpu *w, t3_render_target *rt, t3_wgpu_rt *out) {
       else tex_drop(dx);
       dt->width = rt->width; dt->height = rt->height;
       dx->t = make_tex(w, rt->width, rt->height, df, 1, 1, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc);
-      WGPUTextureViewDescriptor dv = { .format = df, .dimension = WGPUTextureViewDimension_2D, .mipLevelCount = 1, .arrayLayerCount = 1,
+      WGPUTextureViewDescriptor dv = { .dimension = WGPUTextureViewDimension_2D, .mipLevelCount = 1, .arrayLayerCount = 1,
                                        .aspect = WGPUTextureAspect_DepthOnly };
       dx->v = wgpuTextureCreateView(dx->t, &dv);
       dx->v0 = wgpuTextureCreateView(dx->t, NULL);
@@ -2631,12 +2633,14 @@ void t3_wgpu_render_target(t3_wgpu *w, t3_render_target *rt, t3_wgpu_rt *out) {
     return;
   }
   if (!x || x->w != rt->width || x->h != rt->height || !tx || tx->fmt != cf || tx->levels != levels ||
+      x->df != df || x->depth_texture != rt->depth_texture ||
       (x->msaa_cv != NULL) != (samples > 1)) {
     t3_wgpu_render_target_free(rt);
     x = calloc(1, sizeof *x);
     T3_CHECK_ALLOC(x);
     rt->_wgpu = x;
     x->w = rt->width; x->h = rt->height;
+    x->df = df; x->depth_texture = rt->depth_texture;
     if (!tx) { tx = calloc(1, sizeof *tx); T3_CHECK_ALLOC(tx); t->_wgpu = tx; }
     else tex_drop(tx);
     if (rt->is_cube) {
@@ -2671,20 +2675,28 @@ void t3_wgpu_render_target(t3_wgpu *w, t3_render_target *rt, t3_wgpu_rt *out) {
     }
     if (rt->depth_buffer) {
       t3_texture *dt = rt->depth_texture;
-      if (dt && samples == 1) {
+      if (dt) {
         struct tex *dx = dt->_wgpu;
         if (!dx) { dx = calloc(1, sizeof *dx); T3_CHECK_ALLOC(dx); dt->_wgpu = dx; }
         else tex_drop(dx);
         dt->width = rt->width; dt->height = rt->height;
         dx->t = make_tex(w, rt->width, rt->height, df, 1, 1, WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopySrc);
-        WGPUTextureViewDescriptor dv = { .format = df, .dimension = WGPUTextureViewDimension_2D, .mipLevelCount = 1, .arrayLayerCount = 1,
+        WGPUTextureViewDescriptor dv = { .dimension = WGPUTextureViewDimension_2D, .mipLevelCount = 1, .arrayLayerCount = 1,
                                          .aspect = WGPUTextureAspect_DepthOnly };
         dx->v = wgpuTextureCreateView(dx->t, &dv);
         dx->v0 = wgpuTextureCreateView(dx->t, NULL);
         dx->w = rt->width; dx->h = rt->height; dx->fmt = df; dx->levels = 1; dx->version = dt->version;
-      } else {
-        x->depth = make_tex(w, rt->width, rt->height, df, 1, (uint32_t)samples, WGPUTextureUsage_RenderAttachment);
+      }
+      if (!dt || samples > 1) {
+        WGPUTextureUsage usage = WGPUTextureUsage_RenderAttachment;
+        if (dt) usage |= WGPUTextureUsage_TextureBinding;
+        x->depth = make_tex(w, rt->width, rt->height, df, 1, (uint32_t)samples, usage);
         x->depth_v = wgpuTextureCreateView(x->depth, NULL);
+        if (dt) {
+          WGPUTextureViewDescriptor view = { .dimension = WGPUTextureViewDimension_2D, .mipLevelCount = 1,
+            .arrayLayerCount = 1, .aspect = WGPUTextureAspect_DepthOnly };
+          x->msaa_dv = wgpuTextureCreateView(x->depth, &view);
+        }
       }
     }
   }
@@ -2695,6 +2707,71 @@ void t3_wgpu_render_target(t3_wgpu *w, t3_render_target *rt, t3_wgpu_rt *out) {
   out->resolve = samples > 1 ? tx->v0 : NULL;
   out->depth = !rt->depth_buffer ? NULL : x->depth_v ? x->depth_v : ((struct tex *)rt->depth_texture->_wgpu)->v0;
 }
+/* WebGPU only resolves colour attachments. A multisampled target with
+ * an explicit depth texture also has a single-sample destination for
+ * later passes. Keep the nearest covered sample at silhouettes: averaging
+ * the four depths would invent a surface between foreground and sky. */
+static const char resolve_depth_wgsl[] =
+  "@group(0) @binding(0) var src: texture_depth_multisampled_2d;\n"
+  "@vertex fn vert(@builtin(vertex_index) i:u32) -> @builtin(position) vec4f {\n"
+  "  return vec4f(f32((i << 1u) & 2u)*2.0-1.0, f32(i & 2u)*2.0-1.0, 0.0, 1.0);\n"
+  "}\n"
+  "fn samples(pos: vec4f) -> vec4f {\n"
+  "  let p = vec2i(pos.xy);\n"
+  "  return vec4f(textureLoad(src,p,0), textureLoad(src,p,1), textureLoad(src,p,2), textureLoad(src,p,3));\n"
+  "}\n"
+  "@fragment fn normal(@builtin(position) pos:vec4f) -> @builtin(frag_depth) f32 {\n"
+  "  let z = samples(pos); return min(min(z.x,z.y),min(z.z,z.w));\n"
+  "}\n"
+  "@fragment fn reversed(@builtin(position) pos:vec4f) -> @builtin(frag_depth) f32 {\n"
+  "  let z = samples(pos); return max(max(z.x,z.y),max(z.z,z.w));\n"
+  "}\n";
+
+static WGPURenderPipeline resolve_depth_pipeline(t3_wgpu *w, WGPUTextureFormat fmt) {
+  /* Four target formats, each with the two depth conventions. */
+  int i = fmt == WGPUTextureFormat_Depth16Unorm ? 0 : fmt == WGPUTextureFormat_Depth24Plus ? 2
+          : fmt == WGPUTextureFormat_Depth24PlusStencil8 ? 4 : 6;
+  if (w->reversed) i++;
+  if (w->depth_resolves[i]) return w->depth_resolves[i];
+  WGPUShaderModule m = module(w, resolve_depth_wgsl);
+  WGPUStencilFaceState keep = { .compare = WGPUCompareFunction_Always, .failOp = WGPUStencilOperation_Keep,
+    .depthFailOp = WGPUStencilOperation_Keep, .passOp = WGPUStencilOperation_Keep };
+  WGPUDepthStencilState ds = { .format = fmt, .depthWriteEnabled = WGPUOptionalBool_True,
+    .depthCompare = WGPUCompareFunction_Always, .stencilFront = keep, .stencilBack = keep };
+  WGPUFragmentState fs = { .module = m, .entryPoint = SV(w->reversed ? "reversed" : "normal") };
+  WGPURenderPipelineDescriptor desc = {
+    .vertex = { .module = m, .entryPoint = SV("vert") },
+    .primitive = { .topology = WGPUPrimitiveTopology_TriangleList, .cullMode = WGPUCullMode_None, .frontFace = WGPUFrontFace_CCW },
+    .depthStencil = &ds, .multisample = { .count = 1, .mask = 0xFFFFFFFF }, .fragment = &fs };
+  WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(w->dev, &desc);
+  wgpuShaderModuleRelease(m);
+  w->depth_resolves[i] = pipeline;
+  return pipeline;
+}
+
+void t3_wgpu_resolve_depth(t3_wgpu *w, t3_render_target *rt) {
+  struct rtx *x = rt ? rt->_wgpu : NULL;
+  if (!x || !x->msaa_dv) return;
+  struct tex *dst = rt->depth_texture->_wgpu;
+  WGPURenderPipeline p = resolve_depth_pipeline(w, dst->fmt);
+  WGPUBindGroupLayout layout = wgpuRenderPipelineGetBindGroupLayout(p, 0);
+  WGPUBindGroupEntry entry = { .binding = 0, .textureView = x->msaa_dv };
+  WGPUBindGroupDescriptor bd = { .layout = layout, .entryCount = 1, .entries = &entry };
+  WGPUBindGroup bg = wgpuDeviceCreateBindGroup(w->dev, &bd);
+  wgpuBindGroupLayoutRelease(layout);
+  WGPURenderPassDepthStencilAttachment da = { .view = dst->v0, .depthLoadOp = WGPULoadOp_Clear,
+    .depthStoreOp = WGPUStoreOp_Store, .depthClearValue = w->reversed ? 0.0f : 1.0f,
+    .stencilReadOnly = dst->fmt == WGPUTextureFormat_Depth24PlusStencil8 };
+  WGPURenderPassDescriptor pass = { .depthStencilAttachment = &da };
+  WGPURenderPassEncoder enc = wgpuCommandEncoderBeginRenderPass(w->enc, &pass);
+  wgpuRenderPassEncoderSetPipeline(enc, p);
+  wgpuRenderPassEncoderSetBindGroup(enc, 0, bg, 0, NULL);
+  wgpuRenderPassEncoderDraw(enc, 3, 1, 0, 0);
+  wgpuRenderPassEncoderEnd(enc);
+  wgpuRenderPassEncoderRelease(enc);
+  wgpuBindGroupRelease(bg);
+}
+
 bool t3_wgpu_copy_rects(t3_wgpu *w, t3_render_target *src, t3_render_target *dst, const t3_copy_rect *rects, int count) {
   t3_wgpu_begin_frame(w, 0);
   t3_wgpu_rt made;
